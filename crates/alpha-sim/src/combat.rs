@@ -44,11 +44,13 @@ pub struct WeaponState {
 }
 
 impl WeaponState {
+    #[must_use]
     pub fn ready(&self) -> bool {
         self.cooldown <= 0.0
     }
 
     /// Seconds until the weapon can fire again.
+    #[must_use]
     pub fn cooldown(&self) -> f32 {
         self.cooldown.max(0.0)
     }
@@ -99,6 +101,7 @@ pub struct Projectile {
 }
 
 impl Projectile {
+    #[must_use]
     pub fn from_shot(pos: Vec2, shot: &Shot) -> Self {
         Self {
             pos,
@@ -129,11 +132,13 @@ pub struct Hull {
 }
 
 impl Hull {
+    #[must_use]
     pub fn new(max: f32) -> Self {
         let max = max.max(0.0);
         Self { current: max, max }
     }
 
+    #[must_use]
     pub fn fraction(&self) -> f32 {
         if self.max <= 0.0 {
             0.0
@@ -142,6 +147,7 @@ impl Hull {
         }
     }
 
+    #[must_use]
     pub fn is_destroyed(&self) -> bool {
         self.current <= 0.0
     }

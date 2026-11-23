@@ -37,6 +37,7 @@ pub struct ControlInput {
 }
 
 impl ControlInput {
+    #[must_use]
     pub fn clamped(self) -> Self {
         Self {
             throttle: self.throttle.clamp(-1.0, 1.0),
@@ -46,6 +47,7 @@ impl ControlInput {
         }
     }
 
+    #[must_use]
     pub fn is_idle(self) -> bool {
         self.throttle == 0.0 && self.strafe == 0.0 && self.turn == 0.0 && !self.boost
     }
@@ -67,6 +69,7 @@ pub enum ThrusterControl {
 
 impl ThrusterControl {
     /// How hard this channel is firing for the given input, in `[0, 1]`.
+    #[must_use]
     pub fn amount(self, input: ControlInput) -> f32 {
         match self {
             ThrusterControl::Main => input.throttle.max(0.0),
@@ -78,6 +81,7 @@ impl ThrusterControl {
         }
     }
 
+    #[must_use]
     pub fn fires_on_boost(self) -> bool {
         matches!(self, ThrusterControl::Main)
     }
@@ -99,6 +103,7 @@ pub struct Thruster {
 }
 
 impl Thruster {
+    #[must_use]
     pub fn new(offset: Vec2, direction: Vec2, thrust: f32, control: ThrusterControl) -> Self {
         Self {
             offset,
@@ -149,15 +154,18 @@ pub struct ShipState {
 }
 
 impl ShipState {
+    #[must_use]
     pub fn forward(&self) -> Vec2 {
         Vec2::from_angle(self.heading)
     }
 
     /// Unit vector to the ship's right (looking along `forward`).
+    #[must_use]
     pub fn right(&self) -> Vec2 {
         -self.forward().perp()
     }
 
+    #[must_use]
     pub fn speed(&self) -> f32 {
         self.vel.length()
     }
@@ -187,6 +195,7 @@ impl Default for StabilizeConfig {
 /// This deliberately ignores angular motion: the mouse/turn channel stays
 /// fully manual. It only fires main/retro/strafe channels; turn thrusters are
 /// not used, so aiming does not get overridden.
+#[must_use]
 pub fn stabilize_linear(
     state: &ShipState,
     params: &FlightParams,
@@ -254,6 +263,7 @@ pub fn stabilize_linear(
 /// angular velocity. This is how mouse aiming works, and putting it here keeps
 /// the feel deterministic and unit-testable. `gain` and `damping` are input
 /// feel; the ship's thrusters and inertia decide how quickly it responds.
+#[must_use]
 pub fn aim_turn(state: &ShipState, point: Vec2, gain: f32, damping: f32) -> f32 {
     let delta = point - state.pos;
     if delta.length_squared() < 1.0 {

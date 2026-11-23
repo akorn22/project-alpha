@@ -16,6 +16,12 @@ const DAMAGE_THRESHOLD: f32 = 40.0;
 const DAMAGE_PER_SPEED: f32 = 0.5;
 const MAX_COLLISION_DAMAGE: f32 = 140.0;
 
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn burst_count(closing: f32) -> usize {
+    // Visual-only count; closing is a positive speed.
+    ((closing / 25.0) as usize).clamp(4, 18)
+}
+
 #[allow(clippy::type_complexity)]
 pub fn ship_collisions(
     mut commands: Commands,
@@ -99,7 +105,7 @@ pub fn ship_collisions(
                 &mut fx.0,
                 *point,
                 Color::srgb(1.0, 0.8, 0.45),
-                ((closing / 25.0) as usize).clamp(4, 18),
+                burst_count(*closing),
             );
         }
     }
@@ -131,7 +137,7 @@ pub fn ship_collisions(
 mod tests {
     use super::*;
     use alpha_sim::combat::Hull;
-    use alpha_sim::flight::{FlightParams, ShipState};
+    use alpha_sim::flight::{ControlInput, FlightParams, ShipState};
 
     fn test_ship(pos: Vec2, vel: Vec2, hull: f32) -> (ShipBody, Health, ShipSystems) {
         (
@@ -147,7 +153,7 @@ mod tests {
                     ..Default::default()
                 },
                 radius: 10.0,
-                control: Default::default(),
+                control: ControlInput::default(),
             },
             Health {
                 hull: Hull::new(hull),

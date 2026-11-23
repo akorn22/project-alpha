@@ -61,6 +61,7 @@ pub enum Definition {
 
 impl Definition {
     /// Stable key used for duplicate detection and error messages.
+    #[must_use]
     pub fn key(&self) -> DefinitionKey {
         match self {
             Definition::Ship(def) => DefinitionKey::Ship(def.id.clone()),
@@ -71,6 +72,7 @@ impl Definition {
         }
     }
 
+    #[must_use]
     pub fn kind(&self) -> &'static str {
         match self {
             Definition::Ship(_) => "ship",
@@ -151,6 +153,7 @@ pub enum ShipClass {
 }
 
 impl ShipClass {
+    #[must_use]
     pub fn label(self) -> &'static str {
         match self {
             ShipClass::Interceptor => "Interceptor",
@@ -235,10 +238,12 @@ impl std::fmt::Display for MountSize {
 
 impl MountSize {
     /// A module of `module` size may be fitted into a mount of `self` size.
+    #[must_use]
     pub fn fits(self, module: MountSize) -> bool {
         self >= module
     }
 
+    #[must_use]
     pub fn label(self) -> &'static str {
         match self {
             MountSize::Small => "small",
@@ -267,6 +272,7 @@ impl std::fmt::Display for MountKind {
 }
 
 impl MountKind {
+    #[must_use]
     pub fn label(self) -> &'static str {
         match self {
             MountKind::Weapon => "weapon",
@@ -379,6 +385,7 @@ pub enum EngineControl {
 }
 
 impl ModuleKind {
+    #[must_use]
     pub fn mount_kind(&self) -> MountKind {
         match self {
             ModuleKind::Weapon { .. } => MountKind::Weapon,
@@ -390,6 +397,7 @@ impl ModuleKind {
         }
     }
 
+    #[must_use]
     pub fn weapon(&self) -> Option<&WeaponId> {
         match self {
             ModuleKind::Weapon { weapon } => Some(weapon),

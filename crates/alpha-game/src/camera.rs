@@ -58,18 +58,11 @@ fn follow_camera(
     let dt = time.delta_secs();
 
     let (target, target_scale, follow_rate, zoom_rate) = if tactical.active {
-        let height = window
-            .single()
-            .map(|window| window.height())
-            .unwrap_or(720.0);
+        let height = window.single().map_or(720.0, Window::height);
         let half = arena
             .as_ref()
-            .map(|arena| arena.0.half_extents)
-            .unwrap_or(Vec2::new(1600.0, 1000.0));
-        let width = window
-            .single()
-            .map(|window| window.width())
-            .unwrap_or(1280.0);
+            .map_or(Vec2::new(1600.0, 1000.0), |arena| arena.0.half_extents);
+        let width = window.single().map_or(1280.0, Window::width);
         // Fit the whole rectangle with a little margin. Orthographic `scale`
         // is world units per pixel in the default 2D projection.
         let fit = (half.x * 2.0 / width.max(1.0)).max(half.y * 2.0 / height.max(1.0));
@@ -81,10 +74,9 @@ fn follow_camera(
         let position = player_transform.translation.truncate();
         // Lead the ship a little, and lean towards the cursor so aiming at the
         // edge of the screen is not a blind spot.
-        let aim_offset = pilot
-            .cursor
-            .map(|cursor| (cursor - position).clamp_length_max(220.0) * 0.18)
-            .unwrap_or(Vec2::ZERO);
+        let aim_offset = pilot.cursor.map_or(Vec2::ZERO, |cursor| {
+            (cursor - position).clamp_length_max(220.0) * 0.18
+        });
         let speed = (body.state.speed() / REFERENCE_SPEED).clamp(0.0, 1.0);
         (
             position + body.state.vel * 0.3 + aim_offset,

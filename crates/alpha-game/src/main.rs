@@ -12,6 +12,9 @@
 //!
 //! Controls are printed in the HUD; see also `docs/DESIGN.md`.
 
+// Bevy systems take `Res`, `Query` and friends by value; that is the API.
+#![allow(clippy::needless_pass_by_value)]
+
 mod arena;
 mod camera;
 mod collisions;

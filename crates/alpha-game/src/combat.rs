@@ -217,10 +217,7 @@ fn check_outcome(
         return;
     }
     // Scenarios with no hostiles are free-flight/test setups, not victories.
-    if encounter
-        .map(|encounter| encounter.hostiles == 0)
-        .unwrap_or(true)
-    {
+    if encounter.is_none_or(|encounter| encounter.hostiles == 0) {
         return;
     }
     // Only hostile ships count; allies also have AiPilot.

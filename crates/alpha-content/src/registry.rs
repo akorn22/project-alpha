@@ -9,7 +9,10 @@
 //! reports a warning and the later mod wins. The registry remembers where each
 //! definition came from so those warnings can name the file.
 
-use crate::defs::*;
+use crate::defs::{
+    Definition, DefinitionKey, FactionDef, HandlingDef, ModManifest, ModuleDef, ModuleKind,
+    MountDef, MountKind, MountSize, ScenarioDef, ShipClass, ShipDef, ShipSpawn, WeaponDef,
+};
 use crate::id::{FactionId, ModId, ModuleId, ScenarioId, ShipId, WeaponId};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -38,6 +41,7 @@ pub struct ModInfo {
 }
 
 impl ModInfo {
+    #[must_use]
     pub fn id(&self) -> &ModId {
         &self.manifest.id
     }
@@ -63,31 +67,38 @@ impl ContentDb {
     }
 
     /// Loaded mods in load order.
+    #[must_use]
     pub fn mods(&self) -> &[ModInfo] {
         &self.mods
     }
 
+    #[must_use]
     pub fn ship(&self, id: &ShipId) -> Option<&Sourced<ShipDef>> {
         self.ships.get(id)
     }
 
+    #[must_use]
     pub fn weapon(&self, id: &WeaponId) -> Option<&Sourced<WeaponDef>> {
         self.weapons.get(id)
     }
 
+    #[must_use]
     pub fn module(&self, id: &ModuleId) -> Option<&Sourced<ModuleDef>> {
         self.modules.get(id)
     }
 
+    #[must_use]
     pub fn faction(&self, id: &FactionId) -> Option<&Sourced<FactionDef>> {
         self.factions.get(id)
     }
 
+    #[must_use]
     pub fn scenario(&self, id: &ScenarioId) -> Option<&Sourced<ScenarioDef>> {
         self.scenarios.get(id)
     }
 
     /// The scenario new games start with: the first one by ID.
+    #[must_use]
     pub fn default_scenario(&self) -> Option<&Sourced<ScenarioDef>> {
         self.scenarios.values().next()
     }
@@ -113,6 +124,12 @@ impl ContentDb {
     }
 
     /// Resolve a spawn into the numbers needed to simulate one ship.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BuildError`] if the hull, a mount, a module or a weapon is
+    /// missing, or if a module does not fit its mount.
+    #[allow(clippy::too_many_lines)]
     pub fn build_ship(&self, spawn: &ShipSpawn) -> Result<ShipBuild, BuildError> {
         let ship = self
             .ship(&spawn.ship)
@@ -232,11 +249,11 @@ impl ContentDb {
     }
 
     /// A faction colour, falling back to neutral grey for unaffiliated ships.
+    #[must_use]
     pub fn faction_color(&self, faction: Option<&FactionId>) -> [u8; 3] {
         faction
             .and_then(|id| self.faction(id))
-            .map(|faction| faction.color)
-            .unwrap_or(crate::defs::DEFAULT_FACTION_COLOR)
+            .map_or(crate::defs::DEFAULT_FACTION_COLOR, |faction| faction.color)
     }
 
     pub(crate) fn insert(
@@ -356,6 +373,7 @@ pub struct ContentStats {
 }
 
 impl ContentDb {
+    #[must_use]
     pub fn stats(&self) -> ContentStats {
         ContentStats {
             mods: self.mods.len(),

@@ -48,11 +48,13 @@ pub struct LoadReport {
 }
 
 impl LoadReport {
+    #[must_use]
     pub fn has_errors(&self) -> bool {
         !self.errors.is_empty()
     }
 
     /// One line for the start-up log.
+    #[must_use]
     pub fn summary(&self) -> String {
         let stats = self.db.stats();
         format!(
@@ -73,6 +75,7 @@ impl LoadReport {
 ///
 /// A missing `root` is an error, but an empty one is fine (the game then has no
 /// content to run and says so).
+#[must_use]
 pub fn load_mods(root: &Path) -> LoadReport {
     let mut report = LoadReport::default();
     let (mut mods, mut errors, mut warnings) = discover(root);

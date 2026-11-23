@@ -3,7 +3,7 @@
 //!
 //! The simulation must be reproducible: same seed + same inputs ⇒ same result,
 //! regardless of platform or Bevy's task scheduling. That rules out `rand`'s
-//! thread-local generator. This is SplitMix64: three lines, good enough
+//! thread-local generator. This is `SplitMix64`: three lines, good enough
 //! statistics and identical on every target (all integer ops except the final
 //! conversion to `f32`).
 
@@ -21,6 +21,7 @@ impl Default for Rng {
 }
 
 impl Rng {
+    #[must_use]
     pub const fn new(seed: u64) -> Self {
         Self { state: seed }
     }
@@ -34,6 +35,7 @@ impl Rng {
     }
 
     /// Uniform in `[0, 1)`.
+    #[allow(clippy::cast_precision_loss)] // top 24 bits are exact in f32
     pub fn f32(&mut self) -> f32 {
         // Top 24 bits: exactly the f32 mantissa, so no bias and no rounding to 1.0.
         let bits = (self.next_u64() >> 40) as u32;

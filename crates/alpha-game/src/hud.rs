@@ -6,6 +6,7 @@
 
 use bevy::prelude::*;
 use bevy::text::FontSize;
+use std::fmt::Write as _;
 
 use crate::content::GameContent;
 use crate::fleet::{FleetCommand, Tactical};
@@ -72,6 +73,7 @@ fn label(text: impl Into<String>, size: f32, color: Color) -> (Text, TextFont, T
     (Text::new(text), font(size), TextColor(color))
 }
 
+#[allow(clippy::too_many_lines)]
 fn setup_hud(mut commands: Commands) {
     commands
         .spawn((
@@ -225,8 +227,7 @@ fn update_hud(
     let scenario = content
         .as_ref()
         .and_then(|content| content.db().default_scenario())
-        .map(|scenario| scenario.name.as_str())
-        .unwrap_or("Combat");
+        .map_or("Combat", |scenario| scenario.name.as_str());
 
     for (mut text, title, speed, hull_text, systems_text, content_text) in &mut texts {
         if title.is_some() {
@@ -375,18 +376,19 @@ fn update_boot_status(
     };
 
     let mut message = String::new();
-    message.push_str(&format!("mods: {}\n", content.root.display()));
-    message.push_str(&format!("{}\n\n", content.report.summary()));
+    let _ = writeln!(message, "mods: {}", content.root.display());
+    let _ = writeln!(message, "{}\n", content.report.summary());
     if content.report.has_errors() {
         message.push_str("Content errors:\n");
         for error in content.report.errors.iter().take(8) {
-            message.push_str(&format!("- {error}\n"));
+            let _ = writeln!(message, "- {error}");
         }
         if content.report.errors.len() > 8 {
-            message.push_str(&format!(
-                "... and {} more (see the log)\n",
+            let _ = writeln!(
+                message,
+                "... and {} more (see the log)",
                 content.report.errors.len() - 8
-            ));
+            );
         }
         message.push_str("\nFix the data, then press F5 to retry.");
     } else {

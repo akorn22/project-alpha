@@ -110,9 +110,9 @@ fn read_pilot_input(
     }
 
     let axis = |positive: KeyCode, negative: KeyCode| {
-        let positive = keys.pressed(positive) as i32;
-        let negative = keys.pressed(negative) as i32;
-        (positive - negative) as f32
+        let positive = u8::from(keys.pressed(positive));
+        let negative = u8::from(keys.pressed(negative));
+        f32::from(positive) - f32::from(negative)
     };
 
     let mut control = ControlInput {
@@ -241,17 +241,14 @@ fn select_ai_targets(
                     .copied()
             });
 
-        match chosen {
-            Some(contact) => {
-                target.entity = Some(contact.entity);
-                target.position = contact.position;
-                target.velocity = contact.velocity;
-            }
-            None => {
-                target.entity = None;
-                target.position = body.state.pos;
-                target.velocity = Vec2::ZERO;
-            }
+        if let Some(contact) = chosen {
+            target.entity = Some(contact.entity);
+            target.position = contact.position;
+            target.velocity = contact.velocity;
+        } else {
+            target.entity = None;
+            target.position = body.state.pos;
+            target.velocity = Vec2::ZERO;
         }
 
         let nearest = contacts

@@ -17,8 +17,7 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     let root = std::env::args()
         .nth(1)
-        .map(PathBuf::from)
-        .unwrap_or_else(default_root);
+        .map_or_else(default_root, PathBuf::from);
 
     println!("validating mods in {}", root.display());
     let report = load_mods(&root);

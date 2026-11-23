@@ -12,7 +12,7 @@
 //! * [`arena`] — rectangular bounds with a soft inward push at the edges.
 //! * [`collision`] — circle overlap and swept projectile hits.
 //! * [`ai`] — a small placeholder pilot.
-//! * [`rng`] — deterministic SplitMix64 for spread and future generation.
+//! * [`rng`] — deterministic `SplitMix64` for spread and future generation.
 //! * [`math`] — angle helpers.
 //!
 //! # Determinism
@@ -34,4 +34,4 @@ pub mod rng;
 pub const FIXED_HZ: u32 = 60;
 
 /// Seconds per simulation tick.
-pub const FIXED_DT: f32 = 1.0 / FIXED_HZ as f32;
+pub const FIXED_DT: f32 = 1.0 / 60.0;

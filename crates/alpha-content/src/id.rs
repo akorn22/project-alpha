@@ -32,6 +32,11 @@ pub enum IdError {
 pub const MAX_ID_LEN: usize = 96;
 
 /// Validate the shared ID grammar.
+///
+/// # Errors
+///
+/// Returns [`IdError`] when the ID is empty, too long, contains invalid
+/// characters, has empty segments or does not start correctly.
 pub fn validate_id(raw: &str) -> Result<(), IdError> {
     if raw.is_empty() {
         return Err(IdError::Empty);
@@ -66,6 +71,10 @@ macro_rules! define_id {
 
         impl $name {
             /// Parse and validate an ID.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`IdError`] when [`validate_id`] rejects the input.
             pub fn new(raw: impl Into<String>) -> Result<Self, IdError> {
                 let raw = raw.into();
                 validate_id(&raw)?;

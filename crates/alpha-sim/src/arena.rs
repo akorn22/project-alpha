@@ -31,6 +31,7 @@ impl Default for ArenaBounds {
 
 impl ArenaBounds {
     /// Point inside the arena (including the soft zone).
+    #[must_use]
     pub fn contains(&self, point: Vec2, extra: f32) -> bool {
         point.x.abs() <= self.half_extents.x + extra && point.y.abs() <= self.half_extents.y + extra
     }

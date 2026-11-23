@@ -60,6 +60,7 @@ fn steer(state: &ShipState, desired: f32, params: &AiParams) -> f32 {
 }
 
 /// Fly towards the target's future position and fire when lined up.
+#[must_use]
 pub fn pursue(
     state: &ShipState,
     target_pos: Vec2,
@@ -104,6 +105,7 @@ pub fn pursue(
 /// The AI adds this to its normal control: strafe away from the obstacle and
 /// brake if it is directly ahead. It intentionally does not touch the turn
 /// channel, so firing/aiming logic stays predictable.
+#[must_use]
 pub fn avoid(
     state: &ShipState,
     obstacle_pos: Vec2,
@@ -153,6 +155,7 @@ pub fn avoid(
 ///
 /// Used for rally points and future fleet orders. Firing is decided by the
 /// caller, which usually combines this with [`hold`]'s target check.
+#[must_use]
 pub fn goto(state: &ShipState, point: Vec2, params: &AiParams) -> ControlInput {
     let delta = point - state.pos;
     let distance = delta.length();
@@ -182,6 +185,7 @@ pub fn goto(state: &ShipState, point: Vec2, params: &AiParams) -> ControlInput {
 }
 
 /// Run away from a threat, boosting when possible.
+#[must_use]
 pub fn retreat(state: &ShipState, threat: Vec2, params: &AiParams) -> ControlInput {
     let away = state.pos - threat;
     let desired = if away.length_squared() > 1.0 {
@@ -200,6 +204,7 @@ pub fn retreat(state: &ShipState, threat: Vec2, params: &AiParams) -> ControlInp
 }
 
 /// Hold position: face the target, shoot when possible, do not move.
+#[must_use]
 pub fn hold(state: &ShipState, target_pos: Vec2, params: &AiParams) -> AiControl {
     let desired = (target_pos - state.pos).to_angle();
     let error = angle_difference(state.heading, desired);
@@ -284,8 +289,8 @@ mod tests {
         let state = state_at(Vec2::ZERO, 0.0);
         // Ahead and above (to the ship's left): steer right.
         let control = avoid(&state, Vec2::new(80.0, 20.0), Vec2::ZERO, 16.0);
-        assert!(control.strafe > 0.0, "should strafe right: {:?}", control);
-        assert!(control.throttle < 0.0, "should brake: {:?}", control);
+        assert!(control.strafe > 0.0, "should strafe right: {control:?}");
+        assert!(control.throttle < 0.0, "should brake: {control:?}");
         assert_eq!(control.turn, 0.0);
     }
 
@@ -302,7 +307,7 @@ mod tests {
         // Obstacle below (negative Y) means strafe up/left, i.e. negative
         // strafe? Right is -Y, so obstacle to the right -> strafe left.
         let control = avoid(&state, Vec2::new(80.0, -20.0), Vec2::ZERO, 16.0);
-        assert!(control.strafe < 0.0, "should strafe left: {:?}", control);
+        assert!(control.strafe < 0.0, "should strafe left: {control:?}");
     }
 
     #[test]

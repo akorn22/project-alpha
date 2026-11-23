@@ -79,6 +79,7 @@ fn prefix_problem<T>(sourced: &Sourced<T>, key: DefinitionKey, raw: &str) -> Opt
     }
 }
 
+#[allow(clippy::too_many_lines)]
 pub(crate) fn validate(db: &ContentDb) -> Vec<ContentError> {
     let mut problems = Vec::new();
 

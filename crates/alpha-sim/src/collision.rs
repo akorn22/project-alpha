@@ -79,6 +79,7 @@ pub fn collide_circles(
 }
 
 /// Closest point to `point` on the segment `from → to`.
+#[must_use]
 pub fn closest_point_on_segment(from: Vec2, to: Vec2, point: Vec2) -> Vec2 {
     let delta = to - from;
     let length_sq = delta.length_squared();
@@ -90,6 +91,7 @@ pub fn closest_point_on_segment(from: Vec2, to: Vec2, point: Vec2) -> Vec2 {
 }
 
 /// Whether the segment `from → to` comes within `radius` of `center`.
+#[must_use]
 pub fn segment_hits_circle(from: Vec2, to: Vec2, center: Vec2, radius: f32) -> bool {
     closest_point_on_segment(from, to, center).distance_squared(center) <= radius * radius
 }

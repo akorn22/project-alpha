@@ -7,6 +7,7 @@
 use std::f32::consts::{PI, TAU};
 
 /// Wrap an angle into `[-π, π)`.
+#[must_use]
 pub fn wrap_angle(angle: f32) -> f32 {
     if !angle.is_finite() {
         return 0.0;
@@ -16,11 +17,13 @@ pub fn wrap_angle(angle: f32) -> f32 {
 }
 
 /// Shortest signed rotation that takes `from` to `to`.
+#[must_use]
 pub fn angle_difference(from: f32, to: f32) -> f32 {
     wrap_angle(to - from)
 }
 
 /// Interpolate along the shortest arc.
+#[must_use]
 pub fn lerp_angle(from: f32, to: f32, t: f32) -> f32 {
     wrap_angle(from + angle_difference(from, to) * t.clamp(0.0, 1.0))
 }
@@ -28,11 +31,13 @@ pub fn lerp_angle(from: f32, to: f32, t: f32) -> f32 {
 /// Frame-rate independent exponential smoothing.
 ///
 /// `rate` is in 1/s: after `1/rate` seconds about 63% of the gap is closed.
+#[must_use]
 pub fn damp(current: f32, target: f32, rate: f32, dt: f32) -> f32 {
     target + (current - target) * (-rate * dt).exp()
 }
 
 /// Vector version of [`damp`].
+#[must_use]
 pub fn damp_vec2(current: glam::Vec2, target: glam::Vec2, rate: f32, dt: f32) -> glam::Vec2 {
     let factor = (-rate * dt).exp();
     target + (current - target) * factor

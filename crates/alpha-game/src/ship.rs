@@ -363,7 +363,7 @@ pub fn spawn_ship(
             prev: state,
             params,
             radius: build.radius,
-            control: Default::default(),
+            control: ControlInput::default(),
         },
         Health {
             hull: Hull::new(build.hull),
@@ -391,8 +391,7 @@ pub fn spawn_ship(
             .fitted
             .iter()
             .find_map(|fitted| fitted.weapon.as_ref())
-            .map(|weapon| weapon.projectile_speed)
-            .unwrap_or(700.0);
+            .map_or(700.0, |weapon| weapon.projectile_speed);
         entity.insert((
             AiPilot {
                 order,
