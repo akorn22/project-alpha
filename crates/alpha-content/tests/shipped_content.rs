@@ -77,3 +77,32 @@ fn the_default_scenario_is_base_content() {
     let scenario = report.db.default_scenario().expect("a default scenario");
     assert_eq!(scenario.id.as_str(), "base.scenario.skirmish");
 }
+
+#[test]
+fn base_ships_are_built_from_engines_and_inertia() {
+    use alpha_content::defs::ModuleKind;
+
+    let report = load_mods(&mods_root());
+    let scenario = report.db.default_scenario().expect("a default scenario");
+    let build = report
+        .db
+        .build_ship(&scenario.player)
+        .expect("the Kestrel builds");
+
+    assert!(
+        build.inertia > 0.0,
+        "inertia should be derived from the hull"
+    );
+    assert!(
+        build.mass > 45.0,
+        "fitted modules should add mass, got {}",
+        build.mass
+    );
+    let engines = build
+        .fitted
+        .iter()
+        .filter(|fitted| matches!(fitted.module.effect, ModuleKind::Engine { .. }))
+        .count();
+    assert!(engines >= 8, "expected a full thruster fit, got {engines}");
+    assert!(build.weapons.len() >= 3);
+}

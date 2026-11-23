@@ -120,6 +120,7 @@ impl ContentDb {
                 ship: spawn.ship.clone(),
             })?;
 
+        let width = ship.width.unwrap_or(ship.length * 0.64).max(0.0);
         let mut build = ShipBuild {
             ship: ship.id.clone(),
             name: ship.name.clone(),
@@ -128,7 +129,9 @@ impl ContentDb {
             mass: ship.mass,
             radius: ship.radius,
             length: ship.length,
+            width,
             handling: ship.handling,
+            inertia: 0.0,
             weapons: Vec::new(),
             fitted: Vec::new(),
             shield: 0.0,
@@ -205,14 +208,7 @@ impl ContentDb {
                     build.shield += capacity;
                     build.shield_regen += regen;
                 }
-                ModuleKind::Engine {
-                    thrust_bonus,
-                    torque_bonus,
-                } => {
-                    build.handling.thrust += thrust_bonus;
-                    build.handling.torque += torque_bonus;
-                }
-                ModuleKind::Reactor { .. } | ModuleKind::Utility => {}
+                ModuleKind::Engine { .. } | ModuleKind::Reactor { .. } | ModuleKind::Utility => {}
             }
 
             build.fitted.push(FittedModule {
@@ -220,6 +216,19 @@ impl ContentDb {
                 module: module.def.clone(),
             });
         }
+
+        // Moment of inertia from the hull as a rectangle plus each module as a
+        // point mass at its mount. The scale factor maps game units to a usable
+        // angular range; `inertia_multiplier` lets heavy hulls feel heavier.
+        let hull_inertia = ship.mass * (ship.length * ship.length + width * width) / 12.0;
+        let module_inertia: f32 = build
+            .fitted
+            .iter()
+            .map(|fitted| fitted.module.mass * fitted.mount.offset.length_squared())
+            .sum();
+        build.inertia = (hull_inertia + module_inertia)
+            * INERTIA_SCALE
+            * ship.handling.inertia_multiplier.max(0.01);
 
         Ok(build)
     }
@@ -264,6 +273,10 @@ impl ContentDb {
 }
 
 /// A ship resolved from content: hull stats plus everything its modules add.
+/// Converts mass/distances into angular acceleration. Arbitrary but fixed, so
+/// hulls compare consistently and data can be tuned against it.
+const INERTIA_SCALE: f32 = 0.05;
+
 #[derive(Debug, Clone)]
 pub struct ShipBuild {
     pub ship: ShipId,
@@ -273,6 +286,9 @@ pub struct ShipBuild {
     pub mass: f32,
     pub radius: f32,
     pub length: f32,
+    pub width: f32,
+    /// Moment of inertia, derived from hull size/mass and fitted module masses.
+    pub inertia: f32,
     pub handling: HandlingDef,
     pub weapons: Vec<FittedWeapon>,
     pub fitted: Vec<FittedModule>,

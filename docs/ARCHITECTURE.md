@@ -10,7 +10,8 @@ alpha-game (Bevy)
 
 * `alpha-sim` has no Bevy dependency. It is pure functions over plain structs
   (`glam` types and `serde` for future replays). It knows nothing about ships'
-  names, mods or rendering.
+  names, mods or rendering. Flight is a list of thrusters producing force and
+  torque; the arena border is a soft rectangle.
 * `alpha-content` has no Bevy dependency either. It parses RON, validates it,
   indexes definitions by typed ID and resolves a `ShipSpawn` into a `ShipBuild`.
 * `alpha-game` is the only crate that touches Bevy. It owns entities,
@@ -36,13 +37,14 @@ alpha-content::load_mods(root)
 ContentDb   (BTreeMap<ShipId, Sourced<ShipDef>>, …; stable ID order)
         │  build_ship(&ShipSpawn)
         ▼
-ShipBuild   (effective hull, mass, radius, handling, resolved weapons)
+ShipBuild   (effective hull, mass, radius, width, inertia, handling, fitted modules)
         │
         ▼
 alpha-game::ship::spawn_ship
         │  converts content stats → sim structs
         ▼
-ShipBody (ShipState + FlightParams), Health(Hull), Weapons(Vec<MountWeapon>)
+ShipBody (ShipState + FlightParams + thrusters), Health(Hull),
+ShipSystems (per-module health, weapon cadence, thruster index)
 ```
 
 Two conversions are intentional:
@@ -70,9 +72,10 @@ RunFixedMainLoop
       apply player input
       select AI targets (FleetCommand for allies, nearest hostile for hostiles)
       apply AI input (flight orders, firing)
-      step ships (flight + arena walls + weapon cooldowns)
-      fire weapons
-      step bullets + swept collision + damage
+      step ships (sync thruster enable flags, flight forces/torque, soft border,
+                  weapon cooldowns)
+      fire weapons (only operational weapon modules)
+      step bullets + swept collision + hull/module damage
       check outcome
   AfterFixedMainLoop: interpolate ship/bullet transforms
 ```
@@ -85,6 +88,24 @@ consistently.
 
 Gameplay systems are gated with `state::playing`: `AppState::Combat` **and**
 not paused. Pausing is a resource, not a state, so the arena is not rebuilt.
+
+## Ship systems and damage
+
+`alpha-content` resolves a spawn into a `ShipBuild`: hull stats, mass, inertia
+and a `fitted` list of (mount, module). `alpha-game::ship::build_systems` turns
+that into:
+
+* `FlightParams` with a `Thruster` for every engine module (offset, direction,
+  thrust, control channel, enabled flag), plus mass/inertia/drag;
+* `ShipSystems` with one `ModuleRuntime` per fitted module (health, operational,
+  optional weapon cadence, optional thruster index).
+
+Engines and weapons are therefore stateful equipment, not hull stats. Each
+fixed tick `step_ships` copies the operational flag into the corresponding
+thruster, so a destroyed engine stops producing force the next tick. Firing only
+iterates operational weapon modules. Projectile hits find the module nearest the
+hull-local impact point and damage it alongside the hull; future reactor/shield
+systems can hang off the same module list.
 
 ## Determinism rules
 
@@ -173,6 +194,8 @@ MODDING.md).
 | tune a ship/weapon | `assets/mods/base/*.ron` |
 | add a new stat to hulls | `alpha-content::defs`, `registry::ShipBuild`, validation, MODDING.md |
 | add a fitting constraint | `MountDef.accepts`, `ModuleDef.tags`, `registry::build_ship`, validation |
+| add a thruster role | content `EngineControl`, `alpha-sim::flight::ThrusterControl`, game conversion |
+| damage a new system type | content `ModuleKind`, `ship::ModuleRuntime`, `combat::step_bullets` |
 | add sprites | `ShipDef.sprite`, the planned mod asset source, `alpha-game::ship` |
 | add a new gameplay rule | `alpha-sim` (pure), then a system in `alpha-game` |
 | add a component/system | the relevant `alpha-game` module, gated by `playing` |

@@ -6,5 +6,6 @@
     size: medium,
     tags: ["kinetic"],
     mass: 4.5,
+    health: 35.0,
     effect: ( type: "weapon", weapon: "base.weapon.autocannon" ),
 )

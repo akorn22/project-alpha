@@ -22,7 +22,6 @@
 
 use alpha_content::defs::AiOrder;
 use alpha_sim::ai;
-use alpha_sim::collision::keep_inside_circle;
 use alpha_sim::flight::{ControlInput, ShipState};
 use alpha_sim::math::angle_difference;
 use bevy::prelude::*;
@@ -30,7 +29,7 @@ use bevy::window::PrimaryWindow;
 
 use crate::arena::Arena;
 use crate::fleet::{FleetCommand, FleetOrder, Tactical};
-use crate::ship::{AiPilot, AiTarget, FireRequest, PlayerShip, ShipBody, Team, Weapons};
+use crate::ship::{AiPilot, AiTarget, FireRequest, PlayerShip, ShipBody, ShipSystems, Team};
 use crate::state::{AppState, Paused, playing};
 
 pub struct FlightPlugin;
@@ -129,6 +128,12 @@ fn read_pilot_input(
     } else {
         // No cursor (e.g. window lost focus): keep a keyboard turn fallback.
         control.turn = axis(KeyCode::KeyQ, KeyCode::KeyE);
+    }
+
+    // Keyboard turn is an explicit override (useful for testing/accessibility).
+    let keyboard_turn = axis(KeyCode::KeyQ, KeyCode::KeyE);
+    if keyboard_turn != 0.0 {
+        control.turn = keyboard_turn;
     }
 
     pilot.control = control.clamped();
@@ -300,22 +305,34 @@ fn can_fire(state: &ShipState, target: &AiTarget, params: &ai::AiParams) -> bool
             < params.fire_cone
 }
 
-fn step_ships(arena: Option<Res<Arena>>, mut ships: Query<(&mut ShipBody, &mut Weapons)>) {
-    for (mut body, mut weapons) in &mut ships {
-        body.prev = body.state;
+fn step_ships(arena: Option<Res<Arena>>, mut ships: Query<(&mut ShipBody, &mut ShipSystems)>) {
+    let bounds = arena.as_ref().map(|arena| arena.0);
+    for (mut body, mut systems) in &mut ships {
         let control = body.control;
-        let params = body.params;
-        alpha_sim::flight::step(&mut body.state, control, &params, alpha_sim::FIXED_DT);
 
-        if let Some(arena) = &arena {
-            let mut pos = body.state.pos;
-            let mut vel = body.state.vel;
-            keep_inside_circle(&mut pos, &mut vel, arena.radius, 0.35);
-            body.state.pos = pos;
-            body.state.vel = vel;
+        // Sync thruster enable flags and weapon cooldowns from module state.
+        for module in &mut systems.modules {
+            if let Some(index) = module.thruster
+                && let Some(thruster) = body.params.thrusters.get_mut(index)
+            {
+                thruster.enabled = module.operational;
+            }
+            if let Some(weapon) = &mut module.weapon {
+                weapon.state.update(alpha_sim::FIXED_DT);
+            }
         }
-        for mount in &mut weapons.0 {
-            mount.state.update(alpha_sim::FIXED_DT);
+
+        let ShipBody {
+            state,
+            prev,
+            params,
+            ..
+        } = &mut *body;
+        *prev = *state;
+        alpha_sim::flight::step(state, control, params, alpha_sim::FIXED_DT);
+
+        if let Some(bounds) = &bounds {
+            alpha_sim::arena::apply_border(state, bounds, alpha_sim::FIXED_DT);
         }
     }
 }

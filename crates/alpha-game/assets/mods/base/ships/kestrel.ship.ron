@@ -2,27 +2,36 @@
     kind: "ship",
     id: "base.ship.kestrel",
     name: "Kestrel",
-    description: "A light interceptor: fast, agile, and thin-skinned.",
+    description: "A light interceptor: fast for its size, agile, and thin-skinned.",
     class: interceptor,
     hull: 120.0,
     mass: 24.0,
     radius: 16.0,
     length: 56.0,
+    width: 36.0,
     handling: (
-        thrust: 85.0,
-        reverse_thrust: 40.0,
-        strafe_thrust: 60.0,
-        torque: 1.0,
-        linear_drag: 0.20,
-        angular_drag: 0.9,
-        max_speed: 280.0,
+        linear_drag: 0.30,
+        angular_drag: 0.50,
         boost_multiplier: 1.55,
+        inertia_multiplier: 1.0,
     ),
     mounts: [
+        // Main drive cluster: two symmetric engines. Losing one yaws the ship.
+        (id: "main_left", offset: (-24.0, 5.0), angle: 0.0, size: medium, kind: engine, accepts: ["main"]),
+        (id: "main_right", offset: (-24.0, -5.0), angle: 0.0, size: medium, kind: engine, accepts: ["main"]),
+        // Attitude thrusters at the nose sides.
+        (id: "turn_left", offset: (22.0, 15.0), angle: 1.5708, size: small, kind: engine, accepts: ["turn_left"]),
+        (id: "turn_right", offset: (22.0, -15.0), angle: -1.5708, size: small, kind: engine, accepts: ["turn_right"]),
+        // Lateral thrust on the centreline, so strafing does not yaw.
+        (id: "strafe_left", offset: (0.0, 19.0), angle: 1.5708, size: small, kind: engine, accepts: ["strafe_left"]),
+        (id: "strafe_right", offset: (0.0, -19.0), angle: -1.5708, size: small, kind: engine, accepts: ["strafe_right"]),
+        // Retro thrusters ahead of the centre of mass, in a symmetric pair.
+        (id: "retro_left", offset: (26.0, 6.0), angle: 3.14159, size: small, kind: engine, accepts: ["retro"]),
+        (id: "retro_right", offset: (26.0, -6.0), angle: 3.14159, size: small, kind: engine, accepts: ["retro"]),
+        // Weapons and armour.
         (id: "nose", offset: (28.0, 0.0), size: small, kind: weapon, accepts: ["laser"]),
-        (id: "left_wing", offset: (4.0, 16.0), size: small, kind: weapon, accepts: ["laser"]),
-        (id: "right_wing", offset: (4.0, -16.0), size: small, kind: weapon, accepts: ["laser"]),
+        (id: "left_wing", offset: (8.0, 16.0), size: small, kind: weapon, accepts: ["laser"]),
+        (id: "right_wing", offset: (8.0, -16.0), size: small, kind: weapon, accepts: ["laser"]),
         (id: "plating", offset: (0.0, 0.0), size: small, kind: armor),
-        (id: "engine", offset: (-22.0, 0.0), size: small, kind: engine),
     ],
 )

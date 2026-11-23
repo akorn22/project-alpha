@@ -38,6 +38,12 @@ fn default_lifetime() -> f32 {
 fn default_boost() -> f32 {
     1.5
 }
+fn default_inertia_multiplier() -> f32 {
+    1.0
+}
+fn default_module_health() -> f32 {
+    25.0
+}
 fn default_true() -> bool {
     true
 }
@@ -119,6 +125,10 @@ pub struct ShipDef {
     /// Length of the hull mesh in world units.
     #[serde(default = "default_length")]
     pub length: f32,
+    /// Width of the hull. Used for the hull's moment of inertia and, later,
+    /// hit geometry. Defaults to 0.64 × length when omitted.
+    #[serde(default)]
+    pub width: Option<f32>,
     #[serde(default)]
     pub handling: HandlingDef,
     /// Fitting points. Empty means the hull cannot carry modules yet.
@@ -152,34 +162,38 @@ impl ShipClass {
     }
 }
 
-/// The numbers the flight model consumes, in world units and seconds.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+/// Hull behaviour that is not a thruster: drag and mass-distribution tuning.
+///
+/// Thrust and turning come from fitted engine modules (see [`ModuleKind`]),
+/// so a hull's flight profile is the sum of its engines, their mounts and its
+/// inertia. This type only holds the remaining global characteristics.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HandlingDef {
-    /// Forward acceleration with full throttle.
-    #[serde(default)]
-    pub thrust: f32,
-    /// Acceleration when reversing.
-    #[serde(default)]
-    pub reverse_thrust: f32,
-    /// Sideways acceleration for strafing.
-    #[serde(default)]
-    pub strafe_thrust: f32,
-    /// Angular acceleration with full turn input, in rad/s².
-    #[serde(default)]
-    pub torque: f32,
     /// Linear drag coefficient (1/s). Higher stops the ship faster.
     #[serde(default)]
     pub linear_drag: f32,
     /// Angular drag coefficient (1/s).
     #[serde(default)]
     pub angular_drag: f32,
-    /// Soft speed cap in units/s.
-    #[serde(default)]
-    pub max_speed: f32,
-    /// Multiplier for thrust, strafe and the speed cap while boosting.
+    /// Multiplier for main-engine thrust while boosting.
     #[serde(default = "default_boost")]
     pub boost_multiplier: f32,
+    /// Scales the computed moment of inertia. Heavy hulls set this > 1 to feel
+    /// more sluggish without changing their mass.
+    #[serde(default = "default_inertia_multiplier")]
+    pub inertia_multiplier: f32,
+}
+
+impl Default for HandlingDef {
+    fn default() -> Self {
+        Self {
+            linear_drag: 0.3,
+            angular_drag: 0.5,
+            boost_multiplier: 1.5,
+            inertia_multiplier: 1.0,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -302,6 +316,10 @@ pub struct ModuleDef {
     pub size: MountSize,
     #[serde(default)]
     pub mass: f32,
+    /// Structural hit points of this module. Modules can be disabled or
+    /// destroyed by enemy fire; weapons and engines stop working when they are.
+    #[serde(default = "default_module_health")]
+    pub health: f32,
     /// Fitting tags, matched against a mount's `accepts` list. Keep them short
     /// and lowercase (`laser`, `kinetic`, `missile`, `support`, …). Mods may
     /// invent tags; unknown tags simply never match.
@@ -328,14 +346,36 @@ pub enum ModuleKind {
         capacity: f32,
         regen: f32,
     },
+    /// A thruster at the mount's position, pointing along the mount's angle.
+    /// `control` decides which pilot input fires it; `thrust` is its maximum
+    /// force. Off-centre thrust produces torque, so placement matters.
     Engine {
-        thrust_bonus: f32,
-        torque_bonus: f32,
+        thrust: f32,
+        control: EngineControl,
     },
     Reactor {
         power: f32,
     },
     Utility,
+}
+
+/// Which control channel fires an engine module.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EngineControl {
+    /// Fires on forward throttle. Most ships have two, symmetrically placed.
+    #[default]
+    Main,
+    /// Fires on reverse throttle (braking).
+    Retro,
+    /// Fires on strafe left.
+    StrafeLeft,
+    /// Fires on strafe right.
+    StrafeRight,
+    /// Fires on turn left (counter-clockwise).
+    TurnLeft,
+    /// Fires on turn right (clockwise).
+    TurnRight,
 }
 
 impl ModuleKind {
@@ -405,9 +445,10 @@ pub struct ScenarioDef {
     /// Ships flown by the hostile AI.
     #[serde(default)]
     pub hostiles: Vec<ShipSpawn>,
-    /// Radius of the circular combat area; ships are kept inside it.
+    /// Full size of the rectangular arena, centred on the origin. The border
+    /// pushes ships back gradually instead of bouncing them off a wall.
     #[serde(default)]
-    pub arena_radius: Option<f32>,
+    pub arena: Option<Vec2>,
 }
 
 /// A ship plus the modules fitted to it and where it starts.
@@ -484,7 +525,7 @@ mod tests {
         hull: 90.0,
         mass: 8.0,
         radius: 7.0,
-        handling: (thrust: 220.0, torque: 8.0, linear_drag: 0.5, angular_drag: 6.0, max_speed: 380.0),
+        handling: (linear_drag: 0.3, angular_drag: 0.5),
         mounts: [
             (id: "nose", offset: (8.0, 0.0), kind: weapon, size: small),
         ],

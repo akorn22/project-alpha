@@ -24,12 +24,12 @@
 //! hot-reload for mod files can be layered on later; the game reloads the whole
 //! content set with F5 today.
 
-use crate::CONTENT_API_VERSION;
 use crate::defs::{Definition, ModManifest};
 use crate::error::ContentError;
 use crate::id::ModId;
 use crate::registry::{ContentDb, ModInfo};
 use crate::validate;
+use crate::{CONTENT_API_VERSION, MIN_CONTENT_API_VERSION};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -183,6 +183,13 @@ fn discover(root: &Path) -> (Vec<ModInfo>, Vec<ContentError>, Vec<ContentError>)
                 mod_id: manifest.id.clone(),
                 found: manifest.api_version,
                 supported: CONTENT_API_VERSION,
+            });
+        }
+        if manifest.api_version < MIN_CONTENT_API_VERSION {
+            errors.push(ContentError::ApiVersionTooOld {
+                mod_id: manifest.id.clone(),
+                found: manifest.api_version,
+                minimum: MIN_CONTENT_API_VERSION,
             });
         }
         if manifest.version.trim().is_empty() {
@@ -355,8 +362,7 @@ mod tests {
     const SHIP: &str = r#"(
         kind: "ship", id: "test.ship.kestrel", name: "Kestrel",
         hull: 90.0, radius: 7.0, length: 14.0,
-        handling: (thrust: 220.0, reverse_thrust: 90.0, strafe_thrust: 120.0,
-                   torque: 8.0, linear_drag: 0.5, angular_drag: 6.0, max_speed: 380.0),
+        handling: (linear_drag: 0.3, angular_drag: 0.5),
         mounts: [(id: "nose", offset: (8.0, 0.0), kind: weapon, size: small)],
     )"#;
 
@@ -545,7 +551,7 @@ mod tests {
             r#"(
                 kind: "ship", id: "test.ship.gunboat", name: "Gunboat",
                 hull: 40.0, radius: 5.0, length: 12.0,
-                handling: (thrust: 10.0, max_speed: 10.0),
+                handling: (linear_drag: 0.3, angular_drag: 0.5),
                 mounts: [(id: "nose", size: small, kind: weapon, accepts: ["laser"])],
             )"#,
         );

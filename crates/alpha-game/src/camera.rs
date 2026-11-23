@@ -16,6 +16,8 @@ use crate::state::AppState;
 /// World units per pixel at rest. Bigger ships read better with a tighter
 /// camera; tactical view zooms out to the arena.
 const BASE_SCALE: f32 = 0.72;
+/// Speed at which the camera reaches its maximum zoom-out.
+const REFERENCE_SPEED: f32 = 320.0;
 
 pub struct CameraPlugin;
 
@@ -60,15 +62,18 @@ fn follow_camera(
             .single()
             .map(|window| window.height())
             .unwrap_or(720.0);
-        let radius = arena.as_ref().map(|arena| arena.radius).unwrap_or(1300.0);
-        // Fit the whole arena with a little margin. Orthographic `scale` is
-        // world units per pixel in the default 2D projection.
-        (
-            Vec2::ZERO,
-            (radius * 2.35 / height.max(1.0)).max(0.2),
-            9.0,
-            9.0,
-        )
+        let half = arena
+            .as_ref()
+            .map(|arena| arena.0.half_extents)
+            .unwrap_or(Vec2::new(1600.0, 1000.0));
+        let width = window
+            .single()
+            .map(|window| window.width())
+            .unwrap_or(1280.0);
+        // Fit the whole rectangle with a little margin. Orthographic `scale`
+        // is world units per pixel in the default 2D projection.
+        let fit = (half.x * 2.0 / width.max(1.0)).max(half.y * 2.0 / height.max(1.0));
+        (Vec2::ZERO, (fit * 1.12).max(0.2), 9.0, 9.0)
     } else {
         let Ok((player_transform, body)) = player.single() else {
             return;
@@ -80,7 +85,7 @@ fn follow_camera(
             .cursor
             .map(|cursor| (cursor - position).clamp_length_max(220.0) * 0.18)
             .unwrap_or(Vec2::ZERO);
-        let speed = (body.state.speed() / body.params.max_speed.max(1.0)).clamp(0.0, 1.0);
+        let speed = (body.state.speed() / REFERENCE_SPEED).clamp(0.0, 1.0);
         (
             position + body.state.vel * 0.3 + aim_offset,
             BASE_SCALE * (1.0 + 0.16 * speed),

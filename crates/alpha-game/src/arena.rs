@@ -6,6 +6,7 @@
 //! changes are picked up.
 
 use alpha_content::defs::ScenarioDef;
+use alpha_sim::arena::ArenaBounds;
 use alpha_sim::rng::Rng;
 use bevy::prelude::*;
 
@@ -22,12 +23,10 @@ impl Plugin for ArenaPlugin {
     }
 }
 
-/// Circular combat area. The same value is used by the wall collision and the
-/// ring drawn in `visuals`.
+/// Rectangular combat area with a soft border. The same bounds drive ship
+/// push-back, projectile cleanup, camera framing and the drawn border.
 #[derive(Resource, Debug, Clone, Copy)]
-pub struct Arena {
-    pub radius: f32,
-}
+pub struct Arena(pub ArenaBounds);
 
 /// FNV-1a, so a scenario always gets the same random seed.
 fn seed_from(id: &str) -> u64 {
@@ -56,8 +55,13 @@ fn spawn_arena(
         return;
     };
 
-    let radius = scenario.arena_radius.unwrap_or(1400.0);
-    commands.insert_resource(Arena { radius });
+    let size = scenario.arena.unwrap_or(Vec2::new(3200.0, 2000.0));
+    commands.insert_resource(Arena(ArenaBounds {
+        half_extents: size * 0.5,
+        margin: 180.0,
+        // Gradual: about 0.1 g at the very edge, squared towards it.
+        push: 90.0,
+    }));
     *rng = SimRng(Rng::new(seed_from(scenario.id.as_str())));
 
     info!(

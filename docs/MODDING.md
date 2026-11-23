@@ -55,7 +55,7 @@ assets/mods/
     name: "My Mod",
     description: "What it changes.",
     version: "0.1.0",
-    api_version: 1,
+    api_version: 2,
     authors: ["you"],
     depends_on: ["base"],     // hard requirement: load before this mod
     load_after: [],           // soft ordering if the mod is present
@@ -102,10 +102,13 @@ which is reported as an override warning. Use that for patches:
 
 `CONTENT_API_VERSION` in `alpha-content` is bumped when a data change would
 break existing files (removed/renamed fields, changed units). Additive fields
-with defaults do not bump it. A mod declaring a newer API than the game
-supports is rejected with an explanation.
+with defaults do not bump it. `MIN_CONTENT_API_VERSION` is raised when an old
+data shape is no longer understood; the game rejects both too-new and too-old
+mods with an explanation.
 
-Current version: **1**.
+Current version: **2** (minimum **2**). Version 2 replaced the abstract handling
+numbers with real engine modules and rectangular arenas; see
+`docs/DECISIONS.md`.
 
 ## Definition reference
 
@@ -123,52 +126,67 @@ strings.
     description: "Optional text.",
     class: interceptor,          // interceptor | fighter | corvette | frigate | cruiser
     hull: 120.0,                 // hull points before armour modules
-    mass: 24.0,                  // tons; modules add to it
+    mass: 24.0,                  // hull mass; modules add their own
     radius: 16.0,                // collision circle
     length: 56.0,                // visual triangle length
+    width: 36.0,                 // hull rectangle width (inertia estimate)
     handling: (
-        thrust: 85.0,            // forward acceleration (slow, heavy)
-        reverse_thrust: 40.0,
-        strafe_thrust: 60.0,
-        torque: 1.0,             // angular acceleration (rad/s²)
-        linear_drag: 0.20,       // 1/s; low = long coasting
-        angular_drag: 0.9,       // 1/s
-        max_speed: 280.0,        // caps the forward velocity component
-        boost_multiplier: 1.55,  // thrust and speed cap while boosting
+        linear_drag: 0.30,       // 1/s; low = long coasting
+        angular_drag: 0.50,      // 1/s; low = lots of rotational inertia
+        boost_multiplier: 1.55,  // main-engine thrust while boosting
+        inertia_multiplier: 1.0, // > 1 makes the same hull feel heavier
     ),
     mounts: [
+        // Engine cluster: position + angle define the force and its torque.
+        (id: "main_left", offset: (-24.0, 5.0), angle: 0.0,
+         size: medium, kind: engine, accepts: ["main"]),
+        (id: "main_right", offset: (-24.0, -5.0), angle: 0.0,
+         size: medium, kind: engine, accepts: ["main"]),
+        (id: "turn_left", offset: (22.0, 15.0), angle: 1.5708,
+         size: small, kind: engine, accepts: ["turn_left"]),
+        (id: "turn_right", offset: (22.0, -15.0), angle: -1.5708,
+         size: small, kind: engine, accepts: ["turn_right"]),
+        (id: "strafe_left", offset: (0.0, 19.0), angle: 1.5708,
+         size: small, kind: engine, accepts: ["strafe_left"]),
+        (id: "strafe_right", offset: (0.0, -19.0), angle: -1.5708,
+         size: small, kind: engine, accepts: ["strafe_right"]),
+        (id: "retro_left", offset: (26.0, 6.0), angle: 3.14159,
+         size: small, kind: engine, accepts: ["retro"]),
+        (id: "retro_right", offset: (26.0, -6.0), angle: 3.14159,
+         size: small, kind: engine, accepts: ["retro"]),
+        // Weapons and armour.
         (id: "nose", offset: (28.0, 0.0), size: small, kind: weapon, accepts: ["laser"]),
-        (id: "left_wing", offset: (4.0, 16.0), angle: 0.0, size: small, kind: weapon),
-        (id: "plating", offset: (0.0, 0.0), size: medium, kind: armor),
+        (id: "left_wing", offset: (8.0, 16.0), size: small, kind: weapon, accepts: ["laser"]),
+        (id: "plating", offset: (0.0, 0.0), size: small, kind: armor),
     ],
     sprite: "sprites/falcon.png", // optional, reserved: not rendered yet
 )
 ```
 
 Coordinates: +X is forward, +Y is up (Bevy 2D convention). `offset` is relative
-to the hull centre, in world units. `angle` is added to the hull heading when a
-weapon fires.
+to the hull centre, in world units. For weapons, `angle` is added to the hull
+heading when firing. For engines, `angle` is the direction of the thrust force
+in hull-local space (`0` = forward, `3.14159` = backwards, `1.5708` = left).
 
-**Scale conventions (current heavy tuning).** Hulls are about 50–80 units long;
-choose `radius` around 0.3 × `length` and place mount offsets inside the hull
-silhouette (nose near `length/2`, wings near the visual half-width). Speeds are
-200–280 u/s and drag is 0.20–0.25, so ships coast for several seconds; low
-torque (0.5–1.0) with angular drag around 0.75–0.9 makes turns take a second or
-two. Heavy hulls (corvettes) should sit at the low end of thrust/torque and the
-high end of mass and hull. Weapons in this scale use projectile speeds around
-450–650 u/s, lifetimes 2–3 s and projectile radii 4–6. These are starting
-points, not rules: copy a base hull and adjust from there.
+**How the flight model uses this.** Each fitted engine module becomes a
+thruster at its mount position, pointing along the mount angle, with the thrust
+from the module. Every tick the ship sums all forces (`F = m·a`) and all moments
+(`τ = r × F`, `α = τ / I`). So:
 
-`mounts` fields:
+* two symmetric main drives accelerate without yaw;
+* losing one main drive produces yaw and half thrust;
+* moving turn thrusters further from the centre turns faster;
+* mass and inertia come from the hull plus every fitted module, so a heavily
+  armoured ship handles worse.
 
-| Field | Default | Meaning |
-|---|---|---|
-| `id` | — | unique within the hull; loadouts refer to it |
-| `offset` | `(0,0)` | mounting position |
-| `angle` | `0.0` | extra firing angle |
-| `size` | `small` | `small` < `medium` < `large` |
-| `kind` | `weapon` | `weapon`, `engine`, `armor`, `shield`, `reactor`, `utility` |
-| `accepts` | `[]` | fitting tags the mount accepts; empty means any module of the right kind/size |
+There is no hard speed cap. Drag balances thrust, giving each ship a terminal
+speed; boost raises main thrust temporarily.
+
+**Scale conventions.** Hulls are 50–80 units long; `radius` is roughly
+`0.3 × length`, and `width` defaults to `0.64 × length` if omitted. Main drives
+are in the thousands of force units (base `main_drive` is 1900), turn thrusters
+around 28, strafe around 650. Don't tune these in isolation: mass and inertia
+scale everything, and `inertia_multiplier` is the per-hull feel knob.
 
 ### Weapon
 
@@ -196,12 +214,48 @@ points, not rules: copy a base hull and adjust from there.
     name: "Repeater",
     size: small,
     mass: 1.2,
+    health: 25.0,                // structural hit points
     tags: ["laser", "energy"],   // matched against a mount's accepts list
     effect: ( type: "weapon", weapon: "mymod.weapon.repeater" ),
 )
 ```
 
-`tags` are short lowercase tokens (`laser`, `kinetic`, `missile`, `support`, …).
+Every fitted module is an independent system with its own health. Projectile
+hits damage the module nearest the impact; at zero health it becomes
+**disabled/destroyed**:
+
+* weapon modules stop firing,
+* engine modules stop producing thrust (their thruster is disabled),
+* other modules are tracked for the HUD/future systems but currently have no
+  effect when destroyed (armour's hull bonus remains, for example).
+
+An engine module:
+
+```ron
+(
+    kind: "module",
+    id: "mymod.module.main_drive",
+    name: "Main Drive",
+    size: medium,
+    mass: 5.0,
+    health: 50.0,
+    tags: ["main"],
+    effect: ( type: "engine", thrust: 1900.0, control: main ),
+)
+```
+
+`engine.control` is the pilot input that fires it:
+
+| Control | Fires on | Typical placement |
+|---|---|---|
+| `main` | forward throttle (and boost) | rear, symmetric pair |
+| `retro` | reverse throttle / braking | front, symmetric pair |
+| `strafe_left` | strafe left (`A`) | hull side, centreline |
+| `strafe_right` | strafe right (`D`) | hull side, centreline |
+| `turn_left` | turn left / counter-clockwise | nose side |
+| `turn_right` | turn right / clockwise | nose side |
+
+`tags` are short lowercase tokens (`laser`, `kinetic`, `main`, `turn_left`, …).
 Mods may invent tags; an unknown tag simply never matches. A mount with
 `accepts: ["laser", "missile"]` fits modules tagged `laser` **or** `missile`
 (OR semantics), as long as kind and size also match. A mount with no `accepts`
@@ -212,9 +266,9 @@ and duplicates.
 
 | Effect | Fields | Applied today |
 |---|---|---|
-| `weapon` | `weapon` | yes, adds a firing mount |
-| `armor` | `hull_bonus` | yes, adds hull |
-| `engine` | `thrust_bonus`, `torque_bonus` | yes, adds handling |
+| `weapon` | `weapon` | yes, fires if the module is operational |
+| `armor` | `hull_bonus` | yes, adds hull at spawn |
+| `engine` | `thrust`, `control` | yes, becomes a thruster |
 | `shield` | `capacity`, `regen` | parsed, validated, not simulated yet |
 | `reactor` | `power` | parsed, reserved |
 | `utility` | — | parsed, reserved |
@@ -228,8 +282,8 @@ A module fits a mount when **all** of these hold:
 
 Example: the base Mauler's nose mount is `kind: weapon, size: medium,
 accepts: ["kinetic"]`, so it takes the autocannon but not the pulse laser. The
-Kestrel's wing mounts accept only `laser`, so kinetic modules are rejected with
-an error naming the mount, the module and both tag lists.
+Kestrel's main mounts accept `main`, so only a main drive (or another module
+tagged `main`) fits there.
 
 ### Faction
 
@@ -254,15 +308,26 @@ uses team (player vs hostile) and colour.
     id: "mymod.scenario.patrol",
     name: "Patrol",
     description: "Optional.",
-    arena_radius: 1400.0,
+    arena: (3200.0, 2000.0),     // full rectangle, centred on the origin
     player: (
         ship: "base.ship.kestrel",
         faction: "base.faction.freeholds",
         position: (0.0, 0.0),
         heading: 0.0,
         loadout: [
+            // Engines are fitted like any other module.
+            (mount: "main_left", module: "base.module.main_drive"),
+            (mount: "main_right", module: "base.module.main_drive"),
+            (mount: "turn_left", module: "base.module.turn_thruster_left"),
+            (mount: "turn_right", module: "base.module.turn_thruster_right"),
+            (mount: "strafe_left", module: "base.module.strafe_thruster_left"),
+            (mount: "strafe_right", module: "base.module.strafe_thruster_right"),
+            (mount: "retro_left", module: "base.module.retro_thruster"),
+            (mount: "retro_right", module: "base.module.retro_thruster"),
             (mount: "nose", module: "base.module.pulse_laser"),
-            (mount: "engine", module: "base.module.vector_thrusters"),
+            (mount: "left_wing", module: "base.module.pulse_laser"),
+            (mount: "right_wing", module: "base.module.pulse_laser"),
+            (mount: "plating", module: "base.module.light_plating"),
         ],
     ),
     // Friendly AI wingmen: same shape as `player`, but they obey fleet orders.
@@ -273,6 +338,7 @@ uses team (player vs hostile) and colour.
             position: (-250.0, 200.0),
             heading: 0.0,
             ai: chase,
+            // Full engine fit omitted here for brevity; see base scenario.
             loadout: [
                 (mount: "nose", module: "base.module.pulse_laser"),
             ],
@@ -310,10 +376,11 @@ scenario picker will remove this rule.
 The loader checks, among others:
 
 * IDs parse and are prefixed with the mod ID (warning).
-* Numbers are finite and in range (`hull > 0`, `cooldown > 0`, `spread >= 0`, …).
+* Numbers are finite and in range (`hull > 0`, `cooldown > 0`, `health > 0`,
+  engine `thrust > 0`, `spread >= 0`, ...).
 * Every module's weapon exists.
 * Every scenario resolves: ship exists, mounts exist, modules exist, kinds,
-  sizes and fitting tags fit, factions exist, arena radius is positive.
+  sizes and fitting tags fit, factions exist, and the arena size is positive.
 * Fitting tags are lowercase, 1–32 characters, and not duplicated.
 * Every ship has unique mount IDs.
 
@@ -334,6 +401,11 @@ Run `alpha-validate` before shipping. Warnings do not fail the command; errors d
 * **Single player, one directly flown ship.** Scenarios can add AI allies and
   the Tab tactical view issues fleet orders today. Per-ship/per-flight selection,
   formations and multiple player-flown ships are the next fleet milestone.
+* **Destroyed non-engine/weapon modules have no gameplay effect yet.** Their
+  status is tracked and shown, but armour/shield/reactor effects are not removed
+  when they die. Shields and power are still not simulated.
+* **Module damage numbers are provisional.** A hit damages the nearest module
+  and the hull; health and the damage split are data-tunable but not final.
 * **No co-op or network play.** Multiplayer is deferred until single-player
   control and command are satisfying.
 * **No mod settings/UI.** `enabled` and load order come from manifests; there is

@@ -324,3 +324,36 @@ Momentum means overshoot and drift are normal, and the AI needs real braking
 weapon files are the first tuning surface, `camera.rs` scale second, controller
 gains last. If it overshoots the target feel, adjust drag/torque in small steps
 and keep the aim convergence test green.
+
+---
+
+## 0019 — Thrusters, damageable modules, rectangular arena (content API v2)
+
+**Context:** the abstract "thrust/torque" model could not express different
+engine layouts, asymmetric damage or a non-arcade playfield. The user wants
+engines to occupy mounts like weapons, be destroyable, and movement to emerge
+from where thrust is applied.
+
+**Decision:**
+
+* Every engine module is a thruster with a mount offset, a local direction, a
+  maximum force and a control channel (`main`, `retro`, `strafe_left/right`,
+  `turn_left/right`). The fixed step sums forces and moments:
+  `a = ΣF/m`, `α = Σ(r×F)/I`. No hard speed cap; drag sets terminal speed.
+* Hull mass and moment of inertia are derived from `ShipDef` size/mass, module
+  masses at their mounts, and `handling.inertia_multiplier`. `HandlingDef` keeps
+  only drag/boost/inertia; thrust is equipment.
+* Modules have `health`; projectile hits damage the module nearest the impact.
+  At zero health a module is disabled: weapons stop firing, engines stop
+  thrusting. Other module effects are tracked but not yet removed.
+* The arena is a rectangle (`ScenarioDef.arena = (width, height)`); a soft border
+  applies a gradual inward acceleration near the edges, with a hard clamp only as
+  a safety net. Circular arenas and the `arena_radius` field are removed.
+* Content API version bumps to **2**; base and example mods are updated.
+
+**Consequences:** ship feel is now a layout problem (where are the engines, how
+much mass, where is the inertia), and combat can take away capabilities instead
+of only hull points. Mods must provide engine modules/fittings for a ship to
+move. Tuning order: engine thrust/placement → mass/inertia → drag/angular drag →
+controller gains. Damage may need health/damage-fraction tuning if fights become
+too disabling-heavy.

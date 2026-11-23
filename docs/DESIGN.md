@@ -39,28 +39,35 @@ stretch goal.
 
 ### Flight model
 
-A 2D "arcade Newtonian" ship in `alpha-sim::flight`:
+Ships move because thrusters push them, not because a handling number says so.
+A hull has engine mounts at specific positions and angles; engine modules fitted
+there become thrusters with a maximum force and a control channel (main, retro,
+strafe left/right, turn left/right). Each fixed tick:
 
-* Thrust accelerates along the heading; `S` accelerates backwards.
-* Drag decays velocity asymptotically (`1 / (1 + drag·dt)`, so it never flips).
-* `max_speed` caps the **forward** component; lateral drift keeps momentum.
-  Turning at top speed bleeds speed instead of snapping the vector.
-* Torque accelerates angular velocity; angular drag limits turn rate.
-* Boost raises thrust and the speed cap.
-* The arena is a circle; hitting the wall pushes the ship in and reflects part
-  of the velocity.
+* every active thruster adds a force at its offset (`F = m·a`),
+* the sum of their moments spins the ship (`τ = r × F`, `α = τ / I`),
+* mass and moment of inertia come from the hull plus fitted modules.
 
-All of it runs at a fixed 60 Hz and is a pure function of
-`(state, control, params, dt)`. Tuning lives in data (`handling` in a ship
-definition), not in constants.
+So two symmetric main drives accelerate straight, losing one yaws and halves
+thrust, turn thrusters far from the centre respond faster, and a heavy corvette
+with engines near the centreline turns like a barge. Mouse aiming is a PD
+controller that requests a turn; the thrusters and inertia decide how quickly it
+happens. There is no hard speed cap: drag balances thrust and gives a terminal
+speed, while low drag means long coasting and overshoot.
 
-The current tuning is deliberately **heavy**: hulls are roughly 50–80 world
-units long, top speeds are 200–280 u/s, linear drag is 0.20–0.25 (long
-coasting), and torque is low relative to angular drag (about 1–2 seconds to
-swing through a radian). Mouse aiming uses a PD controller in `alpha-sim` so
-turn rate still comes from hull torque. The goal is capital-ship-inertia rather
-than Asteroids twitch. Numbers are starting points; tune `handling` first,
-camera scale second, controller gains last.
+Engine modules use the same mount/fitting system as weapons: position, angle,
+size, accepted tags, mass. The handling block now only holds drag, boost and an
+inertia multiplier; everything propulsive is fitted equipment. Modules also have
+health: enemy fire damages the module nearest the impact, and destroyed engines
+stop thrusting while destroyed weapons stop firing. This makes placement and
+damage matter, not just raw stats.
+
+### Arena
+
+The map is a rectangle, not a circle. Near each edge a soft border applies a
+gradual inward push proportional to penetration; there is no bounce and no hard
+wall in normal flight. A hard clamp exists only as a safety net against extreme
+thrust. The border zone is drawn so the player can see it coming.
 
 ### Weapons and damage
 
@@ -69,14 +76,17 @@ camera scale second, controller gains last.
 * A module (`ModuleDef`) carries a weapon profile or modifies stats (armour,
   engine, future shield/reactor). Modules also carry **fitting tags**.
 * A hull (`ShipDef`) declares **separate mounts**: position, angle, size, kind
-  and an optional list of accepted tags.
+  and an optional list of accepted tags. Engine mounts use the same structure as
+  weapon mounts; a thruster's force direction and moment arm come from its mount.
 * A spawn (`ShipSpawn`) fits modules into mounts; the registry resolves this to
   a `ShipBuild` with effective hull, mass, handling and weapons, rejecting wrong
   kinds, oversized modules and tag mismatches with a file-specific error.
 * Projectiles use **swept** segment-circle collision, so fast shots cannot
   tunnel through hulls. Damage is team-based; friendly fire is off for now.
-* Hull points are simple and visible on the HUD. Shields are parsed and shown
-  in data but not simulated yet.
+* Hull points are simple and visible on the HUD, as is the state of the ship's
+  systems. Shields are parsed and shown in data but not simulated yet.
+* Modules have structural health. A hit damages the system nearest the impact
+  (position matters), and destroyed engines or weapons stop functioning.
 
 ### AI
 
@@ -99,14 +109,17 @@ The data model supports the important parts today:
 * **Hulls** have mass, hull points, handling and a list of **mounts**.
 * **Mounts** have a kind (weapon/armor/shield/engine/reactor/utility), a size
   (small/medium/large), a position, a facing, and optional `accepts` tags.
+  Engine mounts additionally define where thrust is applied and which way it
+  pushes.
 * **Modules** have a size, mass, tags and an effect. A module fits a mount when
   kind matches, the mount is equal-or-larger, and — if the mount lists accepted
   tags — the module carries at least one of them.
 * A **loadout** assigns modules to mounts. The registry validates every
   assignment and reports unknown mounts/modules, wrong kinds, oversized modules
   and tag conflicts with file paths.
-* **Mass** accumulates; armour changes hull, engine modules change
-  thrust/torque, shields are resolved but not simulated.
+* **Mass and inertia** accumulate; armour changes hull, engine modules add
+  thrusters, shields are resolved but not simulated. Modules have health and
+  can be disabled by fire; disabled engines/weapons stop working.
 
 The hangar milestone adds UI on top of this: browse hulls, drag modules between
 mounts, see mass/hull/speed/weapon stats update live, save a loadout. Fleet
@@ -116,7 +129,9 @@ Deliberate simplifications for now:
 
 * No power/heat budget. `energy_cost` and reactor `power` are parsed so old
   mods keep working when/if an energy system lands.
-* No shield simulation, no subsystem damage, no crew.
+* No shield simulation, no crew. Subsystem damage is implemented for engines and
+  weapons; destroyed armour/shield/reactor modules are tracked but do not remove
+  their passive effects yet.
 * Fitting tags are an OR set of short strings. If a specific hull needs a more
   complex rule ("medium kinetic only, no missiles"), extend the data model
   explicitly rather than piling up special cases in the registry.
@@ -126,10 +141,11 @@ Deliberate simplifications for now:
 The first loop is single-ship, but the architecture and the roadmap aim at
 fleets *before* an overworld. The intended control scheme:
 
-* **Fly one ship directly.** Mouse aims the ship (PD steering through the
-  hull's torque, so turn rate stays a hull stat); `W/S` thrust and reverse,
-  `A/D` strafe left/right, `Shift` boosts, left mouse or `Space` fires. No
-  keyboard turning in normal play; the mouse is the stick.
+* **Fly one ship directly.** Mouse aims the ship through a PD request; the
+  fitted turn thrusters, their placement and the hull's inertia decide how fast
+  it actually rotates. `W/S` thrust and reverse, `A/D` strafe left/right,
+  `Shift` boosts, left mouse or `Space` fires. `Q/E` is an optional keyboard
+  turn override.
 * **`Tab` tactical view.** The game pauses and the camera fits the whole arena.
   From there the player commands AI wingmen: left-click an enemy to focus fire,
   right-click to set a rally point, `H` hold, `G` engage nearest, `Y` retreat.

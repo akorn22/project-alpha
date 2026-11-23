@@ -129,6 +129,13 @@ pub(crate) fn validate(db: &ContentDb) -> Vec<ContentError> {
                 format!("mass must be >= 0, got {}", module.mass),
             ));
         }
+        if !positive(module.health) {
+            problems.push(invalid(
+                module,
+                key.clone(),
+                format!("health must be > 0, got {}", module.health),
+            ));
+        }
         check_tags(&mut problems, module, &key, "module", &module.tags);
         match &module.effect {
             ModuleKind::Weapon { weapon } => {
@@ -158,15 +165,12 @@ pub(crate) fn validate(db: &ContentDb) -> Vec<ContentError> {
                     ));
                 }
             }
-            ModuleKind::Engine {
-                thrust_bonus,
-                torque_bonus,
-            } => {
-                if !non_negative(*thrust_bonus) || !non_negative(*torque_bonus) {
+            ModuleKind::Engine { thrust, .. } => {
+                if !positive(*thrust) {
                     problems.push(invalid(
                         module,
                         key.clone(),
-                        format!("engine bonuses must be >= 0, got {thrust_bonus}/{torque_bonus}"),
+                        format!("engine thrust must be > 0, got {thrust}"),
                     ));
                 }
             }
@@ -237,13 +241,18 @@ fn check_ship(problems: &mut Vec<ContentError>, ship: &Sourced<ShipDef>) {
             ));
         }
     }
+    if let Some(width) = ship.width
+        && !positive(width)
+    {
+        problems.push(invalid(
+            ship,
+            key.clone(),
+            format!("width must be > 0, got {width}"),
+        ));
+    }
 
     let handling = &ship.handling;
     for (field, value) in [
-        ("thrust", handling.thrust),
-        ("reverse_thrust", handling.reverse_thrust),
-        ("strafe_thrust", handling.strafe_thrust),
-        ("torque", handling.torque),
         ("linear_drag", handling.linear_drag),
         ("angular_drag", handling.angular_drag),
     ] {
@@ -255,22 +264,17 @@ fn check_ship(problems: &mut Vec<ContentError>, ship: &Sourced<ShipDef>) {
             ));
         }
     }
-    if !positive(handling.max_speed) {
-        problems.push(invalid(
-            ship,
-            key.clone(),
-            format!("handling.max_speed must be > 0, got {}", handling.max_speed),
-        ));
-    }
-    if !positive(handling.boost_multiplier) {
-        problems.push(invalid(
-            ship,
-            key.clone(),
-            format!(
-                "handling.boost_multiplier must be > 0, got {}",
-                handling.boost_multiplier
-            ),
-        ));
+    for (field, value) in [
+        ("boost_multiplier", handling.boost_multiplier),
+        ("inertia_multiplier", handling.inertia_multiplier),
+    ] {
+        if !positive(value) {
+            problems.push(invalid(
+                ship,
+                key.clone(),
+                format!("handling.{field} must be > 0, got {value}"),
+            ));
+        }
     }
 
     let mut mount_ids = std::collections::BTreeSet::new();
@@ -322,13 +326,13 @@ fn check_scenario(
     if scenario.name.trim().is_empty() {
         problems.push(invalid(scenario, key.clone(), "name is empty"));
     }
-    if let Some(radius) = scenario.arena_radius
-        && !positive(radius)
+    if let Some(arena) = scenario.arena
+        && (!positive(arena.x) || !positive(arena.y))
     {
         problems.push(invalid(
             scenario,
             key.clone(),
-            format!("arena_radius must be > 0, got {radius}"),
+            format!("arena size must be positive, got {arena:?}"),
         ));
     }
 

@@ -5,13 +5,13 @@
 //! team-based: hostile shots only hurt the player, player shots only hurt
 //! hostiles. Friendly fire is a later, data-driven decision.
 
-use alpha_sim::collision::segment_hits_circle;
+use alpha_sim::collision::{closest_point_on_segment, segment_hits_circle};
 use alpha_sim::combat::Projectile;
 use alpha_sim::rng::Rng;
 use bevy::prelude::*;
 
 use crate::arena::Arena;
-use crate::ship::{FireRequest, Health, PlayerShip, ShipBody, Team, Weapons};
+use crate::ship::{FireRequest, Health, PlayerShip, ShipBody, ShipSystems, Team};
 use crate::state::{AppState, playing};
 use crate::visuals;
 
@@ -54,24 +54,34 @@ pub struct Bullet {
 fn fire_weapons(
     mut commands: Commands,
     mut rng: ResMut<SimRng>,
-    mut ships: Query<(Entity, &ShipBody, &mut Weapons, &Team, &mut FireRequest)>,
+    mut ships: Query<(Entity, &ShipBody, &mut ShipSystems, &Team, &mut FireRequest)>,
 ) {
-    for (ship, body, mut weapons, team, mut request) in &mut ships {
+    for (ship, body, mut systems, team, mut request) in &mut ships {
         if !request.0 {
             continue;
         }
         request.0 = false;
 
-        for mount in &mut weapons.0 {
-            let Some(shot) =
-                mount
-                    .state
-                    .try_fire(&mount.spec, body.state.heading + mount.angle, &mut rng.0)
-            else {
+        for module in &mut systems.modules {
+            if !module.operational {
+                continue;
+            }
+            let Some(weapon) = module.weapon.as_mut() else {
+                continue;
+            };
+            let Some(shot) = weapon.state.try_fire(
+                &weapon.spec,
+                body.state.heading + module.mount.angle,
+                &mut rng.0,
+            ) else {
                 continue;
             };
 
-            let muzzle = body.state.pos + mount.offset.rotate(Vec2::from_angle(body.state.heading));
+            let muzzle = body.state.pos
+                + module
+                    .mount
+                    .offset
+                    .rotate(Vec2::from_angle(body.state.heading));
             let projectile = Projectile {
                 pos: muzzle,
                 vel: shot.velocity + body.state.vel,
@@ -90,7 +100,7 @@ fn fire_weapons(
                 Sprite::from_color(team.bullet_color(), Vec2::splat(shot.radius * 2.0)),
                 DespawnOnExit(AppState::Combat),
             ));
-            debug!(?ship, mount = %mount.mount_id, "fired");
+            debug!(?ship, weapon = %module.module.name, "fired");
         }
     }
 }
@@ -103,6 +113,7 @@ fn step_bullets(
     mut bullets: Query<(Entity, &mut Bullet, &mut Transform)>,
     ships: Query<(Entity, &ShipBody, &Team, Option<&PlayerShip>)>,
     mut health: Query<&mut Health>,
+    mut systems: Query<&mut ShipSystems>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     for (entity, mut bullet, mut transform) in &mut bullets {
@@ -114,7 +125,7 @@ fn step_bullets(
         transform.translation = to.extend(2.0);
 
         if let Some(arena) = &arena
-            && to.length() > arena.radius + 64.0
+            && !arena.0.contains(to, 64.0)
         {
             commands.entity(entity).despawn();
             continue;
@@ -140,15 +151,41 @@ fn step_bullets(
                 continue;
             }
 
+            let impact = closest_point_on_segment(from, to, body.state.pos);
+            let local_impact =
+                Vec2::from_angle(-body.state.heading).rotate(impact - body.state.pos);
+
+            // Damage a system near the impact. Weapons and engines stop working
+            // when their module is destroyed; the flight step reads the flag on
+            // the next tick.
+            if let Ok(mut systems) = systems.get_mut(ship)
+                && let Some(index) = systems.nearest_module(local_impact, body.radius * 2.0)
+            {
+                let module_name = systems.modules[index].module.name.clone();
+                let mount = systems.modules[index].mount.clone();
+                if systems.damage_module(index, bullet.projectile.damage * 0.7) {
+                    let module_pos =
+                        body.state.pos + mount.offset.rotate(Vec2::from_angle(body.state.heading));
+                    info!("module destroyed: {module_name}");
+                    visuals::spawn_burst(
+                        &mut commands,
+                        &mut rng.0,
+                        module_pos,
+                        Color::srgb(1.0, 0.55, 0.2),
+                        10,
+                    );
+                }
+            }
+
             let outcome = health.hull.damage(bullet.projectile.damage);
             hit = true;
             if outcome != alpha_sim::combat::Damage::Ignored {
                 visuals::spawn_burst(
                     &mut commands,
                     &mut rng.0,
-                    body.state.pos,
+                    impact,
                     Color::srgb(1.0, 0.7, 0.3),
-                    5,
+                    4,
                 );
             }
             if outcome == alpha_sim::combat::Damage::Destroyed {

@@ -1,0 +1,11 @@
+(
+    kind: "module",
+    id: "base.module.heavy_main_drive",
+    name: "Heavy Main Drive",
+    description: "A corvette-scale main engine. Losing one is very noticeable.",
+    size: large,
+    mass: 10.0,
+    health: 80.0,
+    tags: ["main"],
+    effect: ( type: "engine", thrust: 3600.0, control: main ),
+)

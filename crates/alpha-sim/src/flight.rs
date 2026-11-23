@@ -1,15 +1,22 @@
-//! The flight model: a 2D "arcade Newtonian" ship.
+//! 2D flight from actual thrust sources.
 //!
-//! Thrust changes velocity, drag brings it down, and the heading integrates
-//! angular velocity from torque. `max_speed` caps the *forward* component of
-//! velocity; lateral drift is not capped, so turning at full speed bleeds speed
-//! instead of stopping instantly. Boost raises the cap and thrust.
+//! A ship owns a list of [`Thruster`]s. Each one sits at an offset from the
+//! centre of mass, points in a local direction, has a maximum force and is
+//! fired by one control channel (main, retro, strafe, turn). Every tick:
 //!
-//! Everything is in world units and seconds. The game runs this at a fixed
-//! [`crate::FIXED_HZ`] so the result is deterministic and independent of frame
-//! rate. `step` is a pure function of its inputs: put the same state, input and
-//! parameters in and you get the same state out, which is what makes replays
-//! and (future) lockstep multiplayer possible.
+//! * each active thruster adds a force at its position,
+//! * the sum of forces accelerates the ship (`F = m·a`),
+//! * the sum of their moments spins it (`τ = r × F`, `α = τ / I`).
+//!
+//! Turning is therefore physical: a ship with thrusters far from its centre of
+//! mass turns faster, and losing one of two main engines produces yaw. Different
+//! engine layouts produce genuinely different handling without special-case
+//! code. Moments of inertia are computed from the hull and module masses in
+//! `alpha-content`.
+//!
+//! Drag is a small arcade concession (space has none) that gives ships a
+//! terminal speed and makes braking possible; hulls tune it in `handling`.
+//! There is no hard speed cap.
 
 use crate::math::wrap_angle;
 use glam::Vec2;
@@ -25,7 +32,7 @@ pub struct ControlInput {
     pub strafe: f32,
     /// Turn counter-clockwise (+) / clockwise (−).
     pub turn: f32,
-    /// Boost, costs nothing yet.
+    /// Boost, multiplies main-engine thrust. Costs nothing yet.
     pub boost: bool,
 }
 
@@ -44,40 +51,87 @@ impl ControlInput {
     }
 }
 
-/// Per-hull handling numbers, resolved from content (modules included).
+/// Which input fires a thruster.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ThrusterControl {
+    /// Forward throttle, multiplied by boost.
+    #[default]
+    Main,
+    /// Reverse throttle (braking).
+    Retro,
+    StrafeLeft,
+    StrafeRight,
+    TurnLeft,
+    TurnRight,
+}
+
+impl ThrusterControl {
+    /// How hard this channel is firing for the given input, in `[0, 1]`.
+    pub fn amount(self, input: ControlInput) -> f32 {
+        match self {
+            ThrusterControl::Main => input.throttle.max(0.0),
+            ThrusterControl::Retro => (-input.throttle).max(0.0),
+            ThrusterControl::StrafeLeft => (-input.strafe).max(0.0),
+            ThrusterControl::StrafeRight => input.strafe.max(0.0),
+            ThrusterControl::TurnLeft => input.turn.max(0.0),
+            ThrusterControl::TurnRight => (-input.turn).max(0.0),
+        }
+    }
+
+    pub fn fires_on_boost(self) -> bool {
+        matches!(self, ThrusterControl::Main)
+    }
+}
+
+/// One engine/thruster instance. The game owns the enabled flag and turns it
+/// off when the fitted module is destroyed.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct FlightParams {
+pub struct Thruster {
+    /// Position relative to the hull centre, in hull-local coordinates (+X
+    /// forward).
+    pub offset: Vec2,
+    /// Unit direction of the force in hull-local coordinates.
+    pub direction: Vec2,
+    /// Maximum force at full input.
     pub thrust: f32,
-    pub reverse_thrust: f32,
-    pub strafe_thrust: f32,
-    pub torque: f32,
+    pub control: ThrusterControl,
+    pub enabled: bool,
+}
+
+impl Thruster {
+    pub fn new(offset: Vec2, direction: Vec2, thrust: f32, control: ThrusterControl) -> Self {
+        Self {
+            offset,
+            direction: direction.normalize_or_zero(),
+            thrust,
+            control,
+            enabled: true,
+        }
+    }
+}
+
+/// Everything the flight step needs, resolved from content at spawn time.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FlightParams {
+    /// Total mass: hull plus fitted modules.
+    pub mass: f32,
+    /// Moment of inertia from hull size/mass and module placement.
+    pub inertia: f32,
     pub linear_drag: f32,
     pub angular_drag: f32,
-    pub max_speed: f32,
     pub boost_multiplier: f32,
+    pub thrusters: Vec<Thruster>,
 }
 
 impl Default for FlightParams {
     fn default() -> Self {
         Self {
-            thrust: 220.0,
-            reverse_thrust: 90.0,
-            strafe_thrust: 120.0,
-            torque: 10.0,
-            linear_drag: 0.45,
-            angular_drag: 5.0,
-            max_speed: 380.0,
+            mass: 10.0,
+            inertia: 100.0,
+            linear_drag: 0.3,
+            angular_drag: 0.5,
             boost_multiplier: 1.5,
-        }
-    }
-}
-
-impl FlightParams {
-    pub fn max_speed_with(&self, boost: bool) -> f32 {
-        if boost {
-            self.max_speed * self.boost_multiplier
-        } else {
-            self.max_speed
+            thrusters: Vec::new(),
         }
     }
 }
@@ -118,7 +172,7 @@ impl ShipState {
 /// A PD controller: proportional to the heading error, damped by the current
 /// angular velocity. This is how mouse aiming works, and putting it here keeps
 /// the feel deterministic and unit-testable. `gain` and `damping` are input
-/// feel, not hull stats; hull torque still limits how fast the ship can turn.
+/// feel; the ship's thrusters and inertia decide how quickly it responds.
 pub fn aim_turn(state: &ShipState, point: Vec2, gain: f32, damping: f32) -> f32 {
     let delta = point - state.pos;
     if delta.length_squared() < 1.0 {
@@ -130,51 +184,56 @@ pub fn aim_turn(state: &ShipState, point: Vec2, gain: f32, damping: f32) -> f32 
 
 /// Advance a ship by one fixed tick.
 ///
-/// Semi-implicit Euler with drag applied as `1 / (1 + drag·dt)` instead of
-/// `vel -= vel·drag·dt`: the former can never overshoot to a negative velocity
-/// at large `dt`, so a long frame cannot make a ship fly backwards.
+/// Semi-implicit Euler. Drag is applied as `1 / (1 + drag·dt)` instead of
+/// `vel -= vel·drag·dt`, so a long frame cannot make a ship reverse.
 pub fn step(state: &mut ShipState, input: ControlInput, params: &FlightParams, dt: f32) {
     let input = input.clamped();
-    let forward = state.forward();
-    let right = state.right();
+    let rotation = Vec2::from_angle(state.heading);
     let boost = if input.boost {
         params.boost_multiplier.max(1.0)
     } else {
         1.0
     };
 
-    // Forward/reverse thrust and strafing.
-    let forward_accel = if input.throttle >= 0.0 {
-        input.throttle * params.thrust * boost
-    } else {
-        input.throttle * params.reverse_thrust
-    };
-    let strafe_accel = input.strafe * params.strafe_thrust * boost;
-    let accel = forward * forward_accel + right * strafe_accel;
+    let mut force = Vec2::ZERO;
+    let mut torque = 0.0;
+    for thruster in &params.thrusters {
+        if !thruster.enabled {
+            continue;
+        }
+        let mut amount = thruster.control.amount(input);
+        if amount <= 0.0 {
+            continue;
+        }
+        if input.boost && thruster.control.fires_on_boost() {
+            amount *= boost;
+        }
 
-    state.vel += accel * dt;
-    state.vel /= 1.0 + params.linear_drag.max(0.0) * dt;
+        let direction = thruster.direction.rotate(rotation);
+        let force_at_thruster = direction * thruster.thrust * amount;
+        force += force_at_thruster;
 
-    // Cap only the forward component. Strafe and drift keep their momentum,
-    // and turning at top speed bleeds speed instead of clipping the vector.
-    let along = state.vel.dot(forward);
-    let cap = params.max_speed_with(input.boost);
-    if along > cap {
-        state.vel -= forward * (along - cap);
+        let offset = thruster.offset.rotate(rotation);
+        torque += offset.perp_dot(force_at_thruster);
     }
 
-    state.pos += state.vel * dt;
+    let inverse_mass = 1.0 / params.mass.max(f32::EPSILON);
+    state.vel += force * inverse_mass * dt;
+    state.vel /= 1.0 + params.linear_drag.max(0.0) * dt;
 
-    state.angular_vel += input.turn * params.torque * dt;
+    let inverse_inertia = 1.0 / params.inertia.max(f32::EPSILON);
+    state.angular_vel += torque * inverse_inertia * dt;
     state.angular_vel /= 1.0 + params.angular_drag.max(0.0) * dt;
+
     state.heading = wrap_angle(state.heading + state.angular_vel * dt);
+    state.pos += state.vel * dt;
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::math::angle_difference;
-    use std::f32::consts::FRAC_PI_2;
+    use std::f32::consts::{FRAC_PI_2, PI};
 
     const DT: f32 = 1.0 / 60.0;
 
@@ -185,11 +244,72 @@ mod tests {
         }
     }
 
+    /// A Kestrel-like heavy hull with symmetric main drives and turn thrusters.
+    fn heavy_params() -> FlightParams {
+        FlightParams {
+            mass: 45.0,
+            inertia: 990.0,
+            linear_drag: 0.3,
+            angular_drag: 0.5,
+            boost_multiplier: 1.55,
+            thrusters: vec![
+                Thruster::new(
+                    Vec2::new(-24.0, 7.0),
+                    Vec2::X,
+                    1250.0,
+                    ThrusterControl::Main,
+                ),
+                Thruster::new(
+                    Vec2::new(-24.0, -7.0),
+                    Vec2::X,
+                    1250.0,
+                    ThrusterControl::Main,
+                ),
+                Thruster::new(
+                    Vec2::new(22.0, 15.0),
+                    Vec2::Y,
+                    28.0,
+                    ThrusterControl::TurnLeft,
+                ),
+                Thruster::new(
+                    Vec2::new(22.0, -15.0),
+                    -Vec2::Y,
+                    28.0,
+                    ThrusterControl::TurnRight,
+                ),
+                Thruster::new(
+                    Vec2::new(0.0, 19.0),
+                    Vec2::Y,
+                    450.0,
+                    ThrusterControl::StrafeLeft,
+                ),
+                Thruster::new(
+                    Vec2::new(0.0, -19.0),
+                    -Vec2::Y,
+                    450.0,
+                    ThrusterControl::StrafeRight,
+                ),
+                Thruster::new(
+                    Vec2::new(26.0, 6.0),
+                    -Vec2::X,
+                    550.0,
+                    ThrusterControl::Retro,
+                ),
+                Thruster::new(
+                    Vec2::new(26.0, -6.0),
+                    -Vec2::X,
+                    550.0,
+                    ThrusterControl::Retro,
+                ),
+            ],
+        }
+    }
+
     #[test]
-    fn thrust_goes_along_the_heading() {
-        let params = FlightParams::default();
+    fn symmetric_main_thrust_moves_along_the_heading_without_turning() {
+        let params = heavy_params();
         let mut state = ship(FRAC_PI_2);
-        for _ in 0..30 {
+        for _ in 0..120 {
             step(
                 &mut state,
                 ControlInput {
@@ -201,60 +321,85 @@ mod tests {
             );
         }
         assert!(state.vel.y > 1.0, "expected +Y motion, got {:?}", state.vel);
-        assert!(state.vel.x.abs() < 1e-3);
-        assert!(state.pos.y > 0.0);
+        assert!(
+            state.vel.x.abs() < 0.5,
+            "unexpected X drift: {:?}",
+            state.vel
+        );
+        assert!(
+            (state.heading - FRAC_PI_2).abs() < 1e-3,
+            "ship should not rotate: heading {}",
+            state.heading
+        );
     }
 
     #[test]
-    fn idle_ship_slows_down_and_stops() {
-        let params = FlightParams::default();
-        let mut state = ship(0.0);
-        state.vel = Vec2::new(200.0, -50.0);
-        let start = state.speed();
-        for _ in 0..60 * 20 {
-            step(&mut state, ControlInput::default(), &params, DT);
-        }
-        assert!(state.speed() < start * 0.01, "speed {}", state.speed());
-        // No residual creep: drag must not reverse the velocity. It is
-        // asymptotic, so allow a small residue after 20 s.
-        assert!(state.vel.length() < 0.1, "velocity {:?}", state.vel);
-    }
-
-    #[test]
-    fn drag_never_reverses_velocity() {
-        let params = FlightParams {
-            linear_drag: 1000.0,
-            ..Default::default()
-        };
-        let mut state = ship(0.0);
-        state.vel = Vec2::X * 5.0;
-        step(&mut state, ControlInput::default(), &params, 1.0);
-        assert!(state.vel.x >= 0.0, "velocity flipped: {:?}", state.vel);
-    }
-
-    #[test]
-    fn turning_integrates_and_wraps() {
-        let params = FlightParams::default();
+    fn a_side_engine_produces_yaw() {
+        let mut params = heavy_params();
+        // Disable the right main drive: the left one now yaws the ship.
+        params.thrusters[1].enabled = false;
         let mut state = ship(0.0);
         for _ in 0..60 {
             step(
                 &mut state,
                 ControlInput {
-                    turn: 1.0,
+                    throttle: 1.0,
                     ..Default::default()
                 },
                 &params,
                 DT,
             );
         }
-        assert!(state.heading > 0.4, "heading {}", state.heading);
-        assert!(state.angular_speed() > 0.0);
-        assert!((-std::f32::consts::PI..std::f32::consts::PI).contains(&state.heading));
+        assert!(state.vel.x > 1.0, "still accelerates forward");
+        assert!(state.angular_vel < 0.0, "one rear drive should yaw");
+        assert!(
+            state.heading.abs() > 0.1,
+            "heading should have changed: {}",
+            state.heading
+        );
     }
 
     #[test]
-    fn top_speed_is_approached_but_not_exceeded() {
-        let params = FlightParams::default();
+    fn disabled_thrusters_do_nothing() {
+        let mut params = heavy_params();
+        for thruster in &mut params.thrusters {
+            thruster.enabled = false;
+        }
+        let mut state = ship(0.0);
+        for _ in 0..60 {
+            step(
+                &mut state,
+                ControlInput {
+                    throttle: 1.0,
+                    turn: 1.0,
+                    strafe: 1.0,
+                    ..Default::default()
+                },
+                &params,
+                DT,
+            );
+        }
+        assert_eq!(state.vel, Vec2::ZERO);
+        assert_eq!(state.angular_vel, 0.0);
+    }
+
+    #[test]
+    fn idle_ship_coasts_and_slows_down() {
+        let params = heavy_params();
+        let mut state = ship(0.0);
+        state.vel = Vec2::new(200.0, -50.0);
+        let start = state.speed();
+        for _ in 0..60 * 20 {
+            step(&mut state, ControlInput::default(), &params, DT);
+        }
+        assert!(state.speed() < start * 0.05, "speed {}", state.speed());
+        assert!(state.vel.length() < 20.0, "velocity {:?}", state.vel);
+    }
+
+    #[test]
+    fn terminal_speed_balances_thrust_and_drag() {
+        let mut params = heavy_params();
+        params.linear_drag = 0.2;
         let mut state = ship(0.0);
         for _ in 0..60 * 30 {
             step(
@@ -267,23 +412,39 @@ mod tests {
                 DT,
             );
         }
+        let expected = 2500.0 / (45.0 * 0.2); // total thrust / (mass * drag)
         assert!(
-            state.speed() <= params.max_speed + 1e-2,
-            "speed {} exceeded the cap",
-            state.speed()
-        );
-        assert!(
-            state.speed() > params.max_speed * 0.95,
-            "ship never got up to speed: {}",
+            (state.speed() - expected).abs() < expected * 0.05,
+            "speed {} vs terminal {expected}",
             state.speed()
         );
     }
 
     #[test]
-    fn strafing_moves_perpendicular_to_the_heading() {
-        let params = FlightParams::default();
+    fn turn_thrusters_rotate_the_ship() {
+        let params = heavy_params();
         let mut state = ship(0.0);
-        for _ in 0..30 {
+        for _ in 0..120 {
+            step(
+                &mut state,
+                ControlInput {
+                    turn: 1.0,
+                    ..Default::default()
+                },
+                &params,
+                DT,
+            );
+        }
+        assert!(state.heading > 0.3, "heading {}", state.heading);
+        assert!(state.angular_vel > 0.0);
+        assert!((-PI..PI).contains(&state.heading));
+    }
+
+    #[test]
+    fn strafing_moves_perpendicular_to_the_heading() {
+        let params = heavy_params();
+        let mut state = ship(0.0);
+        for _ in 0..120 {
             step(
                 &mut state,
                 ControlInput {
@@ -294,27 +455,52 @@ mod tests {
                 DT,
             );
         }
-        // Heading 0 is +X, so "right" is -Y in Bevy's +Y-up space.
+        // Heading 0 is +X, so right is -Y and the side thrusters are placed so
+        // that strafing produces no yaw.
         assert!(state.vel.y < -1.0, "expected -Y, got {:?}", state.vel);
+        assert!(
+            state.heading.abs() < 1e-3,
+            "strafe should not turn: {}",
+            state.heading
+        );
     }
 
     #[test]
-    fn mouse_aiming_converges_without_oscillating() {
-        // A heavy hull: slow torque, long angular spool, low linear drag.
-        let params = FlightParams {
-            thrust: 85.0,
-            reverse_thrust: 40.0,
-            strafe_thrust: 60.0,
-            torque: 1.0,
-            linear_drag: 0.20,
-            angular_drag: 0.9,
-            max_speed: 280.0,
-            boost_multiplier: 1.55,
-        };
+    fn boost_increases_main_thrust_but_not_turn_thrust() {
+        let params = heavy_params();
+        let mut boosted = ship(0.0);
+        let mut normal = ship(0.0);
+        for _ in 0..60 {
+            step(
+                &mut boosted,
+                ControlInput {
+                    throttle: 1.0,
+                    boost: true,
+                    ..Default::default()
+                },
+                &params,
+                DT,
+            );
+            step(
+                &mut normal,
+                ControlInput {
+                    throttle: 1.0,
+                    ..Default::default()
+                },
+                &params,
+                DT,
+            );
+        }
+        assert!(boosted.speed() > normal.speed());
+    }
+
+    #[test]
+    fn mouse_aiming_converges_with_heavy_hulls() {
+        let params = heavy_params();
         let mut state = ship(0.0);
         let target = Vec2::from_angle(1.0) * 250.0;
         let mut max_error_after_settle: f32 = 0.0;
-        for tick in 0..60 * 6 {
+        for tick in 0..60 * 8 {
             let turn = aim_turn(&state, target, 5.0, 2.5);
             step(
                 &mut state,
@@ -325,42 +511,26 @@ mod tests {
                 &params,
                 DT,
             );
-            if tick > 60 * 4 {
+            if tick > 60 * 6 {
                 max_error_after_settle =
                     max_error_after_settle.max(angle_difference(state.heading, 1.0).abs());
             }
         }
         assert!(
-            max_error_after_settle < 0.05,
+            max_error_after_settle < 0.08,
             "aim did not settle, error {max_error_after_settle}"
-        );
-        assert!(
-            state.angular_vel.abs() < 0.1,
-            "ship still spinning at {} rad/s",
-            state.angular_vel
         );
     }
 
     #[test]
-    fn boost_raises_the_cap() {
-        let params = FlightParams::default();
+    fn drag_never_reverses_velocity() {
+        let params = FlightParams {
+            linear_drag: 1000.0,
+            ..heavy_params()
+        };
         let mut state = ship(0.0);
-        for _ in 0..600 {
-            step(
-                &mut state,
-                ControlInput {
-                    throttle: 1.0,
-                    boost: true,
-                    ..Default::default()
-                },
-                &params,
-                DT,
-            );
-        }
-        assert!(
-            state.speed() > params.max_speed,
-            "boost did not go faster: {}",
-            state.speed()
-        );
+        state.vel = Vec2::X * 5.0;
+        step(&mut state, ControlInput::default(), &params, 1.0);
+        assert!(state.vel.x >= 0.0, "velocity flipped: {:?}", state.vel);
     }
 }

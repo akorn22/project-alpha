@@ -198,10 +198,18 @@ fn draw_reticle(
 
 fn draw_arena(arena: Option<Res<Arena>>, mut gizmos: Gizmos) {
     if let Some(arena) = arena {
-        gizmos.circle_2d(
+        let bounds = arena.0;
+        gizmos.rect_2d(
             Isometry2d::IDENTITY,
-            arena.radius,
+            bounds.half_extents * 2.0,
             Color::srgba(0.25, 0.45, 0.7, 0.35),
+        );
+        // The soft border zone, so the push is visible before it happens.
+        let inner = (bounds.half_extents - Vec2::splat(bounds.margin)).max(Vec2::ZERO) * 2.0;
+        gizmos.rect_2d(
+            Isometry2d::IDENTITY,
+            inner,
+            Color::srgba(0.25, 0.45, 0.7, 0.14),
         );
     }
 }

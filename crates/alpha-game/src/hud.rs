@@ -9,7 +9,7 @@ use bevy::text::FontSize;
 
 use crate::content::GameContent;
 use crate::fleet::{FleetCommand, Tactical};
-use crate::ship::{AiPilot, Health, PlayerShip, ShipBody, ShipInfo, Team};
+use crate::ship::{AiPilot, Health, PlayerShip, ShipBody, ShipInfo, ShipSystems, Team};
 use crate::state::{AppState, Paused};
 
 /// Kept in one place so the HUD and `docs/DESIGN.md` cannot drift apart too far.
@@ -43,6 +43,8 @@ struct HudTitle;
 struct SpeedText;
 #[derive(Component)]
 struct HullText;
+#[derive(Component)]
+struct SystemsText;
 #[derive(Component)]
 struct HullFill;
 #[derive(Component)]
@@ -114,6 +116,7 @@ fn setup_hud(mut commands: Commands) {
                     ));
                 });
                 top.spawn((label("", 15.0, Color::srgb(0.85, 0.9, 0.95)), HullText));
+                top.spawn((label("", 13.0, Color::srgb(0.55, 0.65, 0.75)), SystemsText));
             });
 
             root.spawn((
@@ -202,17 +205,18 @@ fn setup_hud(mut commands: Commands) {
 #[allow(clippy::type_complexity)]
 fn update_hud(
     content: Option<Res<GameContent>>,
-    player: Query<(&ShipBody, &Health, &ShipInfo), With<PlayerShip>>,
+    player: Query<(&ShipBody, &Health, &ShipInfo, &ShipSystems), With<PlayerShip>>,
     mut texts: Query<(
         &mut Text,
         Option<&HudTitle>,
         Option<&SpeedText>,
         Option<&HullText>,
+        Option<&SystemsText>,
         Option<&ContentText>,
     )>,
     mut hull_fill: Query<(&mut Node, &mut BackgroundColor), With<HullFill>>,
 ) {
-    let Ok((body, health, info)) = player.single() else {
+    let Ok((body, health, info, systems)) = player.single() else {
         return;
     };
 
@@ -222,7 +226,7 @@ fn update_hud(
         .map(|scenario| scenario.name.as_str())
         .unwrap_or("Combat");
 
-    for (mut text, title, speed, hull_text, content_text) in &mut texts {
+    for (mut text, title, speed, hull_text, systems_text, content_text) in &mut texts {
         if title.is_some() {
             text.0 = format!("{} - {}", scenario.to_uppercase(), info.name);
         } else if speed.is_some() {
@@ -234,6 +238,25 @@ fn update_hud(
             );
         } else if hull_text.is_some() {
             text.0 = format!("HULL {:.0} / {:.0}", health.hull.current, health.hull.max);
+        } else if systems_text.is_some() {
+            let current: f32 = systems.modules.iter().map(|module| module.health).sum();
+            let max: f32 = systems.modules.iter().map(|module| module.max_health).sum();
+            let destroyed = systems.destroyed_names();
+            let mut message = format!(
+                "SYS {}/{} ({:.0}%)",
+                systems.operational(),
+                systems.total(),
+                if max > 0.0 {
+                    100.0 * current / max
+                } else {
+                    0.0
+                }
+            );
+            if !destroyed.is_empty() {
+                message.push_str(" | LOST: ");
+                message.push_str(&destroyed.join(", "));
+            }
+            text.0 = message;
         } else if content_text.is_some()
             && let Some(content) = content.as_ref()
         {
@@ -333,7 +356,7 @@ fn setup_boot_screen(mut commands: Commands) {
         .with_children(|root| {
             root.spawn((label("PROJECT ALPHA", 42.0, Color::srgb(0.7, 0.9, 1.0)),));
             root.spawn((
-                label("Loading content…", 16.0, Color::srgb(0.6, 0.7, 0.8)),
+                label("Loading content...", 16.0, Color::srgb(0.6, 0.7, 0.8)),
                 TextLayout::justify(Justify::Center),
                 BootStatus,
             ));
@@ -348,7 +371,7 @@ fn update_boot_status(
         return;
     };
     let Some(content) = content else {
-        text.0 = "Loading content…".into();
+        text.0 = "Loading content...".into();
         return;
     };
 
@@ -379,7 +402,7 @@ fn setup_dead_screen(mut commands: Commands) {
         AppState::Dead,
         "HULL BREACH",
         Color::srgb(1.0, 0.4, 0.35),
-        "R to restart · F5 to reload mods",
+        "R to restart | F5 to reload mods",
     );
 }
 
@@ -389,7 +412,7 @@ fn setup_victory_screen(mut commands: Commands) {
         AppState::Victory,
         "AREA CLEAR",
         Color::srgb(0.5, 1.0, 0.7),
-        "R to restart · F5 to reload mods",
+        "R to restart | F5 to reload mods",
     );
 }
 

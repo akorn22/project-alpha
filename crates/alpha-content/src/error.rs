@@ -43,6 +43,15 @@ pub enum ContentError {
         supported: u32,
     },
 
+    #[error(
+        "mod `{mod_id}` targets content API v{found}, but this build requires v{minimum} or newer; update the mod"
+    )]
+    ApiVersionTooOld {
+        mod_id: ModId,
+        found: u32,
+        minimum: u32,
+    },
+
     /// Warning: a later mod replaces an existing definition.
     #[error(
         "{}: {key} from mod `{previous}` is overridden by mod `{current}`; the later mod wins",

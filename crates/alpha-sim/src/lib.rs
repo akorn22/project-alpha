@@ -9,7 +9,8 @@
 //!
 //! * [`flight`] — thrust, drag, turning, boost.
 //! * [`combat`] — weapon cadence, projectiles, hull damage.
-//! * [`collision`] — circle overlap, swept projectile hits, arena walls.
+//! * [`arena`] — rectangular bounds with a soft inward push at the edges.
+//! * [`collision`] — circle overlap and swept projectile hits.
 //! * [`ai`] — a small placeholder pilot.
 //! * [`rng`] — deterministic SplitMix64 for spread and future generation.
 //! * [`math`] — angle helpers.
@@ -22,6 +23,7 @@
 //! order and `Time::delta_secs()` inside the simulation; use the fixed delta.
 
 pub mod ai;
+pub mod arena;
 pub mod collision;
 pub mod combat;
 pub mod flight;

@@ -6,5 +6,6 @@
     size: small,
     tags: ["plating"],
     mass: 2.5,
+    health: 80.0,
     effect: ( type: "armor", hull_bonus: 25.0 ),
 )

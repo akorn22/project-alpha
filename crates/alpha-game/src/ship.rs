@@ -1,21 +1,21 @@
 //! Ship entities and the bridge from content to simulation values.
 //!
 //! A ship entity owns:
-//! * [`ShipBody`] — the simulation state (position, velocity, heading) and a
-//!   copy of the previous tick for render interpolation.
-//! * [`Health`] — hull points, using `alpha_sim::combat::Hull`.
-//! * [`Weapons`] — fitted mounts with their resolved [`WeaponSpec`].
+//! * [`ShipBody`] — simulation state, previous tick for interpolation, and the
+//!   resolved thrusters/mass/inertia.
+//! * [`ShipSystems`] — every fitted module with its own health and status.
+//!   Weapons and engines stop working when their module is destroyed.
+//! * [`Health`] — hull points.
 //! * either [`PlayerShip`] or [`AiPilot`], plus a [`Team`].
 //!
-//! The visual is a vector triangle scaled to the hull's length, so the
-//! prototype needs no art. A `sprite` path in a ship definition is reserved for
-//! when textured hulls land.
+//! The visual is a vector triangle scaled to the hull length; hand-drawn sprites
+//! are planned (see docs/ART.md).
 
-use alpha_content::ContentDb;
-use alpha_content::defs::{AiOrder, HandlingDef, ShipSpawn};
+use alpha_content::defs::{AiOrder, EngineControl, ModuleDef, ModuleKind, MountDef, ShipSpawn};
+use alpha_content::{ContentDb, ShipBuild};
 use alpha_sim::ai::AiParams;
 use alpha_sim::combat::{Hull, WeaponSpec, WeaponState};
-use alpha_sim::flight::{FlightParams, ShipState};
+use alpha_sim::flight::{ControlInput, FlightParams, ShipState, Thruster, ThrusterControl};
 use alpha_sim::math::lerp_angle;
 use bevy::prelude::*;
 
@@ -56,7 +56,7 @@ pub struct ShipBody {
     pub params: FlightParams,
     pub radius: f32,
     /// Control filled in by the player or AI systems, consumed by the step.
-    pub control: alpha_sim::flight::ControlInput,
+    pub control: ControlInput,
 }
 
 #[derive(Component, Debug, Clone, Copy)]
@@ -124,31 +124,87 @@ pub struct ShipInfo {
     pub class: &'static str,
 }
 
-/// One fitted weapon mount.
+/// A fitted weapon, with its own cadence.
 #[derive(Debug, Clone)]
-pub struct MountWeapon {
-    pub mount_id: String,
-    /// Offset from the hull centre, in hull-local coordinates.
-    pub offset: Vec2,
-    /// Extra angle relative to the hull heading.
-    pub angle: f32,
+pub struct WeaponRuntime {
     pub spec: WeaponSpec,
     pub state: WeaponState,
 }
 
-#[derive(Component, Debug, Default)]
-pub struct Weapons(pub Vec<MountWeapon>);
+/// One fitted module instance. The mount keeps the position/facing, the module
+/// keeps the stats, and `health` is per-ship so two ships with the same fitting
+/// can take different damage.
+#[derive(Debug, Clone)]
+pub struct ModuleRuntime {
+    pub mount: MountDef,
+    pub module: ModuleDef,
+    pub health: f32,
+    pub max_health: f32,
+    pub operational: bool,
+    /// Index into `ShipBody::params.thrusters`, if this module is an engine.
+    pub thruster: Option<usize>,
+    /// Weapon cadence/state, if this module is a weapon.
+    pub weapon: Option<WeaponRuntime>,
+}
 
-pub fn flight_params(handling: &HandlingDef) -> FlightParams {
-    FlightParams {
-        thrust: handling.thrust,
-        reverse_thrust: handling.reverse_thrust,
-        strafe_thrust: handling.strafe_thrust,
-        torque: handling.torque,
-        linear_drag: handling.linear_drag,
-        angular_drag: handling.angular_drag,
-        max_speed: handling.max_speed,
-        boost_multiplier: handling.boost_multiplier,
+#[derive(Component, Debug, Default)]
+pub struct ShipSystems {
+    pub modules: Vec<ModuleRuntime>,
+}
+
+impl ShipSystems {
+    /// Nearest module to a hull-local impact point, within `max_distance`.
+    /// Destroyed modules are ignored so later hits go to something alive.
+    pub fn nearest_module(&self, local: Vec2, max_distance: f32) -> Option<usize> {
+        self.modules
+            .iter()
+            .enumerate()
+            .filter(|(_, module)| module.operational)
+            .map(|(index, module)| (index, module.mount.offset.distance_squared(local)))
+            .filter(|(_, distance)| *distance <= max_distance * max_distance)
+            .min_by(|(index_a, distance_a), (index_b, distance_b)| {
+                distance_a
+                    .total_cmp(distance_b)
+                    .then_with(|| index_a.cmp(index_b))
+            })
+            .map(|(index, _)| index)
+    }
+
+    /// Damage a module. Returns `true` if this hit destroyed it.
+    pub fn damage_module(&mut self, index: usize, amount: f32) -> bool {
+        let Some(module) = self.modules.get_mut(index) else {
+            return false;
+        };
+        if !module.operational || amount <= 0.0 {
+            return false;
+        }
+        module.health = (module.health - amount).max(0.0);
+        if module.health <= 0.0 {
+            module.operational = false;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn operational(&self) -> usize {
+        self.modules
+            .iter()
+            .filter(|module| module.operational)
+            .count()
+    }
+
+    pub fn total(&self) -> usize {
+        self.modules.len()
+    }
+
+    /// Names of destroyed modules, for the HUD.
+    pub fn destroyed_names(&self) -> Vec<&str> {
+        self.modules
+            .iter()
+            .filter(|module| !module.operational)
+            .map(|module| module.module.name.as_str())
+            .collect()
     }
 }
 
@@ -162,6 +218,77 @@ pub fn weapon_spec(def: &alpha_content::defs::WeaponDef) -> WeaponSpec {
         projectile_radius: def.projectile_radius,
         energy_cost: def.energy_cost,
     }
+}
+
+fn thruster_control(control: EngineControl) -> ThrusterControl {
+    match control {
+        EngineControl::Main => ThrusterControl::Main,
+        EngineControl::Retro => ThrusterControl::Retro,
+        EngineControl::StrafeLeft => ThrusterControl::StrafeLeft,
+        EngineControl::StrafeRight => ThrusterControl::StrafeRight,
+        EngineControl::TurnLeft => ThrusterControl::TurnLeft,
+        EngineControl::TurnRight => ThrusterControl::TurnRight,
+    }
+}
+
+/// Resolve fitted content into simulation thrusters and damageable modules.
+fn build_systems(db: &ContentDb, build: &ShipBuild) -> (FlightParams, ShipSystems) {
+    let mut thrusters = Vec::new();
+    let mut modules = Vec::with_capacity(build.fitted.len());
+
+    for fitted in &build.fitted {
+        let mount = fitted.mount.clone();
+        let module = fitted.module.clone();
+        let mut thruster = None;
+        let mut weapon = None;
+
+        match &module.effect {
+            ModuleKind::Engine { thrust, control } => {
+                let index = thrusters.len();
+                thrusters.push(Thruster {
+                    offset: mount.offset,
+                    direction: Vec2::from_angle(mount.angle).normalize_or_zero(),
+                    thrust: *thrust,
+                    control: thruster_control(*control),
+                    enabled: true,
+                });
+                thruster = Some(index);
+            }
+            ModuleKind::Weapon { weapon: weapon_id } => {
+                if let Some(def) = db.weapon(weapon_id) {
+                    weapon = Some(WeaponRuntime {
+                        spec: weapon_spec(def),
+                        state: WeaponState::default(),
+                    });
+                }
+            }
+            ModuleKind::Armor { .. }
+            | ModuleKind::Shield { .. }
+            | ModuleKind::Reactor { .. }
+            | ModuleKind::Utility => {}
+        }
+
+        modules.push(ModuleRuntime {
+            max_health: module.health.max(1.0),
+            health: module.health.max(1.0),
+            operational: true,
+            thruster,
+            weapon,
+            mount,
+            module,
+        });
+    }
+
+    let params = FlightParams {
+        mass: build.mass,
+        inertia: build.inertia,
+        linear_drag: build.handling.linear_drag,
+        angular_drag: build.handling.angular_drag,
+        boost_multiplier: build.handling.boost_multiplier,
+        thrusters,
+    };
+
+    (params, ShipSystems { modules })
 }
 
 /// Spawn one ship from a scenario entry.
@@ -204,32 +331,29 @@ pub fn spawn_ship(
         heading: spawn.heading,
         ..Default::default()
     };
+    let (params, systems) = build_systems(db, &build);
+    debug!(
+        ship = %build.name,
+        mass = params.mass,
+        inertia = params.inertia,
+        thrusters = params.thrusters.len(),
+        modules = systems.modules.len(),
+        "resolved ship"
+    );
 
     let mut entity = commands.spawn((
         Name::new(build.name.clone()),
         ShipBody {
             state,
             prev: state,
-            params: flight_params(&build.handling),
+            params,
             radius: build.radius,
             control: Default::default(),
         },
         Health {
             hull: Hull::new(build.hull),
         },
-        Weapons(
-            build
-                .weapons
-                .iter()
-                .map(|fitted| MountWeapon {
-                    mount_id: fitted.mount.id.clone(),
-                    offset: fitted.mount.offset,
-                    angle: fitted.mount.angle,
-                    spec: weapon_spec(&fitted.weapon),
-                    state: WeaponState::default(),
-                })
-                .collect(),
-        ),
+        systems,
         ShipInfo {
             name: build.name.clone(),
             class: build.class.label(),
@@ -281,35 +405,62 @@ pub fn interpolate_ships(fixed: Res<Time<Fixed>>, mut ships: Query<(&ShipBody, &
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alpha_content::defs::HandlingDef;
+    use alpha_content::defs::{MountKind, MountSize};
+    use alpha_content::id::ModuleId;
 
-    #[test]
-    fn handling_maps_one_to_one() {
-        let handling = HandlingDef {
-            thrust: 1.0,
-            reverse_thrust: 2.0,
-            strafe_thrust: 3.0,
-            torque: 4.0,
-            linear_drag: 5.0,
-            angular_drag: 6.0,
-            max_speed: 7.0,
-            boost_multiplier: 8.0,
-        };
-        let params = flight_params(&handling);
-        assert_eq!(params.thrust, 1.0);
-        assert_eq!(params.reverse_thrust, 2.0);
-        assert_eq!(params.strafe_thrust, 3.0);
-        assert_eq!(params.torque, 4.0);
-        assert_eq!(params.linear_drag, 5.0);
-        assert_eq!(params.angular_drag, 6.0);
-        assert_eq!(params.max_speed, 7.0);
-        assert_eq!(params.boost_multiplier, 8.0);
+    fn module(name: &str, offset: Vec2, health: f32) -> ModuleRuntime {
+        ModuleRuntime {
+            mount: MountDef {
+                id: name.into(),
+                offset,
+                angle: 0.0,
+                size: MountSize::Small,
+                kind: MountKind::Utility,
+                accepts: Vec::new(),
+            },
+            module: ModuleDef {
+                id: ModuleId::new(format!("test.module.{name}")).unwrap(),
+                name: name.into(),
+                description: String::new(),
+                size: MountSize::Small,
+                mass: 1.0,
+                health,
+                tags: Vec::new(),
+                effect: ModuleKind::Utility,
+            },
+            health,
+            max_health: health,
+            operational: true,
+            thruster: None,
+            weapon: None,
+        }
     }
 
     #[test]
-    fn teams_are_hostile_only_to_each_other() {
-        assert!(Team::Player.is_hostile_to(Team::Hostile));
-        assert!(Team::Hostile.is_hostile_to(Team::Player));
-        assert!(!Team::Player.is_hostile_to(Team::Player));
+    fn the_nearest_module_to_an_impact_takes_the_hit() {
+        let systems = ShipSystems {
+            modules: vec![
+                module("nose", Vec2::new(28.0, 0.0), 20.0),
+                module("engine", Vec2::new(-24.0, 0.0), 20.0),
+            ],
+        };
+        assert_eq!(systems.nearest_module(Vec2::new(24.0, 3.0), 40.0), Some(0));
+        assert_eq!(systems.nearest_module(Vec2::new(-20.0, 2.0), 40.0), Some(1));
+        assert_eq!(systems.nearest_module(Vec2::new(0.0, 200.0), 40.0), None);
+    }
+
+    #[test]
+    fn damage_disables_a_module_and_hits_skip_it() {
+        let mut systems = ShipSystems {
+            modules: vec![
+                module("nose", Vec2::new(28.0, 0.0), 10.0),
+                module("plating", Vec2::ZERO, 30.0),
+            ],
+        };
+        assert!(systems.damage_module(0, 10.0));
+        assert!(!systems.modules[0].operational);
+        assert_eq!(systems.operational(), 1);
+        assert_eq!(systems.destroyed_names(), vec!["nose"]);
+        assert_eq!(systems.nearest_module(Vec2::new(25.0, 0.0), 40.0), Some(1));
     }
 }
