@@ -25,16 +25,6 @@ pub fn lerp_angle(from: f32, to: f32, t: f32) -> f32 {
     wrap_angle(from + angle_difference(from, to) * t.clamp(0.0, 1.0))
 }
 
-/// Turn `current` towards `target` by at most `max_step` radians.
-pub fn turn_towards(current: f32, target: f32, max_step: f32) -> f32 {
-    let delta = angle_difference(current, target);
-    if delta.abs() <= max_step {
-        wrap_angle(target)
-    } else {
-        wrap_angle(current + delta.signum() * max_step)
-    }
-}
-
 /// Frame-rate independent exponential smoothing.
 ///
 /// `rate` is in 1/s: after `1/rate` seconds about 63% of the gap is closed.
@@ -87,14 +77,6 @@ mod tests {
         let b = -PI + 0.1;
         let middle = lerp_angle(a, b, 0.5);
         assert!(middle.abs() > PI - 0.2, "expected ~±π, got {middle}");
-    }
-
-    #[test]
-    fn turning_is_step_limited() {
-        let current = 0.0;
-        let target = 1.0;
-        assert!((turn_towards(current, target, 0.25) - 0.25).abs() < 1e-6);
-        assert!((turn_towards(current, target, 2.0) - 1.0).abs() < 1e-6);
     }
 
     #[test]

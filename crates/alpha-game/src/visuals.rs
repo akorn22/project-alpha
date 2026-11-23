@@ -7,7 +7,6 @@ use bevy::math::{Isometry2d, Rot2};
 use bevy::prelude::*;
 
 use crate::arena::Arena;
-use crate::combat::SimRng;
 use crate::fleet::Tactical;
 use crate::flight::PilotInput;
 use crate::ship::{PlayerShip, ShipBody, ShipSystems, Team};
@@ -41,7 +40,7 @@ impl Plugin for VisualsPlugin {
 /// Visual-only randomness. Kept separate from the simulation RNG so effects
 /// never change weapon spread or AI decisions.
 #[derive(Resource)]
-struct FxRng(Rng);
+pub(crate) struct FxRng(pub(crate) Rng);
 
 impl Default for FxRng {
     fn default() -> Self {
@@ -57,7 +56,7 @@ struct Star {
     parallax: f32,
 }
 
-fn spawn_starfield(mut commands: Commands, mut rng: ResMut<SimRng>) {
+fn spawn_starfield(mut commands: Commands, mut rng: ResMut<FxRng>) {
     for index in 0..STAR_COUNT {
         let brightness = rng.0.range(0.25, 0.9);
         let size = rng.0.range(0.8, 2.4);

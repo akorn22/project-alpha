@@ -104,5 +104,12 @@ fn base_ships_are_built_from_engines_and_inertia() {
         .filter(|fitted| matches!(fitted.module.effect, ModuleKind::Engine { .. }))
         .count();
     assert!(engines >= 8, "expected a full thruster fit, got {engines}");
-    assert!(build.weapons.len() >= 3);
+    assert!(
+        build
+            .fitted
+            .iter()
+            .filter(|fitted| fitted.weapon.is_some())
+            .count()
+            >= 3
+    );
 }

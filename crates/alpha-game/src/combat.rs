@@ -10,10 +10,10 @@ use alpha_sim::combat::Projectile;
 use alpha_sim::rng::Rng;
 use bevy::prelude::*;
 
-use crate::arena::Arena;
+use crate::arena::{Arena, Encounter};
 use crate::ship::{FireRequest, Health, PlayerShip, ShipBody, ShipSystems, Team};
 use crate::state::{AppState, playing};
-use crate::visuals;
+use crate::visuals::{self, FxRng};
 
 pub struct CombatPlugin;
 
@@ -87,13 +87,8 @@ fn fire_weapons(
                     .mount
                     .offset
                     .rotate(Vec2::from_angle(body.state.heading));
-            let projectile = Projectile {
-                pos: muzzle,
-                vel: shot.velocity + body.state.vel,
-                damage: shot.damage,
-                radius: shot.radius,
-                ttl: shot.lifetime,
-            };
+            let mut projectile = Projectile::from_shot(muzzle, &shot);
+            projectile.vel += body.state.vel;
             commands.spawn((
                 Name::new("projectile"),
                 Bullet {
@@ -113,7 +108,7 @@ fn fire_weapons(
 #[allow(clippy::too_many_arguments)]
 fn step_bullets(
     mut commands: Commands,
-    mut rng: ResMut<SimRng>,
+    mut fx: ResMut<FxRng>,
     arena: Option<Res<Arena>>,
     mut bullets: Query<(Entity, &mut Bullet, &mut Transform)>,
     ships: Query<(Entity, &ShipBody, &Team, Option<&PlayerShip>)>,
@@ -174,7 +169,7 @@ fn step_bullets(
                     info!("module destroyed: {module_name}");
                     visuals::spawn_burst(
                         &mut commands,
-                        &mut rng.0,
+                        &mut fx.0,
                         module_pos,
                         Color::srgb(1.0, 0.55, 0.2),
                         10,
@@ -187,7 +182,7 @@ fn step_bullets(
             if outcome != alpha_sim::combat::Damage::Ignored {
                 visuals::spawn_burst(
                     &mut commands,
-                    &mut rng.0,
+                    &mut fx.0,
                     impact,
                     Color::srgb(1.0, 0.7, 0.3),
                     4,
@@ -209,11 +204,23 @@ fn step_bullets(
 }
 
 fn check_outcome(
+    encounter: Option<Res<Encounter>>,
     player: Query<&Health, With<PlayerShip>>,
     ships: Query<(&Health, &Team), Without<PlayerShip>>,
     mut next: ResMut<NextState<AppState>>,
 ) {
-    if player.iter().any(|health| health.hull.is_destroyed()) {
+    // A missing/despawned player must never turn a mutual kill into a win.
+    let Ok(player) = player.single() else {
+        return;
+    };
+    if player.hull.is_destroyed() {
+        return;
+    }
+    // Scenarios with no hostiles are free-flight/test setups, not victories.
+    if encounter
+        .map(|encounter| encounter.hostiles == 0)
+        .unwrap_or(true)
+    {
         return;
     }
     // Only hostile ships count; allies also have AiPilot.
@@ -229,5 +236,77 @@ fn interpolate_bullets(fixed: Res<Time<Fixed>>, mut bullets: Query<(&Bullet, &mu
     let alpha = fixed.overstep_fraction();
     for (bullet, mut transform) in &mut bullets {
         transform.translation = bullet.prev.lerp(bullet.projectile.pos, alpha).extend(2.0);
+    }
+}
+
+#[cfg(test)]
+mod outcome_tests {
+    use super::*;
+    use crate::arena::Encounter;
+    use crate::ship::{Health, PlayerShip};
+    use alpha_sim::combat::Hull;
+
+    fn app() -> App {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<NextState<AppState>>()
+            .add_systems(Update, check_outcome);
+        app
+    }
+
+    fn spawn_player(app: &mut App, hull: f32) {
+        app.world_mut().spawn((
+            PlayerShip,
+            Health {
+                hull: Hull::new(hull),
+            },
+        ));
+    }
+
+    #[test]
+    fn no_player_means_no_victory() {
+        let mut app = app();
+        app.insert_resource(Encounter { hostiles: 1 });
+        app.update();
+        assert!(matches!(
+            app.world().resource::<NextState<AppState>>(),
+            NextState::Unchanged
+        ));
+    }
+
+    #[test]
+    fn a_dead_player_does_not_win() {
+        let mut app = app();
+        app.insert_resource(Encounter { hostiles: 1 });
+        spawn_player(&mut app, 0.0);
+        app.update();
+        assert!(matches!(
+            app.world().resource::<NextState<AppState>>(),
+            NextState::Unchanged
+        ));
+    }
+
+    #[test]
+    fn a_scenario_without_hostiles_is_not_a_victory() {
+        let mut app = app();
+        app.insert_resource(Encounter { hostiles: 0 });
+        spawn_player(&mut app, 100.0);
+        app.update();
+        assert!(matches!(
+            app.world().resource::<NextState<AppState>>(),
+            NextState::Unchanged
+        ));
+    }
+
+    #[test]
+    fn clearing_the_hostiles_wins() {
+        let mut app = app();
+        app.insert_resource(Encounter { hostiles: 1 });
+        spawn_player(&mut app, 100.0);
+        app.update();
+        assert!(matches!(
+            app.world().resource::<NextState<AppState>>(),
+            NextState::Pending(AppState::Victory)
+        ));
     }
 }

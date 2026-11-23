@@ -22,8 +22,7 @@
 
 use alpha_content::defs::AiOrder;
 use alpha_sim::ai;
-use alpha_sim::flight::{ControlInput, ShipState};
-use alpha_sim::math::angle_difference;
+use alpha_sim::flight::ControlInput;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
@@ -65,13 +64,6 @@ const AIM_TURN_GAIN: f32 = 5.0;
 const AIM_TURN_DAMPING: f32 = 2.5;
 /// Inside this distance the cursor is too close to define a heading.
 const AIM_DEADZONE: f32 = 24.0;
-/// Linear flight assist: only velocity is cancelled; angular control stays
-/// fully manual.
-const STABILIZE: alpha_sim::flight::StabilizeConfig = alpha_sim::flight::StabilizeConfig {
-    linear_gain: 1.6,
-    deadzone: 0.5,
-};
-
 /// Toggle with `Z`. Default on: releasing W/A/S/D brings the ship to rest.
 #[derive(Resource, Debug, Clone, Copy)]
 pub struct AutoStabilize(pub bool);
@@ -136,17 +128,13 @@ fn read_pilot_input(
     };
     pilot.cursor = cursor;
 
-    if let Some(cursor) = cursor {
-        if let Ok(body) = player.single()
-            && (cursor - body.state.pos).length() > AIM_DEADZONE
-        {
-            let turn =
-                alpha_sim::flight::aim_turn(&body.state, cursor, AIM_TURN_GAIN, AIM_TURN_DAMPING);
-            control.turn = if turn.abs() < 0.01 { 0.0 } else { turn };
-        }
-    } else {
-        // No cursor (e.g. window lost focus): keep a keyboard turn fallback.
-        control.turn = axis(KeyCode::KeyQ, KeyCode::KeyE);
+    if let Some(cursor) = cursor
+        && let Ok(body) = player.single()
+        && (cursor - body.state.pos).length() > AIM_DEADZONE
+    {
+        let turn =
+            alpha_sim::flight::aim_turn(&body.state, cursor, AIM_TURN_GAIN, AIM_TURN_DAMPING);
+        control.turn = if turn.abs() < 0.01 { 0.0 } else { turn };
     }
 
     // Keyboard turn is an explicit override (useful for testing/accessibility).
@@ -169,8 +157,11 @@ fn apply_player_input(
         body.control = pilot.control;
         if assist.0 && !translating {
             // Cancel drift, but never touch turn: mouse aiming stays manual.
-            let correction =
-                alpha_sim::flight::stabilize_linear(&body.state, &body.params, &STABILIZE);
+            let correction = alpha_sim::flight::stabilize_linear(
+                &body.state,
+                &body.params,
+                &alpha_sim::flight::StabilizeConfig::default(),
+            );
             body.control.throttle = correction.throttle;
             body.control.strafe = correction.strafe;
         }
@@ -255,13 +246,11 @@ fn select_ai_targets(
                 target.entity = Some(contact.entity);
                 target.position = contact.position;
                 target.velocity = contact.velocity;
-                target.distance = contact.position.distance(body.state.pos);
             }
             None => {
                 target.entity = None;
                 target.position = body.state.pos;
                 target.velocity = Vec2::ZERO;
-                target.distance = f32::INFINITY;
             }
         }
 
@@ -280,7 +269,6 @@ fn select_ai_targets(
                 avoid.position = contact.position;
                 avoid.velocity = contact.velocity;
                 avoid.radius = contact.radius;
-                avoid.distance = contact.position.distance(body.state.pos);
             }
             None => *avoid = AiAvoid::default(),
         }
@@ -324,7 +312,8 @@ fn apply_ai_input(
                     }
                 }
                 FleetOrder::Rally(point) => {
-                    fire_wanted = can_fire(&body.state, target, &pilot.params);
+                    fire_wanted =
+                        has_target && ai::hold(&body.state, target.position, &pilot.params).fire;
                     ai::goto(&body.state, point, &pilot.params)
                 }
                 FleetOrder::Retreat => {
@@ -376,13 +365,6 @@ fn apply_ai_input(
         body.control = control;
         fire.0 = fire_wanted;
     }
-}
-
-fn can_fire(state: &ShipState, target: &AiTarget, params: &ai::AiParams) -> bool {
-    target.entity.is_some()
-        && target.distance < params.engage_range
-        && angle_difference(state.heading, (target.position - state.pos).to_angle()).abs()
-            < params.fire_cone
 }
 
 pub(crate) fn step_ships(

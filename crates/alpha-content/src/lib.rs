@@ -29,7 +29,7 @@ pub use defs::DefinitionKey;
 pub use error::ContentError;
 pub use mods::{LoadReport, MANIFEST_FILE, load_mods};
 pub use registry::{
-    BuildError, ContentDb, ContentStats, FittedModule, FittedWeapon, ModInfo, ShipBuild, Sourced,
+    BuildError, ContentDb, ContentStats, FittedModule, ModInfo, ShipBuild, Sourced,
 };
 
 /// Bump on breaking changes to the RON data model.
@@ -48,7 +48,6 @@ pub mod prelude {
     };
     pub use crate::mods::{LoadReport, load_mods};
     pub use crate::registry::{
-        BuildError, ContentDb, ContentStats, FittedModule, FittedWeapon, ModInfo, ShipBuild,
-        Sourced,
+        BuildError, ContentDb, ContentStats, FittedModule, ModInfo, ShipBuild, Sourced,
     };
 }

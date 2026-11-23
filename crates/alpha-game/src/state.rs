@@ -31,7 +31,7 @@ pub enum AppState {
     Dead,
     /// All hostiles destroyed; overlay, R restarts.
     Victory,
-    /// Restarts the scenario and reloads its content.
+    /// Re-enters `Combat` to restart the scenario; content is not reloaded.
     Restart,
 }
 

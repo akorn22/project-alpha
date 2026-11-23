@@ -411,7 +411,14 @@ mod tests {
 
         let scenario = report.db.default_scenario().expect("scenario");
         let build = report.db.build_ship(&scenario.player).expect("build");
-        assert_eq!(build.weapons.len(), 1);
+        assert_eq!(
+            build
+                .fitted
+                .iter()
+                .filter(|fitted| fitted.weapon.is_some())
+                .count(),
+            1
+        );
         assert_eq!(build.hull, 90.0);
         assert_eq!(build.ship.as_str(), "test.ship.kestrel");
     }

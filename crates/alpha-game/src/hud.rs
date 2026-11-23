@@ -289,7 +289,7 @@ fn update_hud(
 fn update_tactical(
     tactical: Res<Tactical>,
     command: Res<FleetCommand>,
-    allies: Query<(&Team, Option<&PlayerShip>), With<AiPilot>>,
+    allies: Query<&Team, With<AiPilot>>,
     mut overlay: Query<&mut Node, (With<TacticalOverlay>, Without<HudBottom>)>,
     mut bottom: Query<&mut Node, (With<HudBottom>, Without<TacticalOverlay>)>,
     mut text: Query<&mut Text, With<TacticalText>>,
@@ -317,10 +317,7 @@ fn update_tactical(
     }
     if let Ok(mut text) = text.single_mut() {
         let order = command.order.label().to_uppercase();
-        let allies = allies
-            .iter()
-            .filter(|(team, player)| **team == Team::Player && player.is_none())
-            .count();
+        let allies = allies.iter().filter(|team| **team == Team::Player).count();
         text.0 = format!("ORDER: {order}   |   ALLIES: {allies}");
     }
 }

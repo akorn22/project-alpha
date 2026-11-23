@@ -7,10 +7,9 @@ use bevy::ecs::system::ParamSet;
 use bevy::prelude::*;
 use std::collections::BTreeMap;
 
-use crate::combat::SimRng;
 use crate::ship::{Health, PlayerShip, ShipBody, ShipSystems};
 use crate::state::AppState;
-use crate::visuals;
+use crate::visuals::{self, FxRng};
 
 /// Closing speed below this is a bump, not damage.
 const DAMAGE_THRESHOLD: f32 = 40.0;
@@ -20,7 +19,7 @@ const MAX_COLLISION_DAMAGE: f32 = 140.0;
 #[allow(clippy::type_complexity)]
 pub fn ship_collisions(
     mut commands: Commands,
-    mut rng: ResMut<SimRng>,
+    mut fx: ResMut<FxRng>,
     mut sets: ParamSet<(
         Query<(Entity, &ShipBody, &Health)>,
         Query<(
@@ -97,7 +96,7 @@ pub fn ship_collisions(
                 .or_insert((amount, *point));
             visuals::spawn_burst(
                 &mut commands,
-                &mut rng.0,
+                &mut fx.0,
                 *point,
                 Color::srgb(1.0, 0.8, 0.45),
                 ((closing / 25.0) as usize).clamp(4, 18),
@@ -161,7 +160,7 @@ mod tests {
     fn overlapping_ships_are_separated_and_damaged() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
-            .init_resource::<SimRng>()
+            .init_resource::<FxRng>()
             .init_resource::<NextState<AppState>>()
             .add_systems(Update, ship_collisions);
 

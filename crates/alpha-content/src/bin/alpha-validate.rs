@@ -44,6 +44,9 @@ fn main() -> ExitCode {
 }
 
 fn default_root() -> PathBuf {
+    if let Ok(path) = std::env::var("ALPHA_MODS") {
+        return PathBuf::from(path);
+    }
     let cwd = PathBuf::from("crates/alpha-game/assets/mods");
     if cwd.is_dir() {
         return cwd;

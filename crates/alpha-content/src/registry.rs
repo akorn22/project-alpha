@@ -132,7 +132,6 @@ impl ContentDb {
             width,
             handling: ship.handling,
             inertia: 0.0,
-            weapons: Vec::new(),
             fitted: Vec::new(),
             shield: 0.0,
             shield_regen: 0.0,
@@ -190,6 +189,7 @@ impl ContentDb {
             }
 
             build.mass += module.mass;
+            let mut fitted_weapon = None;
             match &module.effect {
                 ModuleKind::Weapon { weapon } => {
                     let weapon_def =
@@ -198,10 +198,7 @@ impl ContentDb {
                                 module: module.id.clone(),
                                 weapon: weapon.clone(),
                             })?;
-                    build.weapons.push(FittedWeapon {
-                        mount: mount.clone(),
-                        weapon: weapon_def.def.clone(),
-                    });
+                    fitted_weapon = Some(weapon_def.def.clone());
                 }
                 ModuleKind::Armor { hull_bonus } => build.hull += hull_bonus,
                 ModuleKind::Shield { capacity, regen } => {
@@ -214,6 +211,7 @@ impl ContentDb {
             build.fitted.push(FittedModule {
                 mount: mount.clone(),
                 module: module.def.clone(),
+                weapon: fitted_weapon,
             });
         }
 
@@ -290,7 +288,6 @@ pub struct ShipBuild {
     /// Moment of inertia, derived from hull size/mass and fitted module masses.
     pub inertia: f32,
     pub handling: HandlingDef,
-    pub weapons: Vec<FittedWeapon>,
     pub fitted: Vec<FittedModule>,
     pub shield: f32,
     pub shield_regen: f32,
@@ -298,15 +295,11 @@ pub struct ShipBuild {
 }
 
 #[derive(Debug, Clone)]
-pub struct FittedWeapon {
-    pub mount: MountDef,
-    pub weapon: WeaponDef,
-}
-
-#[derive(Debug, Clone)]
 pub struct FittedModule {
     pub mount: MountDef,
     pub module: ModuleDef,
+    /// Resolved weapon profile when this module is a weapon.
+    pub weapon: Option<WeaponDef>,
 }
 
 /// A spawn that cannot be built from the loaded content.

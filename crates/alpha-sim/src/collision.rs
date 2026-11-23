@@ -10,11 +10,6 @@
 
 use glam::Vec2;
 
-pub fn circles_overlap(a_pos: Vec2, a_radius: f32, b_pos: Vec2, b_radius: f32) -> bool {
-    let radii = a_radius + b_radius;
-    a_pos.distance_squared(b_pos) <= radii * radii
-}
-
 /// A ship or obstacle for collision response.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CircleBody {
@@ -96,26 +91,12 @@ pub fn closest_point_on_segment(from: Vec2, to: Vec2, point: Vec2) -> Vec2 {
 
 /// Whether the segment `from → to` comes within `radius` of `center`.
 pub fn segment_hits_circle(from: Vec2, to: Vec2, center: Vec2, radius: f32) -> bool {
-    let delta = to - from;
-    let length_sq = delta.length_squared();
-    let closest = if length_sq <= f32::EPSILON {
-        from
-    } else {
-        let t = ((center - from).dot(delta) / length_sq).clamp(0.0, 1.0);
-        from + delta * t
-    };
-    closest.distance_squared(center) <= radius * radius
+    closest_point_on_segment(from, to, center).distance_squared(center) <= radius * radius
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn circles_touch_exactly_at_the_edge() {
-        assert!(circles_overlap(Vec2::ZERO, 5.0, Vec2::new(9.0, 0.0), 4.0));
-        assert!(!circles_overlap(Vec2::ZERO, 5.0, Vec2::new(9.1, 0.0), 4.0));
-    }
 
     #[test]
     fn sweeping_catches_fast_projectiles() {

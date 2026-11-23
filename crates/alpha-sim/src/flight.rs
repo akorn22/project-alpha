@@ -161,10 +161,6 @@ impl ShipState {
     pub fn speed(&self) -> f32 {
         self.vel.length()
     }
-
-    pub fn angular_speed(&self) -> f32 {
-        self.angular_vel.abs()
-    }
 }
 
 /// Settings for the optional linear flight assist.

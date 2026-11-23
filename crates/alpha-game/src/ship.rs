@@ -98,7 +98,6 @@ pub struct AiAvoid {
     pub position: Vec2,
     pub velocity: Vec2,
     pub radius: f32,
-    pub distance: f32,
 }
 
 impl Default for AiAvoid {
@@ -107,7 +106,6 @@ impl Default for AiAvoid {
             position: Vec2::ZERO,
             velocity: Vec2::ZERO,
             radius: 0.0,
-            distance: f32::INFINITY,
         }
     }
 }
@@ -119,8 +117,6 @@ pub struct AiTarget {
     pub entity: Option<Entity>,
     pub position: Vec2,
     pub velocity: Vec2,
-    /// Distance at selection time; `f32::INFINITY` when there is no target.
-    pub distance: f32,
 }
 
 impl Default for AiTarget {
@@ -129,7 +125,6 @@ impl Default for AiTarget {
             entity: None,
             position: Vec2::ZERO,
             velocity: Vec2::ZERO,
-            distance: f32::INFINITY,
         }
     }
 }
@@ -252,7 +247,7 @@ fn thruster_control(control: EngineControl) -> ThrusterControl {
 }
 
 /// Resolve fitted content into simulation thrusters and damageable modules.
-fn build_systems(db: &ContentDb, build: &ShipBuild) -> (FlightParams, ShipSystems) {
+fn build_systems(build: &ShipBuild) -> (FlightParams, ShipSystems) {
     let mut thrusters = Vec::new();
     let mut modules = Vec::with_capacity(build.fitted.len());
 
@@ -274,8 +269,8 @@ fn build_systems(db: &ContentDb, build: &ShipBuild) -> (FlightParams, ShipSystem
                 });
                 thruster = Some(index);
             }
-            ModuleKind::Weapon { weapon: weapon_id } => {
-                if let Some(def) = db.weapon(weapon_id) {
+            ModuleKind::Weapon { .. } => {
+                if let Some(def) = &fitted.weapon {
                     weapon = Some(WeaponRuntime {
                         spec: weapon_spec(def),
                         state: WeaponState::default(),
@@ -351,7 +346,7 @@ pub fn spawn_ship(
         heading: spawn.heading,
         ..Default::default()
     };
-    let (params, systems) = build_systems(db, &build);
+    let (params, systems) = build_systems(&build);
     debug!(
         ship = %build.name,
         mass = params.mass,
@@ -393,9 +388,10 @@ pub fn spawn_ship(
     } else {
         let order = spawn.ai.unwrap_or(AiOrder::Chase);
         let projectile_speed = build
-            .weapons
-            .first()
-            .map(|weapon| weapon.weapon.projectile_speed)
+            .fitted
+            .iter()
+            .find_map(|fitted| fitted.weapon.as_ref())
+            .map(|weapon| weapon.projectile_speed)
             .unwrap_or(700.0);
         entity.insert((
             AiPilot {

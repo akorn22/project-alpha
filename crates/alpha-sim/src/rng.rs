@@ -33,10 +33,6 @@ impl Rng {
         z ^ (z >> 31)
     }
 
-    pub fn next_u32(&mut self) -> u32 {
-        (self.next_u64() >> 32) as u32
-    }
-
     /// Uniform in `[0, 1)`.
     pub fn f32(&mut self) -> f32 {
         // Top 24 bits: exactly the f32 mantissa, so no bias and no rounding to 1.0.
@@ -57,13 +53,6 @@ impl Rng {
     /// True with probability `chance` (clamped to `[0, 1]`).
     pub fn chance(&mut self, chance: f32) -> bool {
         self.f32() < chance.clamp(0.0, 1.0)
-    }
-
-    pub fn shuffle<T>(&mut self, items: &mut [T]) {
-        for i in (1..items.len()).rev() {
-            let j = (self.next_u64() % (i as u64 + 1)) as usize;
-            items.swap(i, j);
-        }
     }
 }
 
@@ -97,17 +86,5 @@ mod tests {
         let mut rng = Rng::new(1);
         assert!(!rng.chance(0.0));
         assert!(rng.chance(1.0));
-    }
-
-    #[test]
-    fn shuffling_is_deterministic_and_keeps_elements() {
-        let mut a: Vec<u32> = (0..20).collect();
-        let mut b = a.clone();
-        Rng::new(3).shuffle(&mut a);
-        Rng::new(3).shuffle(&mut b);
-        assert_eq!(a, b);
-        let mut sorted = a.clone();
-        sorted.sort();
-        assert_eq!(sorted, (0..20).collect::<Vec<_>>());
     }
 }

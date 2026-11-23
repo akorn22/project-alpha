@@ -67,10 +67,9 @@ impl WeaponState {
         }
         self.cooldown = spec.cooldown.max(0.0);
         let angle = aim + rng.symmetric(spec.spread);
-        let dir = Vec2::from_angle(angle);
+        let direction = Vec2::from_angle(angle);
         Some(Shot {
-            dir,
-            velocity: dir * spec.projectile_speed,
+            velocity: direction * spec.projectile_speed,
             damage: spec.damage,
             radius: spec.projectile_radius,
             lifetime: spec.projectile_lifetime,
@@ -82,7 +81,6 @@ impl WeaponState {
 /// entity and adds the shooter's velocity if it wants momentum inheritance.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Shot {
-    pub dir: Vec2,
     pub velocity: Vec2,
     pub damage: f32,
     pub radius: f32,
@@ -201,7 +199,7 @@ mod tests {
         let mut rng = Rng::new(9);
         for _ in 0..1000 {
             let shot = state.try_fire(&spec, 1.0, &mut rng).unwrap();
-            let angle = shot.dir.to_angle();
+            let angle = shot.velocity.to_angle();
             assert!((angle - 1.0).abs() <= 0.1 + 1e-5);
             assert!((shot.velocity.length() - 100.0).abs() < 1e-3);
         }
@@ -210,7 +208,6 @@ mod tests {
     #[test]
     fn projectiles_expire() {
         let shot = Shot {
-            dir: Vec2::X,
             velocity: Vec2::X * 10.0,
             damage: 1.0,
             radius: 1.0,

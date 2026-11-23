@@ -1,7 +1,7 @@
 //! Project Alpha — a 2D ship combat prototype.
 //!
 //! Run with `cargo run -p alpha-game` (or `cargo run --bin alpha`). The game
-//! starts in the first scenario of the first loaded mod; mods live in
+//! starts in the lowest-ID scenario across all loaded mods; mods live in
 //! `crates/alpha-game/assets/mods`, or wherever `ALPHA_MODS` points.
 //!
 //! Crate layout:

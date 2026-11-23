@@ -28,6 +28,13 @@ impl Plugin for ArenaPlugin {
 #[derive(Resource, Debug, Clone, Copy)]
 pub struct Arena(pub ArenaBounds);
 
+/// How many hostiles the current scenario started with. Used to avoid
+/// declaring victory immediately in a free-flight or test scenario with none.
+#[derive(Resource, Debug, Clone, Copy, Default)]
+pub struct Encounter {
+    pub hostiles: usize,
+}
+
 /// FNV-1a, so a scenario always gets the same random seed.
 fn seed_from(id: &str) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
@@ -62,6 +69,9 @@ fn spawn_arena(
         // Gradual: about 0.1 g at the very edge, squared towards it.
         push: 90.0,
     }));
+    commands.insert_resource(Encounter {
+        hostiles: scenario.hostiles.len(),
+    });
     *rng = SimRng(Rng::new(seed_from(scenario.id.as_str())));
 
     info!(

@@ -48,6 +48,17 @@ pub struct AiControl {
     pub fire: bool,
 }
 
+/// Shared PD steering towards a world angle. Keeps every AI behaviour using
+/// the same dead zone, gain and damping.
+fn steer(state: &ShipState, desired: f32, params: &AiParams) -> f32 {
+    let error = angle_difference(state.heading, desired);
+    if error.abs() < 0.02 {
+        0.0
+    } else {
+        (error * params.turn_gain - state.angular_vel * params.turn_damping).clamp(-1.0, 1.0)
+    }
+}
+
 /// Fly towards the target's future position and fire when lined up.
 pub fn pursue(
     state: &ShipState,
@@ -66,11 +77,7 @@ pub fn pursue(
     let desired = (aim_point - state.pos).to_angle();
     let error = angle_difference(state.heading, desired);
 
-    let turn = if error.abs() < 0.02 {
-        0.0
-    } else {
-        (error * params.turn_gain - state.angular_vel * params.turn_damping).clamp(-1.0, 1.0)
-    };
+    let turn = steer(state, desired, params);
     // Heavy ships need real braking, not just a little reverse thrust.
     let throttle = if distance > params.engage_range {
         1.0
@@ -121,12 +128,12 @@ pub fn avoid(
     let urgency = (1.0 - distance / clearance).clamp(0.0, 1.0);
     let closing = (state.vel - obstacle_vel).dot(relative / distance);
     let closing_factor = (closing / 140.0).clamp(0.0, 1.0);
-    let steer = if lateral.abs() < 1.0 {
+    let side = if lateral.abs() < 1.0 {
         -1.0
     } else {
         -lateral.signum()
     };
-    let strafe = steer * urgency * (0.55 + 0.45 * closing_factor);
+    let strafe = side * urgency * (0.55 + 0.45 * closing_factor);
 
     let throttle = if ahead > 0.0 && distance < 110.0 + obstacle_radius {
         -0.6 * urgency
@@ -149,26 +156,21 @@ pub fn avoid(
 pub fn goto(state: &ShipState, point: Vec2, params: &AiParams) -> ControlInput {
     let delta = point - state.pos;
     let distance = delta.length();
-    if distance < 4.0 {
-        return ControlInput {
-            throttle: -0.2,
-            ..Default::default()
-        };
-    }
-
     let desired = delta.to_angle();
     let error = angle_difference(state.heading, desired);
-    let turn = if error.abs() < 0.02 {
-        0.0
-    } else {
-        (error * params.turn_gain - state.angular_vel * params.turn_damping).clamp(-1.0, 1.0)
-    };
+    let turn = steer(state, desired, params);
+
+    // In the arrival zone, brake against the actual forward velocity instead of
+    // blindly reversing. Otherwise a stationary ship pushes itself away from
+    // the point and oscillates around it.
+    let forward_speed = state.vel.dot(state.forward());
+    let brake = -(forward_speed / 40.0).clamp(-1.0, 1.0);
     let throttle = if distance > 160.0 {
         1.0
     } else if distance > 50.0 {
         0.3
     } else {
-        -1.0
+        brake
     };
 
     ControlInput {
@@ -188,11 +190,7 @@ pub fn retreat(state: &ShipState, threat: Vec2, params: &AiParams) -> ControlInp
         state.heading
     };
     let error = angle_difference(state.heading, desired);
-    let turn = if error.abs() < 0.02 {
-        0.0
-    } else {
-        (error * params.turn_gain - state.angular_vel * params.turn_damping).clamp(-1.0, 1.0)
-    };
+    let turn = steer(state, desired, params);
     ControlInput {
         throttle: 1.0,
         turn,
@@ -205,11 +203,7 @@ pub fn retreat(state: &ShipState, threat: Vec2, params: &AiParams) -> ControlInp
 pub fn hold(state: &ShipState, target_pos: Vec2, params: &AiParams) -> AiControl {
     let desired = (target_pos - state.pos).to_angle();
     let error = angle_difference(state.heading, desired);
-    let turn = if error.abs() < 0.02 {
-        0.0
-    } else {
-        (error * params.turn_gain - state.angular_vel * params.turn_damping).clamp(-1.0, 1.0)
-    };
+    let turn = steer(state, desired, params);
     let distance = (target_pos - state.pos).length();
     AiControl {
         input: ControlInput {
@@ -319,8 +313,40 @@ mod tests {
         assert!(control.throttle > 0.0);
         assert!(control.turn.abs() < 1e-6);
 
-        let close = goto(&state, Vec2::new(10.0, 0.0), &params);
+        let mut close = state_at(Vec2::new(10.0, 0.0), 0.0);
+        close.vel = Vec2::X * 100.0;
+        let close = goto(&close, Vec2::new(10.0, 0.0), &params);
         assert!(close.throttle < 0.0, "should brake on arrival");
+    }
+
+    #[test]
+    fn goto_settles_at_the_point() {
+        use crate::flight::{FlightParams, Thruster, ThrusterControl, step};
+        let params = AiParams::default();
+        let flight = FlightParams {
+            mass: 10.0,
+            inertia: 100.0,
+            linear_drag: 0.3,
+            angular_drag: 0.5,
+            boost_multiplier: 1.0,
+            thrusters: vec![
+                Thruster::new(Vec2::ZERO, Vec2::X, 200.0, ThrusterControl::Main),
+                Thruster::new(Vec2::ZERO, -Vec2::X, 160.0, ThrusterControl::Retro),
+            ],
+        };
+        let mut state = state_at(Vec2::ZERO, 0.0);
+        let point = Vec2::new(300.0, 0.0);
+        for _ in 0..60 * 12 {
+            let control = goto(&state, point, &params);
+            step(&mut state, control, &flight, 1.0 / 60.0);
+        }
+        assert!(
+            state.pos.distance(point) < 50.0,
+            "did not settle: pos {:?}, distance {}",
+            state.pos,
+            state.pos.distance(point)
+        );
+        assert!(state.speed() < 30.0, "still moving: {}", state.speed());
     }
 
     #[test]
