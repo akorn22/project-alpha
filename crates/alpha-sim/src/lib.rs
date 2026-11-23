@@ -34,4 +34,5 @@ pub mod rng;
 pub const FIXED_HZ: u32 = 60;
 
 /// Seconds per simulation tick.
-pub const FIXED_DT: f32 = 1.0 / 60.0;
+#[allow(clippy::cast_precision_loss)] // 60 is exact in f32
+pub const FIXED_DT: f32 = 1.0 / FIXED_HZ as f32;

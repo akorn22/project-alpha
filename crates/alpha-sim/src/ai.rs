@@ -159,6 +159,17 @@ pub fn avoid(
 pub fn goto(state: &ShipState, point: Vec2, params: &AiParams) -> ControlInput {
     let delta = point - state.pos;
     let distance = delta.length();
+
+    // Sitting on the point has no meaningful heading. Do not let the PD
+    // controller chase a zero vector and spin in place; just brake.
+    if distance < 4.0 {
+        let forward_speed = state.vel.dot(state.forward());
+        return ControlInput {
+            throttle: -(forward_speed / 40.0).clamp(-1.0, 1.0),
+            ..Default::default()
+        };
+    }
+
     let desired = delta.to_angle();
     let error = angle_difference(state.heading, desired);
     let turn = steer(state, desired, params);
@@ -322,6 +333,16 @@ mod tests {
         close.vel = Vec2::X * 100.0;
         let close = goto(&close, Vec2::new(10.0, 0.0), &params);
         assert!(close.throttle < 0.0, "should brake on arrival");
+    }
+
+    #[test]
+    fn goto_does_not_turn_when_already_on_the_point() {
+        let params = AiParams::default();
+        let point = Vec2::new(30.0, 40.0);
+        let state = state_at(point, 0.0);
+        let control = goto(&state, point, &params);
+        assert_eq!(control.turn, 0.0);
+        assert_eq!(control.throttle, 0.0);
     }
 
     #[test]

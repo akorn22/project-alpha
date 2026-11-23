@@ -8,7 +8,9 @@
 //! Problems are returned with the path of the definition that caused them, so
 //! the log points at a file a modder can open.
 
-use crate::defs::{DefinitionKey, ModuleKind, ScenarioDef, ShipDef};
+use crate::defs::{
+    DefinitionKey, FactionDef, ModuleDef, ModuleKind, ScenarioDef, ShipDef, WeaponDef,
+};
 use crate::error::ContentError;
 use crate::registry::{ContentDb, Sourced};
 
@@ -79,7 +81,6 @@ fn prefix_problem<T>(sourced: &Sourced<T>, key: DefinitionKey, raw: &str) -> Opt
     }
 }
 
-#[allow(clippy::too_many_lines)]
 pub(crate) fn validate(db: &ContentDb) -> Vec<ContentError> {
     let mut problems = Vec::new();
 
@@ -87,117 +88,13 @@ pub(crate) fn validate(db: &ContentDb) -> Vec<ContentError> {
         check_ship(&mut problems, ship);
     }
     for weapon in db.weapons() {
-        let key = DefinitionKey::Weapon(weapon.id.clone());
-        let name = &weapon.name;
-        if name.trim().is_empty() {
-            problems.push(invalid(weapon, key.clone(), "name is empty"));
-        }
-        for (field, value) in [
-            ("damage", weapon.damage),
-            ("cooldown", weapon.cooldown),
-            ("projectile_speed", weapon.projectile_speed),
-            ("projectile_lifetime", weapon.projectile_lifetime),
-            ("projectile_radius", weapon.projectile_radius),
-        ] {
-            if !positive(value) {
-                problems.push(invalid(
-                    weapon,
-                    key.clone(),
-                    format!("{field} must be a positive number, got {value}"),
-                ));
-            }
-        }
-        if !non_negative(weapon.spread) {
-            problems.push(invalid(
-                weapon,
-                key.clone(),
-                format!("spread must be >= 0, got {}", weapon.spread),
-            ));
-        }
-        if let Some(problem) = prefix_problem(weapon, key, weapon.id.as_str()) {
-            problems.push(problem);
-        }
+        check_weapon(&mut problems, weapon);
     }
     for module in db.modules() {
-        let key = DefinitionKey::Module(module.id.clone());
-        if module.name.trim().is_empty() {
-            problems.push(invalid(module, key.clone(), "name is empty"));
-        }
-        if !non_negative(module.mass) {
-            problems.push(invalid(
-                module,
-                key.clone(),
-                format!("mass must be >= 0, got {}", module.mass),
-            ));
-        }
-        if !positive(module.health) {
-            problems.push(invalid(
-                module,
-                key.clone(),
-                format!("health must be > 0, got {}", module.health),
-            ));
-        }
-        check_tags(&mut problems, module, &key, "module", &module.tags);
-        match &module.effect {
-            ModuleKind::Weapon { weapon } => {
-                if db.weapon(weapon).is_none() {
-                    problems.push(invalid(
-                        module,
-                        key.clone(),
-                        format!("references unknown weapon `{weapon}`"),
-                    ));
-                }
-            }
-            ModuleKind::Armor { hull_bonus } => {
-                if !non_negative(*hull_bonus) {
-                    problems.push(invalid(
-                        module,
-                        key.clone(),
-                        format!("hull_bonus must be >= 0, got {hull_bonus}"),
-                    ));
-                }
-            }
-            ModuleKind::Shield { capacity, regen } => {
-                if !non_negative(*capacity) || !non_negative(*regen) {
-                    problems.push(invalid(
-                        module,
-                        key.clone(),
-                        format!("shield capacity/regen must be >= 0, got {capacity}/{regen}"),
-                    ));
-                }
-            }
-            ModuleKind::Engine { thrust, .. } => {
-                if !positive(*thrust) {
-                    problems.push(invalid(
-                        module,
-                        key.clone(),
-                        format!("engine thrust must be > 0, got {thrust}"),
-                    ));
-                }
-            }
-            ModuleKind::Reactor { power } => {
-                if !non_negative(*power) {
-                    problems.push(invalid(
-                        module,
-                        key.clone(),
-                        format!("reactor power must be >= 0, got {power}"),
-                    ));
-                }
-            }
-            ModuleKind::Utility => {}
-        }
-        if let Some(problem) = prefix_problem(module, key, module.id.as_str()) {
-            problems.push(problem);
-        }
+        check_module(&mut problems, db, module);
     }
     for faction in db.factions() {
-        let key = DefinitionKey::Faction(faction.id.clone());
-        if faction.name.trim().is_empty() {
-            problems.push(invalid(faction, key.clone(), "name is empty"));
-        }
-        if let Some(problem) = prefix_problem(faction, key, faction.id.as_str()) {
-            problems.push(problem);
-        }
+        check_faction(&mut problems, faction);
     }
     for scenario in db.scenarios() {
         check_scenario(&mut problems, db, scenario);
@@ -215,6 +112,121 @@ pub(crate) fn validate(db: &ContentDb) -> Vec<ContentError> {
     }
 
     problems
+}
+
+fn check_weapon(problems: &mut Vec<ContentError>, weapon: &Sourced<WeaponDef>) {
+    let key = DefinitionKey::Weapon(weapon.id.clone());
+    if weapon.name.trim().is_empty() {
+        problems.push(invalid(weapon, key.clone(), "name is empty"));
+    }
+    for (field, value) in [
+        ("damage", weapon.damage),
+        ("cooldown", weapon.cooldown),
+        ("projectile_speed", weapon.projectile_speed),
+        ("projectile_lifetime", weapon.projectile_lifetime),
+        ("projectile_radius", weapon.projectile_radius),
+    ] {
+        if !positive(value) {
+            problems.push(invalid(
+                weapon,
+                key.clone(),
+                format!("{field} must be a positive number, got {value}"),
+            ));
+        }
+    }
+    if !non_negative(weapon.spread) {
+        problems.push(invalid(
+            weapon,
+            key.clone(),
+            format!("spread must be >= 0, got {}", weapon.spread),
+        ));
+    }
+    if let Some(problem) = prefix_problem(weapon, key, weapon.id.as_str()) {
+        problems.push(problem);
+    }
+}
+
+fn check_module(problems: &mut Vec<ContentError>, db: &ContentDb, module: &Sourced<ModuleDef>) {
+    let key = DefinitionKey::Module(module.id.clone());
+    if module.name.trim().is_empty() {
+        problems.push(invalid(module, key.clone(), "name is empty"));
+    }
+    if !non_negative(module.mass) {
+        problems.push(invalid(
+            module,
+            key.clone(),
+            format!("mass must be >= 0, got {}", module.mass),
+        ));
+    }
+    if !positive(module.health) {
+        problems.push(invalid(
+            module,
+            key.clone(),
+            format!("health must be > 0, got {}", module.health),
+        ));
+    }
+    check_tags(problems, module, &key, "module", &module.tags);
+    match &module.effect {
+        ModuleKind::Weapon { weapon } => {
+            if db.weapon(weapon).is_none() {
+                problems.push(invalid(
+                    module,
+                    key.clone(),
+                    format!("references unknown weapon `{weapon}`"),
+                ));
+            }
+        }
+        ModuleKind::Armor { hull_bonus } => {
+            if !non_negative(*hull_bonus) {
+                problems.push(invalid(
+                    module,
+                    key.clone(),
+                    format!("hull_bonus must be >= 0, got {hull_bonus}"),
+                ));
+            }
+        }
+        ModuleKind::Shield { capacity, regen } => {
+            if !non_negative(*capacity) || !non_negative(*regen) {
+                problems.push(invalid(
+                    module,
+                    key.clone(),
+                    format!("shield capacity/regen must be >= 0, got {capacity}/{regen}"),
+                ));
+            }
+        }
+        ModuleKind::Engine { thrust, .. } => {
+            if !positive(*thrust) {
+                problems.push(invalid(
+                    module,
+                    key.clone(),
+                    format!("engine thrust must be > 0, got {thrust}"),
+                ));
+            }
+        }
+        ModuleKind::Reactor { power } => {
+            if !non_negative(*power) {
+                problems.push(invalid(
+                    module,
+                    key.clone(),
+                    format!("reactor power must be >= 0, got {power}"),
+                ));
+            }
+        }
+        ModuleKind::Utility => {}
+    }
+    if let Some(problem) = prefix_problem(module, key, module.id.as_str()) {
+        problems.push(problem);
+    }
+}
+
+fn check_faction(problems: &mut Vec<ContentError>, faction: &Sourced<FactionDef>) {
+    let key = DefinitionKey::Faction(faction.id.clone());
+    if faction.name.trim().is_empty() {
+        problems.push(invalid(faction, key.clone(), "name is empty"));
+    }
+    if let Some(problem) = prefix_problem(faction, key, faction.id.as_str()) {
+        problems.push(problem);
+    }
 }
 
 fn check_ship(problems: &mut Vec<ContentError>, ship: &Sourced<ShipDef>) {

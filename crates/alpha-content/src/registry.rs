@@ -11,7 +11,8 @@
 
 use crate::defs::{
     Definition, DefinitionKey, FactionDef, HandlingDef, ModManifest, ModuleDef, ModuleKind,
-    MountDef, MountKind, MountSize, ScenarioDef, ShipClass, ShipDef, ShipSpawn, WeaponDef,
+    MountDef, MountFitting, MountKind, MountSize, ScenarioDef, ShipClass, ShipDef, ShipSpawn,
+    WeaponDef,
 };
 use crate::id::{FactionId, ModId, ModuleId, ScenarioId, ShipId, WeaponId};
 use std::collections::BTreeMap;
@@ -129,7 +130,6 @@ impl ContentDb {
     ///
     /// Returns [`BuildError`] if the hull, a mount, a module or a weapon is
     /// missing, or if a module does not fit its mount.
-    #[allow(clippy::too_many_lines)]
     pub fn build_ship(&self, spawn: &ShipSpawn) -> Result<ShipBuild, BuildError> {
         let ship = self
             .ship(&spawn.ship)
@@ -156,80 +156,7 @@ impl ContentDb {
         };
 
         for fitting in &spawn.loadout {
-            let mount = ship
-                .mounts
-                .iter()
-                .find(|mount| mount.id == fitting.mount)
-                .ok_or_else(|| BuildError::UnknownMount {
-                    ship: ship.id.clone(),
-                    mount: fitting.mount.clone(),
-                })?;
-            if build.fitted.iter().any(|f| f.mount.id == mount.id) {
-                return Err(BuildError::DuplicateMount {
-                    mount: mount.id.clone(),
-                });
-            }
-
-            let module = self
-                .module(&fitting.module)
-                .ok_or_else(|| BuildError::UnknownModule {
-                    module: fitting.module.clone(),
-                })?;
-
-            if mount.kind != module.effect.mount_kind() {
-                return Err(BuildError::WrongKind {
-                    ship: ship.id.clone(),
-                    mount: mount.id.clone(),
-                    mount_kind: mount.kind,
-                    module: module.id.clone(),
-                    module_kind: module.effect.mount_kind(),
-                });
-            }
-            if !mount.size.fits(module.size) {
-                return Err(BuildError::TooBig {
-                    mount: mount.id.clone(),
-                    mount_size: mount.size,
-                    module: module.id.clone(),
-                    module_size: module.size,
-                });
-            }
-            if !mount.accepts.is_empty()
-                && !module.tags.iter().any(|tag| mount.accepts.contains(tag))
-            {
-                return Err(BuildError::TagNotAccepted {
-                    ship: ship.id.clone(),
-                    mount: mount.id.clone(),
-                    accepts: mount.accepts.clone(),
-                    module: module.id.clone(),
-                    tags: module.tags.clone(),
-                });
-            }
-
-            build.mass += module.mass;
-            let mut fitted_weapon = None;
-            match &module.effect {
-                ModuleKind::Weapon { weapon } => {
-                    let weapon_def =
-                        self.weapon(weapon)
-                            .ok_or_else(|| BuildError::UnknownWeapon {
-                                module: module.id.clone(),
-                                weapon: weapon.clone(),
-                            })?;
-                    fitted_weapon = Some(weapon_def.def.clone());
-                }
-                ModuleKind::Armor { hull_bonus } => build.hull += hull_bonus,
-                ModuleKind::Shield { capacity, regen } => {
-                    build.shield += capacity;
-                    build.shield_regen += regen;
-                }
-                ModuleKind::Engine { .. } | ModuleKind::Reactor { .. } | ModuleKind::Utility => {}
-            }
-
-            build.fitted.push(FittedModule {
-                mount: mount.clone(),
-                module: module.def.clone(),
-                weapon: fitted_weapon,
-            });
+            self.apply_fitting(ship, fitting, &mut build)?;
         }
 
         // Moment of inertia from the hull as a rectangle plus each module as a
@@ -246,6 +173,91 @@ impl ContentDb {
             * ship.handling.inertia_multiplier.max(0.01);
 
         Ok(build)
+    }
+
+    fn apply_fitting(
+        &self,
+        ship: &ShipDef,
+        fitting: &MountFitting,
+        build: &mut ShipBuild,
+    ) -> Result<(), BuildError> {
+        let mount = ship
+            .mounts
+            .iter()
+            .find(|mount| mount.id == fitting.mount)
+            .ok_or_else(|| BuildError::UnknownMount {
+                ship: ship.id.clone(),
+                mount: fitting.mount.clone(),
+            })?;
+        if build
+            .fitted
+            .iter()
+            .any(|fitted| fitted.mount.id == mount.id)
+        {
+            return Err(BuildError::DuplicateMount {
+                mount: mount.id.clone(),
+            });
+        }
+
+        let module = self
+            .module(&fitting.module)
+            .ok_or_else(|| BuildError::UnknownModule {
+                module: fitting.module.clone(),
+            })?;
+
+        if mount.kind != module.effect.mount_kind() {
+            return Err(BuildError::WrongKind {
+                ship: ship.id.clone(),
+                mount: mount.id.clone(),
+                mount_kind: mount.kind,
+                module: module.id.clone(),
+                module_kind: module.effect.mount_kind(),
+            });
+        }
+        if !mount.size.fits(module.size) {
+            return Err(BuildError::TooBig {
+                mount: mount.id.clone(),
+                mount_size: mount.size,
+                module: module.id.clone(),
+                module_size: module.size,
+            });
+        }
+        if !mount.accepts.is_empty() && !module.tags.iter().any(|tag| mount.accepts.contains(tag)) {
+            return Err(BuildError::TagNotAccepted {
+                ship: ship.id.clone(),
+                mount: mount.id.clone(),
+                accepts: mount.accepts.clone(),
+                module: module.id.clone(),
+                tags: module.tags.clone(),
+            });
+        }
+
+        build.mass += module.mass;
+        let mut fitted_weapon = None;
+        match &module.effect {
+            ModuleKind::Weapon { weapon } => {
+                let weapon_def = self
+                    .weapon(weapon)
+                    .ok_or_else(|| BuildError::UnknownWeapon {
+                        module: module.id.clone(),
+                        weapon: weapon.clone(),
+                    })?;
+                fitted_weapon = Some(weapon_def.def.clone());
+            }
+            ModuleKind::Armor { hull_bonus } => build.hull += hull_bonus,
+            ModuleKind::Shield { capacity, regen } => {
+                build.shield += capacity;
+                build.shield_regen += regen;
+            }
+            ModuleKind::Engine { .. } | ModuleKind::Reactor { .. } | ModuleKind::Utility => {}
+        }
+
+        build.fitted.push(FittedModule {
+            mount: mount.clone(),
+            module: module.def.clone(),
+            weapon: fitted_weapon,
+        });
+        Ok(())
     }
 
     /// A faction colour, falling back to neutral grey for unaffiliated ships.
