@@ -22,7 +22,12 @@ impl Plugin for CombatPlugin {
         app.init_resource::<SimRng>()
             .add_systems(
                 FixedUpdate,
-                (fire_weapons, step_bullets, check_outcome)
+                (
+                    crate::collisions::ship_collisions.after(crate::flight::step_ships),
+                    fire_weapons,
+                    step_bullets,
+                    check_outcome,
+                )
                     .chain()
                     .run_if(playing),
             )

@@ -50,7 +50,10 @@ strafe left/right, turn left/right). Each fixed tick:
 
 So two symmetric main drives accelerate straight, losing one yaws and halves
 thrust, turn thrusters far from the centre respond faster, and a heavy corvette
-with engines near the centreline turns like a barge. Mouse aiming is a PD
+with engines near the centreline turns like a barge. An engine-out spin from an
+off-centre main drive is an accepted emergent failure state: it is not
+auto-corrected (for the player or AI), and a pilot may need to cut throttle and
+counter-spin to survive. Mouse aiming is a PD
 controller that requests a turn; the thrusters and inertia decide how quickly it
 happens. There is no hard speed cap: drag balances thrust and gives a terminal
 speed, while low drag means long coasting and overshoot.
@@ -68,6 +71,20 @@ The map is a rectangle, not a circle. Near each edge a soft border applies a
 gradual inward push proportional to penetration; there is no bounce and no hard
 wall in normal flight. A hard clamp exists only as a safety net against extreme
 thrust. The border zone is drawn so the player can see it coming.
+
+### Collisions
+
+Ships are circles for collision. When two overlap, they are separated
+proportionally to inverse mass, an impulse is applied with restitution, and both
+take hull damage plus damage to the module nearest the contact point when the
+closing speed exceeds a threshold. Collisions are intentionally violent at high
+speed; ramming is a real risk, not a free movement trick. There is no team check:
+allies can collide with the player and each other.
+
+AI ships carry the nearest neighbour and add a collision-avoidance control:
+strafe away from the obstacle, and brake when it is directly ahead. It does not
+touch the turn/aim channel, so it is a nudge rather than a planner; some
+collisions are expected.
 
 ### Weapons and damage
 
@@ -110,7 +127,8 @@ The data model supports the important parts today:
 * **Mounts** have a kind (weapon/armor/shield/engine/reactor/utility), a size
   (small/medium/large), a position, a facing, and optional `accepts` tags.
   Engine mounts additionally define where thrust is applied and which way it
-  pushes.
+  pushes. Exhaust points opposite to thrust, so side/turn thrusters must be
+  mirrored to fire their exhaust away from the hull; the base hulls do this.
 * **Modules** have a size, mass, tags and an effect. A module fits a mount when
   kind matches, the mount is equal-or-larger, and — if the mount lists accepted
   tags — the module carries at least one of them.

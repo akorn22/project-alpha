@@ -384,3 +384,33 @@ momentum without changing angular handling. The assist is weaker if retro/strafe
 engines are destroyed (physical and intentional). Engine effects are primitive
 placeholders until sprites land. Emission rates and assist gains are tuning
 knobs, not data-driven yet.
+
+---
+
+## 0021 — Violent ship collisions, AI avoidance, and outward-facing thrusters
+
+**Context:** ships had no collision response at all, so ramming was free and AI
+could stack on top of each other. The primitive thruster visuals also revealed
+that lateral/turn thrusters were mounted so their exhaust pointed through the
+hull.
+
+**Decision:**
+
+* Add `alpha-sim::collision::collide_circles` (position correction, restitution
+  impulse, closing-speed impact) and `collisions::ship_collisions`, which damages
+  hulls and the nearest module above a closing-speed threshold. Collisions are
+  mass-aware, have no team filter, and are intentionally dangerous.
+* Give AI an avoidance nudge: `select_ai_targets` records the nearest ship in
+  `AiAvoid`; `alpha-sim::ai::avoid` adds strafe-away and braking to the AI's
+  control without touching turn/aim.
+* Mirror the turn/strafe thruster mounts on all base hulls so thrust force points
+  inward while exhaust exits outward. Document the rule for modders.
+
+**Consequences:** ramming is a real tactic/risk and AI has a basic self-
+preservation response; collisions can still happen because avoidance is local
+and reactive. Collision damage may need tuning if it proves too lethal. Thruster
+placement is now a visual/physical constraint, not just a stat choice.
+Losing one of a symmetric pair of off-centre main drives creates asymmetric
+thrust and can spin a ship out; this is accepted emergent damage, not
+auto-corrected. Add explicit recovery FCS/assist later if it becomes
+frustrating rather than interesting.

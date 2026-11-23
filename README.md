@@ -51,6 +51,11 @@ set a rally point, `H` hold, `G` engage nearest, `Y` retreat, `Tab`/`Esc` close.
 translation control, the thrusters cancel your drift. Rotation stays manual —
 mouse aiming and momentum-based turning are unaffected.
 
+Ships collide violently: overlapping hulls are separated, bounce with
+restitution and take damage (plus damage to a nearby module) above a closing
+speed threshold. AI pilots add a steering/braking avoidance nudge around other
+ships; it is primitive and still lets some hits through.
+
 Mods live in `crates/alpha-game/assets/mods`. Point `ALPHA_MODS` at another
 directory to load from there. See [MODDING.md](docs/MODDING.md).
 

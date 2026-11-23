@@ -142,13 +142,13 @@ strings.
          size: medium, kind: engine, accepts: ["main"]),
         (id: "main_right", offset: (-24.0, -5.0), angle: 0.0,
          size: medium, kind: engine, accepts: ["main"]),
-        (id: "turn_left", offset: (22.0, 15.0), angle: 1.5708,
+        (id: "turn_left", offset: (22.0, -15.0), angle: 1.5708,
          size: small, kind: engine, accepts: ["turn_left"]),
-        (id: "turn_right", offset: (22.0, -15.0), angle: -1.5708,
+        (id: "turn_right", offset: (22.0, 15.0), angle: -1.5708,
          size: small, kind: engine, accepts: ["turn_right"]),
-        (id: "strafe_left", offset: (0.0, 19.0), angle: 1.5708,
+        (id: "strafe_left", offset: (0.0, -19.0), angle: 1.5708,
          size: small, kind: engine, accepts: ["strafe_left"]),
-        (id: "strafe_right", offset: (0.0, -19.0), angle: -1.5708,
+        (id: "strafe_right", offset: (0.0, 19.0), angle: -1.5708,
          size: small, kind: engine, accepts: ["strafe_right"]),
         (id: "retro_left", offset: (26.0, 6.0), angle: 3.14159,
          size: small, kind: engine, accepts: ["retro"]),
@@ -168,9 +168,17 @@ to the hull centre, in world units. For weapons, `angle` is added to the hull
 heading when firing. For engines, `angle` is the direction of the thrust force
 in hull-local space (`0` = forward, `3.14159` = backwards, `1.5708` = left).
 
+**Exhaust points opposite the thrust force.** A left-strafe thruster therefore
+belongs on the *right* side of the hull pushing left (exhaust exits right,
+outward); the turn thrusters and strafe pairs in the base hulls are mirrored for
+this reason. Putting them on the wrong side works physically but fires the plume
+through the hull, which looks wrong.
+
 **How the flight model uses this.** Each fitted engine module becomes a
 thruster at its mount position, pointing along the mount angle, with the thrust
-from the module. Every tick the ship sums all forces (`F = m·a`) and all moments
+from the module. Main drives are usually a mirrored pair: losing one therefore
+halves thrust and creates yaw (sometimes a spin). Place them symmetrically unless
+you deliberately want an unstable hull. Every tick the ship sums all forces (`F = m·a`) and all moments
 (`τ = r × F`, `α = τ / I`). So:
 
 * two symmetric main drives accelerate without yaw;

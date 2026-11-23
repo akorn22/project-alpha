@@ -92,6 +92,26 @@ pub struct AiPilot {
     pub params: AiParams,
 }
 
+/// Nearest ship to steer away from. Recomputed with [`AiTarget`] every tick.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct AiAvoid {
+    pub position: Vec2,
+    pub velocity: Vec2,
+    pub radius: f32,
+    pub distance: f32,
+}
+
+impl Default for AiAvoid {
+    fn default() -> Self {
+        Self {
+            position: Vec2::ZERO,
+            velocity: Vec2::ZERO,
+            radius: 0.0,
+            distance: f32::INFINITY,
+        }
+    }
+}
+
 /// The contact an AI ship is currently flying against. Recomputed every fixed
 /// tick by `flight::select_ai_targets`, so it never holds a stale entity.
 #[derive(Component, Debug, Clone, Copy)]
@@ -386,6 +406,7 @@ pub fn spawn_ship(
                 },
             },
             AiTarget::default(),
+            AiAvoid::default(),
         ));
     }
 

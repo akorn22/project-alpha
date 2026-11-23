@@ -74,6 +74,7 @@ RunFixedMainLoop
       apply AI input (flight orders, firing)
       step ships (sync thruster enable flags, flight forces/torque, soft border,
                   weapon cooldowns)
+      resolve ship-vs-ship collisions (separation, impulse, hull/module damage)
       fire weapons (only operational weapon modules)
       step bullets + swept collision + hull/module damage
       check outcome
@@ -106,6 +107,19 @@ thruster, so a destroyed engine stops producing force the next tick. Firing only
 iterates operational weapon modules. Projectile hits find the module nearest the
 hull-local impact point and damage it alongside the hull; future reactor/shield
 systems can hang off the same module list.
+
+## Collisions and AI avoidance
+
+`collisions::ship_collisions` snapshots all live ships, resolves every overlapping
+pair through `alpha-sim::collision::collide_circles` (position correction +
+restitution impulse), then applies the accumulated damage to hulls and the
+modules nearest each contact point. It runs after `flight::step_ships` and before
+firing. The pure collision helper is unit-tested in `alpha-sim`.
+
+`flight::select_ai_targets` also stores the nearest other ship in `AiAvoid`.
+`flight::apply_ai_input` merges `alpha-sim::ai::avoid` into the AI's strafe and
+throttle, but never its turn channel. This keeps aiming/fire decisions
+predictable while giving ships a basic escape response.
 
 ## Visual effects and the assist
 
@@ -208,6 +222,8 @@ MODDING.md).
 | add a fitting constraint | `MountDef.accepts`, `ModuleDef.tags`, `registry::build_ship`, validation |
 | add a thruster role | content `EngineControl`, `alpha-sim::flight::ThrusterControl`, game conversion |
 | damage a new system type | content `ModuleKind`, `ship::ModuleRuntime`, `combat::step_bullets` |
+| change collision response | `alpha-sim::collision::collide_circles`, `collisions::ship_collisions` |
+| improve AI avoidance | `alpha-sim::ai::avoid`, `flight::apply_ai_input` |
 | add sprites | `ShipDef.sprite`, the planned mod asset source, `alpha-game::ship` |
 | add a flight assist | `alpha-sim::flight::stabilize_linear`, `alpha-game::flight::AutoStabilize` |
 | add engine effects | `alpha-game::visuals::draw_engine_fx` |

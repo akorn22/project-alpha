@@ -92,6 +92,56 @@ pub fn pursue(
     }
 }
 
+/// Emergency steering away from a nearby ship.
+///
+/// The AI adds this to its normal control: strafe away from the obstacle and
+/// brake if it is directly ahead. It intentionally does not touch the turn
+/// channel, so firing/aiming logic stays predictable.
+pub fn avoid(
+    state: &ShipState,
+    obstacle_pos: Vec2,
+    obstacle_vel: Vec2,
+    obstacle_radius: f32,
+) -> ControlInput {
+    let clearance = 280.0 + obstacle_radius.max(0.0);
+    let relative = obstacle_pos - state.pos;
+    let distance = relative.length();
+    if distance > clearance || distance < 1.0 {
+        return ControlInput::default();
+    }
+
+    let forward = state.forward();
+    let ahead = relative.dot(forward);
+    if ahead < -obstacle_radius.max(0.0) {
+        return ControlInput::default();
+    }
+
+    let right = state.right();
+    let lateral = relative.dot(right);
+    let urgency = (1.0 - distance / clearance).clamp(0.0, 1.0);
+    let closing = (state.vel - obstacle_vel).dot(relative / distance);
+    let closing_factor = (closing / 140.0).clamp(0.0, 1.0);
+    let steer = if lateral.abs() < 1.0 {
+        -1.0
+    } else {
+        -lateral.signum()
+    };
+    let strafe = steer * urgency * (0.55 + 0.45 * closing_factor);
+
+    let throttle = if ahead > 0.0 && distance < 110.0 + obstacle_radius {
+        -0.6 * urgency
+    } else {
+        0.0
+    };
+
+    ControlInput {
+        throttle,
+        strafe,
+        turn: 0.0,
+        boost: false,
+    }
+}
+
 /// Fly towards a world position, slowing down as it arrives.
 ///
 /// Used for rally points and future fleet orders. Firing is decided by the
@@ -233,6 +283,32 @@ mod tests {
             &AiParams::default(),
         );
         assert!(control.input.throttle < 0.0);
+    }
+
+    #[test]
+    fn avoidance_steers_away_from_a_ship_ahead() {
+        let state = state_at(Vec2::ZERO, 0.0);
+        // Ahead and above (to the ship's left): steer right.
+        let control = avoid(&state, Vec2::new(80.0, 20.0), Vec2::ZERO, 16.0);
+        assert!(control.strafe > 0.0, "should strafe right: {:?}", control);
+        assert!(control.throttle < 0.0, "should brake: {:?}", control);
+        assert_eq!(control.turn, 0.0);
+    }
+
+    #[test]
+    fn avoidance_ignores_far_or_trailing_ships() {
+        let state = state_at(Vec2::ZERO, 0.0);
+        assert!(avoid(&state, Vec2::new(1000.0, 0.0), Vec2::ZERO, 16.0).is_idle());
+        assert!(avoid(&state, Vec2::new(-100.0, 0.0), Vec2::ZERO, 16.0).is_idle());
+    }
+
+    #[test]
+    fn avoidance_does_not_steer_into_a_ship_below() {
+        let state = state_at(Vec2::ZERO, 0.0);
+        // Obstacle below (negative Y) means strafe up/left, i.e. negative
+        // strafe? Right is -Y, so obstacle to the right -> strafe left.
+        let control = avoid(&state, Vec2::new(80.0, -20.0), Vec2::ZERO, 16.0);
+        assert!(control.strafe < 0.0, "should strafe left: {:?}", control);
     }
 
     #[test]

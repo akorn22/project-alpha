@@ -14,6 +14,7 @@
 
 mod arena;
 mod camera;
+mod collisions;
 mod combat;
 mod content;
 mod fleet;

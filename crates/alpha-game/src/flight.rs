@@ -29,7 +29,9 @@ use bevy::window::PrimaryWindow;
 
 use crate::arena::Arena;
 use crate::fleet::{FleetCommand, FleetOrder, Tactical};
-use crate::ship::{AiPilot, AiTarget, FireRequest, PlayerShip, ShipBody, ShipSystems, Team};
+use crate::ship::{
+    AiAvoid, AiPilot, AiTarget, FireRequest, PlayerShip, ShipBody, ShipSystems, Team,
+};
 use crate::state::{AppState, Paused, playing};
 
 pub struct FlightPlugin;
@@ -182,6 +184,7 @@ struct Contact {
     position: Vec2,
     velocity: Vec2,
     team: Team,
+    radius: f32,
 }
 
 /// Pick a target for every AI ship once per fixed tick.
@@ -190,10 +193,21 @@ struct Contact {
 /// command: an explicit attack target if valid, otherwise the nearest hostile.
 /// Storing position/velocity alongside the entity keeps the control system free
 /// of cross-entity queries and avoids stale references after a death.
+#[allow(clippy::type_complexity)]
 fn select_ai_targets(
     command: Res<FleetCommand>,
     ships: Query<(Entity, &ShipBody, &Team)>,
-    mut ai: Query<(Entity, &ShipBody, &Team, &AiPilot, &mut AiTarget), Without<PlayerShip>>,
+    mut ai: Query<
+        (
+            Entity,
+            &ShipBody,
+            &Team,
+            &AiPilot,
+            &mut AiTarget,
+            &mut AiAvoid,
+        ),
+        Without<PlayerShip>,
+    >,
 ) {
     let contacts: Vec<Contact> = ships
         .iter()
@@ -202,10 +216,11 @@ fn select_ai_targets(
             position: body.state.pos,
             velocity: body.state.vel,
             team: *team,
+            radius: body.radius,
         })
         .collect();
 
-    for (entity, body, team, _pilot, mut target) in &mut ai {
+    for (entity, body, team, _pilot, mut target, mut avoid) in &mut ai {
         let preferred = if *team == Team::Player {
             match command.order {
                 FleetOrder::Attack(target) => Some(target),
@@ -249,17 +264,45 @@ fn select_ai_targets(
                 target.distance = f32::INFINITY;
             }
         }
+
+        let nearest = contacts
+            .iter()
+            .filter(|contact| contact.entity != entity)
+            .min_by(|a, b| {
+                let da = a.position.distance_squared(body.state.pos);
+                let db = b.position.distance_squared(body.state.pos);
+                da.total_cmp(&db)
+                    .then_with(|| a.entity.to_bits().cmp(&b.entity.to_bits()))
+            })
+            .copied();
+        match nearest {
+            Some(contact) => {
+                avoid.position = contact.position;
+                avoid.velocity = contact.velocity;
+                avoid.radius = contact.radius;
+                avoid.distance = contact.position.distance(body.state.pos);
+            }
+            None => *avoid = AiAvoid::default(),
+        }
     }
 }
 
+#[allow(clippy::type_complexity)]
 fn apply_ai_input(
     command: Res<FleetCommand>,
     mut pilots: Query<
-        (&mut ShipBody, &AiPilot, &AiTarget, &Team, &mut FireRequest),
+        (
+            &mut ShipBody,
+            &AiPilot,
+            &AiTarget,
+            &AiAvoid,
+            &Team,
+            &mut FireRequest,
+        ),
         Without<PlayerShip>,
     >,
 ) {
-    for (mut body, pilot, target, team, mut fire) in &mut pilots {
+    for (mut body, pilot, target, avoid, team, mut fire) in &mut pilots {
         let has_target = target.entity.is_some();
         let mut fire_wanted = false;
 
@@ -319,6 +362,17 @@ fn apply_ai_input(
             }
         };
 
+        // Collision avoidance is additive on strafe and can brake, but never
+        // overrides the turn/aim channel.
+        let mut control = control;
+        let avoidance = ai::avoid(&body.state, avoid.position, avoid.velocity, avoid.radius);
+        if avoidance.strafe != 0.0 {
+            control.strafe = (control.strafe + avoidance.strafe).clamp(-1.0, 1.0);
+        }
+        if avoidance.throttle < 0.0 {
+            control.throttle = avoidance.throttle;
+        }
+
         body.control = control;
         fire.0 = fire_wanted;
     }
@@ -331,7 +385,10 @@ fn can_fire(state: &ShipState, target: &AiTarget, params: &ai::AiParams) -> bool
             < params.fire_cone
 }
 
-fn step_ships(arena: Option<Res<Arena>>, mut ships: Query<(&mut ShipBody, &mut ShipSystems)>) {
+pub(crate) fn step_ships(
+    arena: Option<Res<Arena>>,
+    mut ships: Query<(&mut ShipBody, &mut ShipSystems)>,
+) {
     let bounds = arena.as_ref().map(|arena| arena.0);
     for (mut body, mut systems) in &mut ships {
         let control = body.control;
