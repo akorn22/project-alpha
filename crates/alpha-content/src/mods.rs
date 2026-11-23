@@ -534,6 +534,77 @@ mod tests {
     }
 
     #[test]
+    fn mounting_respects_fitting_tags() {
+        let root = scratch_dir("tags");
+        write(
+            &root.join("test/mod.ron"),
+            r#"(id: "test", name: "Test", version: "1.0.0")"#,
+        );
+        write(
+            &root.join("test/ships/gunboat.ron"),
+            r#"(
+                kind: "ship", id: "test.ship.gunboat", name: "Gunboat",
+                hull: 40.0, radius: 5.0, length: 12.0,
+                handling: (thrust: 10.0, max_speed: 10.0),
+                mounts: [(id: "nose", size: small, kind: weapon, accepts: ["laser"])],
+            )"#,
+        );
+        write(
+            &root.join("test/weapons/gun.ron"),
+            r#"(
+                kind: "weapon", id: "test.weapon.gun", name: "Gun",
+                damage: 1.0, cooldown: 0.1, projectile_speed: 100.0,
+            )"#,
+        );
+        write(
+            &root.join("test/modules/laser.ron"),
+            r#"(
+                kind: "module", id: "test.module.laser", name: "Laser",
+                size: small, tags: ["laser"],
+                effect: (type: "weapon", weapon: "test.weapon.gun"),
+            )"#,
+        );
+        write(
+            &root.join("test/modules/kinetic.ron"),
+            r#"(
+                kind: "module", id: "test.module.kinetic", name: "Slug",
+                size: small, tags: ["kinetic"],
+                effect: (type: "weapon", weapon: "test.weapon.gun"),
+            )"#,
+        );
+        write(
+            &root.join("test/scenarios/good.ron"),
+            r#"(
+                kind: "scenario", id: "test.scenario.good", name: "Good",
+                player: (ship: "test.ship.gunboat", loadout: [(mount: "nose", module: "test.module.laser")]),
+            )"#,
+        );
+        write(
+            &root.join("test/scenarios/bad.ron"),
+            r#"(
+                kind: "scenario", id: "test.scenario.bad", name: "Bad",
+                player: (ship: "test.ship.gunboat", loadout: [(mount: "nose", module: "test.module.kinetic")]),
+            )"#,
+        );
+
+        let report = load_mods(&root);
+        assert!(
+            report.errors.iter().any(|error| matches!(
+                error,
+                ContentError::Invalid { message, .. } if message.contains("accepts")
+            )),
+            "{:#?}",
+            report.errors
+        );
+        // The valid scenario still resolves.
+        let good = report
+            .db
+            .scenario(&"test.scenario.good".parse().unwrap())
+            .unwrap();
+        assert!(report.db.build_ship(&good.player).is_ok());
+    }
+
+    #[test]
     fn a_ship_with_a_bad_fitting_is_reported() {
         let root = scratch_dir("bad-fitting");
         write_test_mod(&root, "test", "");

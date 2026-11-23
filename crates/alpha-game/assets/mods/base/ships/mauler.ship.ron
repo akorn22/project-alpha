@@ -19,9 +19,9 @@
         boost_multiplier: 1.35,
     ),
     mounts: [
-        (id: "nose", offset: (12.0, 0.0), size: medium, kind: weapon),
-        (id: "left_wing", offset: (4.0, 8.0), size: small, kind: weapon),
-        (id: "right_wing", offset: (4.0, -8.0), size: small, kind: weapon),
+        (id: "nose", offset: (12.0, 0.0), size: medium, kind: weapon, accepts: ["kinetic"]),
+        (id: "left_wing", offset: (4.0, 8.0), size: small, kind: weapon, accepts: ["laser"]),
+        (id: "right_wing", offset: (4.0, -8.0), size: small, kind: weapon, accepts: ["laser"]),
         (id: "plating", offset: (0.0, 0.0), size: medium, kind: armor),
     ],
 )

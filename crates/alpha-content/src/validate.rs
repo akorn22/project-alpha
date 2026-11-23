@@ -20,6 +20,39 @@ fn non_negative(value: f32) -> bool {
     value.is_finite() && value >= 0.0
 }
 
+fn check_tags<T>(
+    problems: &mut Vec<ContentError>,
+    sourced: &Sourced<T>,
+    key: &DefinitionKey,
+    what: &str,
+    tags: &[String],
+) {
+    let mut seen = std::collections::BTreeSet::new();
+    for tag in tags {
+        let valid = !tag.is_empty()
+            && tag.len() <= 32
+            && tag
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+            && !tag.starts_with('-')
+            && !tag.starts_with('_');
+        if !valid {
+            problems.push(invalid(
+                sourced,
+                key.clone(),
+                format!("{what} tag `{tag}` must be 1-32 lowercase letters, digits, `_` or `-`"),
+            ));
+        }
+        if !seen.insert(tag) {
+            problems.push(invalid(
+                sourced,
+                key.clone(),
+                format!("{what} tag `{tag}` is listed twice"),
+            ));
+        }
+    }
+}
+
 fn invalid<T>(
     sourced: &Sourced<T>,
     key: DefinitionKey,
@@ -96,6 +129,7 @@ pub(crate) fn validate(db: &ContentDb) -> Vec<ContentError> {
                 format!("mass must be >= 0, got {}", module.mass),
             ));
         }
+        check_tags(&mut problems, module, &key, "module", &module.tags);
         match &module.effect {
             ModuleKind::Weapon { weapon } => {
                 if db.weapon(weapon).is_none() {
@@ -258,6 +292,20 @@ fn check_ship(problems: &mut Vec<ContentError>, ship: &Sourced<ShipDef>) {
                 format!("mount `{}` has a non-finite offset", mount.id),
             ));
         }
+        if !mount.angle.is_finite() {
+            problems.push(invalid(
+                ship,
+                key.clone(),
+                format!("mount `{}` has a non-finite angle", mount.id),
+            ));
+        }
+        check_tags(
+            problems,
+            ship,
+            &key,
+            &format!("mount `{}` accepts", mount.id),
+            &mount.accepts,
+        );
     }
 
     if let Some(problem) = prefix_problem(ship, key, ship.id.as_str()) {

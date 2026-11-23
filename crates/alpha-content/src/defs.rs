@@ -197,6 +197,11 @@ pub struct MountDef {
     pub size: MountSize,
     #[serde(default)]
     pub kind: MountKind,
+    /// Fitting tags this mount accepts, e.g. `["laser"]` or `["missile",
+    /// "torpedo"]`. Empty means any module of the right kind and size fits.
+    /// A module must carry at least one of these tags (OR semantics).
+    #[serde(default)]
+    pub accepts: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -297,6 +302,11 @@ pub struct ModuleDef {
     pub size: MountSize,
     #[serde(default)]
     pub mass: f32,
+    /// Fitting tags, matched against a mount's `accepts` list. Keep them short
+    /// and lowercase (`laser`, `kinetic`, `missile`, `support`, …). Mods may
+    /// invent tags; unknown tags simply never match.
+    #[serde(default)]
+    pub tags: Vec<String>,
     pub effect: ModuleKind,
 }
 

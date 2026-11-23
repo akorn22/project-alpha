@@ -174,6 +174,17 @@ impl ContentDb {
                     module_size: module.size,
                 });
             }
+            if !mount.accepts.is_empty()
+                && !module.tags.iter().any(|tag| mount.accepts.contains(tag))
+            {
+                return Err(BuildError::TagNotAccepted {
+                    ship: ship.id.clone(),
+                    mount: mount.id.clone(),
+                    accepts: mount.accepts.clone(),
+                    module: module.id.clone(),
+                    tags: module.tags.clone(),
+                });
+            }
 
             build.mass += module.mass;
             match &module.effect {
@@ -311,6 +322,16 @@ pub enum BuildError {
         mount_size: MountSize,
         module: ModuleId,
         module_size: MountSize,
+    },
+    #[error(
+        "ship `{ship}` mount `{mount}` accepts {accepts:?}, but module `{module}` has tags {tags:?}"
+    )]
+    TagNotAccepted {
+        ship: ShipId,
+        mount: String,
+        accepts: Vec<String>,
+        module: ModuleId,
+        tags: Vec<String>,
     },
 }
 

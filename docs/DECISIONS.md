@@ -140,3 +140,108 @@ lifecycle with `DespawnOnExit`.
 **Consequences:** no accidental arena rebuild on pause; state transitions stay
 legible. A future menu stack will need sub-states or a dedicated UI state
 machine, but the current split is the right primitive.
+
+---
+
+## 0010 — Name stays "Project Alpha", crates stay `alpha-*`, MIT licence
+
+**Context:** a placeholder name is cheap to keep and expensive to change late;
+the game now has documentation, mod IDs and crate names built around it.
+
+**Decision:** keep **Project Alpha** and the `alpha-*` crate prefix. Licence is
+MIT (see `LICENSE`).
+
+**Consequences:** no rename churn now. If the name changes before release, do it
+in one commit (crate names, paths, docs, mod template) and treat mod IDs as
+unaffected (they are namespaced by mod, not by the game).
+
+---
+
+## 0011 — Linux-first platform target
+
+**Context:** development and testing happen on Linux; cross-platform support
+costs engineering time (windowing, packaging, CI, gamepad quirks) that is better
+spent on the game loop.
+
+**Decision:** Linux is the supported platform. Avoid gratuitous
+platform-specific code, but do not gate features on Windows/macOS support.
+
+**Consequences:** the native `std::fs` mod loader is acceptable; packaging is
+simpler; no WASM/browser build. Revisit only when the fleet/co-op loop is solid
+and there is a concrete reason (e.g. Steam Deck is Linux anyway; Windows would
+be a separate decision).
+
+---
+
+## 0012 — Product order: loop, outfitting, fleets, then everything else
+
+**Context:** the project has a large long-term vision (universe, factions,
+economy, colonisation, war). Building that before the core loop is proven is the
+classic way to fail.
+
+**Decision:** milestone order is:
+
+1. combat slice (done),
+2. game shell: menu → scenario select → play → result → repeat,
+3. outfitting/hangar with mount constraints,
+4. fleet combat and organisation, including local co-op,
+5. art/content pipeline, then encounter/AI depth, then meta/persistence,
+6. the overworld/universe only if still wanted afterwards.
+
+**Consequences:** no campaign, overworld map, economy or colonisation work now.
+Fleet features must not assume a single player ship. The roadmap is revised in
+this order; the universe design remains a sketch, not a commitment.
+
+---
+
+## 0013 — Fitting: separate mounts constrained by kind, size and tags
+
+**Context:** the desired customisation is "specific weapons in specific mount
+points", not a global weapon list. Size alone is too coarse to express missile
+racks, spinal mounts or laser-only hardpoints.
+
+**Decision:** every hull declares individual mounts with `kind`, `size`,
+position, angle and an optional `accepts` tag list. Modules carry `tags`, mass
+and an effect. A module fits iff kind matches, mount size is >= module size, and
+(if `accepts` is non-empty) the module shares at least one tag. Tags are
+lowercase strings; mods may invent them. Power/heat budgets are deferred.
+
+**Consequences:** asymmetric, memorable hull layouts are data. The hangar UI can
+explain rejections precisely. A tag mismatch is a content validation error, not a
+runtime surprise. More complex rules (exclusive/required combinations) should be
+added as explicit data, not special cases.
+
+---
+
+## 0014 — Hand-drawn art is the target; placeholders and pipeline come first
+
+**Context:** the desired look is hand-drawn sprites, but there is no artist on
+the team.
+
+**Decision:** keep vector hulls as the playable placeholder; implement the
+mod-relative sprite pipeline before commissioning art; use clearly temporary
+CC0/generated placeholders to evaluate composition; commission or buy final art
+against the spec and brief in [ART.md](ART.md).
+
+**Consequences:** mechanics are not blocked on art, and art is not blocked on
+code. The game must always run with missing/placeholder art (fallback to vector,
+warn, never a pink box). Final art expands scope through licensing and review,
+which is scheduled as its own milestone (M5).
+
+---
+
+## 0015 — Local co-op before PvP; scripting stays a stretch goal
+
+**Context:** multiplayer is desirable, but networking multiplies every design
+problem. Scripting is powerful, but premature scripting freezes APIs and adds
+security/performance burdens.
+
+**Decision:** local co-op is part of the fleet milestone (M4) and uses the same
+deterministic sim with per-player input/ownership. PvP is a later stretch goal
+that first requires a replay/input-stream harness. Scripting is considered only
+when a concrete mechanic cannot be expressed with data, and should be a narrow
+WASM host API kept out of the deterministic core initially.
+
+**Consequences:** input, ownership and camera get designed for N local players
+early. No networking code before the single-machine loop and determinism are
+solid. Mod behaviour remains data-driven in the near term.

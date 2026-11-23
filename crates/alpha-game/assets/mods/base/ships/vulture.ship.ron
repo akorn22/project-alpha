@@ -19,7 +19,7 @@
         boost_multiplier: 1.5,
     ),
     mounts: [
-        (id: "nose", offset: (7.5, 0.0), size: small, kind: weapon),
+        (id: "nose", offset: (7.5, 0.0), size: small, kind: weapon, accepts: ["laser"]),
         (id: "plating", offset: (0.0, 0.0), size: small, kind: armor),
     ],
 )

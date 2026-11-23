@@ -2,7 +2,8 @@
 
 Project Alpha is data-driven: ships, weapons, modules, factions and scenarios
 are files in a mod directory. No recompilation is needed, and `F5` reloads all
-mods while the game is running.
+mods while the game is running. The game currently targets Linux; mod content
+itself is platform-independent.
 
 ## Quick start
 
@@ -136,7 +137,7 @@ strings.
         boost_multiplier: 1.6,   // thrust and speed cap while boosting
     ),
     mounts: [
-        (id: "nose", offset: (8.0, 0.0), size: small, kind: weapon),
+        (id: "nose", offset: (8.0, 0.0), size: small, kind: weapon, accepts: ["laser"]),
         (id: "left_wing", offset: (1.0, 5.5), angle: 0.0, size: small, kind: weapon),
         (id: "plating", offset: (0.0, 0.0), size: medium, kind: armor),
     ],
@@ -157,6 +158,7 @@ weapon fires.
 | `angle` | `0.0` | extra firing angle |
 | `size` | `small` | `small` < `medium` < `large` |
 | `kind` | `weapon` | `weapon`, `engine`, `armor`, `shield`, `reactor`, `utility` |
+| `accepts` | `[]` | fitting tags the mount accepts; empty means any module of the right kind/size |
 
 ### Weapon
 
@@ -184,9 +186,17 @@ weapon fires.
     name: "Repeater",
     size: small,
     mass: 0.8,
+    tags: ["laser", "energy"],   // matched against a mount's accepts list
     effect: ( type: "weapon", weapon: "mymod.weapon.repeater" ),
 )
 ```
+
+`tags` are short lowercase tokens (`laser`, `kinetic`, `missile`, `support`, …).
+Mods may invent tags; an unknown tag simply never matches. A mount with
+`accepts: ["laser", "missile"]` fits modules tagged `laser` **or** `missile`
+(OR semantics), as long as kind and size also match. A mount with no `accepts`
+accepts any module of the right kind and size. Tags are validated for format
+and duplicates.
 
 `effect` variants:
 
@@ -199,8 +209,17 @@ weapon fires.
 | `reactor` | `power` | parsed, reserved |
 | `utility` | — | parsed, reserved |
 
-A module fits a mount when the mount's `kind` matches the module's effect kind
-and the mount is the same size or larger.
+A module fits a mount when **all** of these hold:
+
+1. the mount's `kind` matches the module's effect kind,
+2. the mount is the same size or larger than the module,
+3. either the mount has no `accepts` list, or the module has at least one
+   accepted tag.
+
+Example: the base Mauler's nose mount is `kind: weapon, size: medium,
+accepts: ["kinetic"]`, so it takes the autocannon but not the pulse laser. The
+Kestrel's wing mounts accept only `laser`, so kinetic modules are rejected with
+an error naming the mount, the module and both tag lists.
 
 ### Faction
 
@@ -263,21 +282,27 @@ The loader checks, among others:
 * IDs parse and are prefixed with the mod ID (warning).
 * Numbers are finite and in range (`hull > 0`, `cooldown > 0`, `spread >= 0`, …).
 * Every module's weapon exists.
-* Every scenario resolves: ship exists, mounts exist, modules exist, kinds and
-  sizes fit, factions exist, arena radius is positive.
+* Every scenario resolves: ship exists, mounts exist, modules exist, kinds,
+  sizes and fitting tags fit, factions exist, arena radius is positive.
+* Fitting tags are lowercase, 1–32 characters, and not duplicated.
 * Every ship has unique mount IDs.
 
 Run `alpha-validate` before shipping. Warnings do not fail the command; errors do.
 
 ## Current limitations
 
-* **Native only.** Mod discovery uses `std::fs`. A web/WASM build will need an
-  index or packed mods.
+* **Native only.** Mod discovery uses `std::fs`. This is deliberate while Linux
+  is the target; a web/WASM build would need an index or packed mods.
 * **One definition per file.** No lists/multi-definition files yet.
 * **No scripting.** Behaviour beyond flight, shooting and simple AI needs code.
-  A scripting layer is a later decision (see `docs/DECISIONS.md`).
+  A scripting layer is a stretch goal (see `docs/DECISIONS.md`).
 * **No sprites yet.** Ship `sprite` is reserved; the prototype draws vectors.
-* **No per-mod assets in the asset server.** Future sprites should live in the
-  mod folder and be loaded with the mod-relative path; the plumbing is planned.
+  Mod-relative sprite loading and the hand-drawn pipeline are planned in
+  [ART.md](ART.md); until then, leave `sprite` out or expect it to be ignored.
+* **No per-mod assets in the asset server yet.** Once sprite loading lands,
+  assets will live in the mod folder and load with a mod-relative path.
+* **Single player, single ship per player.** Fleet and local co-op support is the
+  next major milestone; the scenario schema will grow player flights, with a
+  compatibility path for existing scenarios.
 * **No mod settings/UI.** `enabled` and load order come from manifests; there is
   no in-game mod menu yet.

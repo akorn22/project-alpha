@@ -4,6 +4,7 @@
     name: "Pulse Laser",
     description: "A single light pulse laser.",
     size: small,
+    tags: ["laser", "energy"],
     mass: 0.8,
     effect: ( type: "weapon", weapon: "base.weapon.pulse_laser" ),
 )

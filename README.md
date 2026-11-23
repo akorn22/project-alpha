@@ -1,12 +1,18 @@
 # Project Alpha
 
-A 2D top-down ship combat simulator in Rust + [Bevy](https://bevy.org), built to
-grow into a universe with ship customisation, factions, trade, colonisation and
-war. This repository is the working prototype and the plan for that growth.
+A 2D top-down fleet combat simulator in Rust + [Bevy](https://bevy.org), built
+around moddable, data-driven ships and encounters. The long-term idea is a
+universe with factions, trade, colonisation and war; the near-term goal is much
+more focused: **pick a scenario, outfit a ship, fly it, repeat** — and make that
+good enough to build fleets and local co-op on top.
 
-**Current state:** a playable combat slice (M1). Fly a ship, fit modules, shoot
-corsairs, die, press R. All ships, weapons, modules and scenarios are data
-files, and mods load from a directory at start-up.
+**Current state:** a playable single-ship combat slice (M1). Fly an interceptor,
+fit modules into tag-constrained mounts, shoot corsairs, die, press R. All
+ships, weapons, modules, factions and scenarios are data files, and mods load
+from a directory at start-up.
+
+**Target platform:** Linux (development and current testing). See
+[DECISIONS.md](docs/DECISIONS.md#0011--linux-first-platform-target).
 
 ## Quick start
 
@@ -51,14 +57,17 @@ cargo clippy --workspace
 
 ## Documentation
 
-* [DESIGN.md](docs/DESIGN.md) — vision, pillars, the combat core, what comes later.
-* [ROADMAP.md](docs/ROADMAP.md) — milestones from this slice to a universe.
+* [DESIGN.md](docs/DESIGN.md) — vision, pillars, gameplay loop, fleets, art, what comes later.
+* [ROADMAP.md](docs/ROADMAP.md) — milestones in the agreed order.
 * [ARCHITECTURE.md](docs/ARCHITECTURE.md) — crates, data flow, fixed timestep, where to add code.
-* [MODDING.md](docs/MODDING.md) — mod layout and the full content reference.
+* [MODDING.md](docs/MODDING.md) — mod layout, mount tags and the full content reference.
+* [ART.md](docs/ART.md) — hand-drawn sprite plan for a team without an artist.
 * [DECISIONS.md](docs/DECISIONS.md) — short records of the choices behind all of this.
 
 ## Status and expectations
 
-The prototype deliberately contains no art pipeline, no sound, no menus beyond
-the HUD, no save games and no economy. Those are sequenced in the roadmap so
-that the flight and combat loop gets fun before the universe gets big.
+The prototype deliberately contains no main menu, no hangar UI, no sound, no
+save games and no universe. Those are sequenced in the roadmap so the combat
+loop, then the outfitting loop, then fleets and local co-op get solid before the
+project grows outward. Hand-drawn art is the intended final direction; the
+current vector hulls are placeholders (see [ART.md](docs/ART.md)).

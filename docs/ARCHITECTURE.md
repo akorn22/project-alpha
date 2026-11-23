@@ -18,7 +18,9 @@ alpha-game (Bevy)
 
 This boundary is the main architectural bet: it keeps the rules testable and
 reusable by a future server, replay tool or balance simulator, and it keeps
-Bevy churn contained to one crate.
+Bevy churn contained to one crate. The platform target is Linux first; nothing
+deliberately depends on Linux-only APIs, but cross-platform testing is not a
+current requirement.
 
 ## Data flow
 
@@ -97,6 +99,27 @@ Follow these when adding gameplay code:
    now; strict cross-platform lockstep would require a math library pin or
    fixed-point. Revisit if multiplayer is green-lit.
 
+## Fleets and local co-op readiness
+
+The current game is single-ship, but fleets and local co-op are the next major
+gameplay milestone. The rules already support many ships (`alpha-sim` is
+per-ship), so the changes are in the Bevy layer and the scenario schema:
+
+| Current assumption | Target |
+|---|---|
+| `PlayerShip` marker, exactly one | `ControlledBy(player_id)` / ownership per ship |
+| `PilotInput` resource, one pilot | one input context per local player, device-mapped |
+| camera follows `PlayerShip` | one camera context per player; shared camera + dynamic zoom first |
+| scenario has one `player: ShipSpawn` | `players: Vec<FlightDef>` (ships + wingmen), with a compatibility path |
+| pause is global | likely still global for co-op; revisit for PvP |
+| no selection/orders | flight selection and an order model shared by AI wingmen and hostiles |
+
+Keep these seams clean when touching gameplay code: do not read the player
+singleton from sim code, keep control decisions per entity, and avoid baking
+single-player assumptions into HUD/camera systems. The goal is 4–8 ships per
+side, not hundreds; spatial partitioning and LOD are only needed if the scale
+target changes.
+
 ## Content loading
 
 Mod discovery uses `std::fs` instead of Bevy's asset server. Reasons:
@@ -107,10 +130,13 @@ Mod discovery uses `std::fs` instead of Bevy's asset server. Reasons:
   a load order, which the asset system does not model.
 * Reload is one function call, no async bookkeeping.
 
-Asset paths *inside* mods (future sprites/audio) will go through the asset
-server; only the data files use the filesystem loader. This also means mods are
-native-only today. A future WASM/web build needs an index file or packed mod
-archives; that is an M3 concern, documented in MODDING.md.
+Asset paths *inside* mods (sprites, audio) will go through the asset server;
+only the data files use the filesystem loader. The planned approach is one
+asset source rooted at the mods directory, so shipped mods and `ALPHA_MODS`
+behave the same. Sprite fallback is vector hulls, never a missing-texture box.
+Mods are native-only today, which is acceptable now that Linux is the target;
+web/WASM would need an index or packed mods, a later concern (see ART.md and
+MODDING.md).
 
 ## Errors and resilience
 
@@ -128,6 +154,8 @@ archives; that is an M3 concern, documented in MODDING.md.
 |---|---|
 | tune a ship/weapon | `assets/mods/base/*.ron` |
 | add a new stat to hulls | `alpha-content::defs`, `registry::ShipBuild`, validation, MODDING.md |
+| add a fitting constraint | `MountDef.accepts`, `ModuleDef.tags`, `registry::build_ship`, validation |
+| add sprites | `ShipDef.sprite`, the planned mod asset source, `alpha-game::ship` |
 | add a new gameplay rule | `alpha-sim` (pure), then a system in `alpha-game` |
 | add a component/system | the relevant `alpha-game` module, gated by `playing` |
 | add a HUD element | `alpha-game::hud` (marker component + spawn in `setup_hud`) |
@@ -139,9 +167,12 @@ archives; that is an M3 concern, documented in MODDING.md.
 
 When they earn their keep, not before:
 
-* `alpha-ai` — real AI (target selection, formations, faction goals) once the
+* `alpha-ai` — real AI (target selection, formations, fleet orders) once the
   placeholder in `alpha-sim::ai` is the bottleneck.
 * `alpha-server` / headless harness — run N sims fast for balance and regression
   tests; enabled by the sim/content split.
 * `alpha-save` — explicit schema versioning and migrations for campaigns.
-* `alpha-tools` — mod packaging, sprite atlas builder, balance tables.
+* `alpha-tools` — mod packaging, art validation, sprite atlas builder, balance
+  tables.
+* Fleet/co-op input module — when local co-op lands, input mapping and ownership
+  may deserve its own module inside `alpha-game` before becoming a crate.

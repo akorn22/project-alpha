@@ -4,6 +4,7 @@
     name: "Shield Cell",
     description: "Reserved for the shield system; fits a small shield mount.",
     size: small,
+    tags: ["shield"],
     mass: 1.2,
     effect: ( type: "shield", capacity: 30.0, regen: 4.0 ),
 )
