@@ -23,6 +23,7 @@ mod content;
 mod fleet;
 mod flight;
 mod hud;
+mod menu;
 mod ship;
 mod state;
 mod visuals;
@@ -62,6 +63,7 @@ fn main() -> AppExit {
             arena::ArenaPlugin,
             camera::CameraPlugin,
             hud::HudPlugin,
+            menu::MenuPlugin,
             visuals::VisualsPlugin,
             state::StatePlugin,
         ))

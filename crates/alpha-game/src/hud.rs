@@ -33,9 +33,7 @@ impl Plugin for HudPlugin {
                     .run_if(in_state(AppState::Combat)),
             )
             .add_systems(OnEnter(AppState::Boot), setup_boot_screen)
-            .add_systems(Update, update_boot_status.run_if(in_state(AppState::Boot)))
-            .add_systems(OnEnter(AppState::Dead), setup_dead_screen)
-            .add_systems(OnEnter(AppState::Victory), setup_victory_screen);
+            .add_systems(Update, update_boot_status.run_if(in_state(AppState::Boot)));
     }
 }
 
@@ -395,59 +393,4 @@ fn update_boot_status(
         message.push_str("Nothing playable loaded. Check the log, then press F5.");
     }
     text.0 = message;
-}
-
-fn setup_dead_screen(mut commands: Commands) {
-    setup_outcome_screen(
-        &mut commands,
-        AppState::Dead,
-        "HULL BREACH",
-        Color::srgb(1.0, 0.4, 0.35),
-        "R to restart | F5 to reload mods",
-    );
-}
-
-fn setup_victory_screen(mut commands: Commands) {
-    setup_outcome_screen(
-        &mut commands,
-        AppState::Victory,
-        "AREA CLEAR",
-        Color::srgb(0.5, 1.0, 0.7),
-        "R to restart | F5 to reload mods",
-    );
-}
-
-fn setup_outcome_screen(
-    commands: &mut Commands,
-    state: AppState,
-    title: &str,
-    color: Color,
-    subtitle: &str,
-) {
-    commands
-        .spawn((
-            Name::new(format!("{state:?} overlay")),
-            Node {
-                position_type: PositionType::Absolute,
-                width: percent(100.0),
-                height: percent(100.0),
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                row_gap: px(14.0),
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)),
-            DespawnOnExit(state),
-        ))
-        .with_children(|root| {
-            root.spawn((
-                label(title, 52.0, color),
-                TextLayout::justify(Justify::Center),
-            ));
-            root.spawn((
-                label(subtitle, 16.0, Color::srgb(0.7, 0.8, 0.9)),
-                TextLayout::justify(Justify::Center),
-            ));
-        });
 }

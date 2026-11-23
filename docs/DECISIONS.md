@@ -414,3 +414,30 @@ Losing one of a symmetric pair of off-centre main drives creates asymmetric
 thrust and can spin a ship out; this is accepted emergent damage, not
 auto-corrected. Add explicit recovery FCS/assist later if it becomes
 frustrating rather than interesting.
+
+---
+
+## 0022 — Text keyboard loop shell before hangar/art
+
+**Context:** the combat prototype was a single hard-coded encounter; there was
+no way to choose a scenario, retry cleanly or return to a menu without editing
+data or restarting. Art/UI infrastructure does not exist yet.
+
+**Decision:**
+
+* Add `MainMenu`, `ScenarioSelect`, `Settings` and `ModsInfo` states plus
+  result screens in `menu.rs`. They use a single centered text panel and
+  keyboard navigation (up/down/W/S, Enter, Esc), so no mouse-picking or art
+  dependency is introduced.
+* `SelectedScenario` chooses the arena; the result screen can retry, advance to
+  the next sorted scenario, return to the picker or the main menu.
+* Add `RunStats` (time, hull, lost systems, starting hostiles) for the result
+  screen, and `ScenarioDef.difficulty` as picker metadata.
+* Settings are a stub: fullscreen is applied, master volume is stored but has no
+  audio consumer, and input rebinding is explicitly marked as later work.
+* Keep F5 reloading content from any screen; it returns to the main menu.
+
+**Consequences:** the game now has a repeatable shell for testing combat and
+future hangar work. Keyboard-only menus are intentionally temporary; mouse/UI
+widgets can replace them without changing the state flow. Scenario difficulty is
+descriptive until enemy tuning/encounter design uses it.

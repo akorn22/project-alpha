@@ -7,12 +7,13 @@ more focused: **pick a scenario, outfit a ship, fly it, command a flight, repeat
 — and make that good enough before adding anything bigger. Multiplayer is
 deferred for now: single-player control and fleet command come first.
 
-**Current state:** a playable combat slice with direct flight and a first fleet
-command prototype. Aim with the mouse, strafe with WASD, fit engines/weapons into
-tag-constrained mounts, shoot corsairs, and open the Tab tactical view to order
-AI wingmen. Engines are individual thrusters mounted on the hull, drawn as
-primitive engine blocks with exhaust particles; modules take damage and can be
-disabled, and the arena is a soft-edged rectangle. All ships, weapons, modules, factions and scenarios are data files,
+**Current state:** a playable combat slice with a game shell around it. Launch
+into a main menu, pick a scenario from any loaded mod, fly the fight, read the
+result screen, retry/next/back. Aim with the mouse, strafe with WASD, fit
+engines/weapons into tag-constrained mounts, shoot corsairs, and open the Tab
+tactical view to order AI wingmen. Engines are individual thrusters mounted on
+the hull, drawn as primitive engine blocks with exhaust particles; modules take
+damage and can be disabled, and the arena is a soft-edged rectangle. All ships, weapons, modules, factions and scenarios are data files,
 and mods load from a directory at start-up.
 
 **Target platform:** Linux (development and current testing). See
@@ -43,6 +44,7 @@ Without Nix you need Rust 1.99.1 (see `rust-toolchain.toml`) and Bevy's
 | `Esc` | pause (or close tactical view) |
 | `R` | restart scenario |
 | `F5` | reload all mods |
+| menus | `Up`/`Down` (or `W`/`S`) select, `Enter` confirm, `Esc` back |
 
 In the tactical view: **left-click** an enemy to focus it, **right-click** to
 set a rally point, `H` hold, `G` engage nearest, `Y` retreat, `Tab`/`Esc` close.
@@ -85,8 +87,9 @@ cargo clippy --workspace
 
 ## Status and expectations
 
-The prototype deliberately contains no main menu, no hangar UI, no sound, no
-save games, no multiplayer and no universe. Those are sequenced in the roadmap so the combat
+The prototype deliberately contains no hangar UI, no sound, no save games, no
+multiplayer and no universe. Those are sequenced in the roadmap so the combat
 loop, then the outfitting loop, then fleet command gets solid before the project
-grows outward. Hand-drawn art is the intended final direction; the
+grows outward. The menu/settings/result loop is in place; settings are currently
+stubs (fullscreen and a volume value with no audio consumer). Hand-drawn art is the intended final direction; the
 current vector hulls are placeholders (see [ART.md](docs/ART.md)).

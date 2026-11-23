@@ -435,8 +435,29 @@ pub enum Relation {
     Friendly,
 }
 
-/// A combat encounter. The first scenario in a content set is the one the
-/// game starts, so mods can add their own by using a `base.*`-prefixed ID.
+/// Rough difficulty label for the scenario picker/menu.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Difficulty {
+    Easy,
+    #[default]
+    Normal,
+    Hard,
+}
+
+impl Difficulty {
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Difficulty::Easy => "Easy",
+            Difficulty::Normal => "Normal",
+            Difficulty::Hard => "Hard",
+        }
+    }
+}
+
+/// A combat encounter. Scenarios are listed by ID in the picker; mods can add
+/// their own by using a `base.*`-prefixed ID.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScenarioDef {
@@ -444,6 +465,8 @@ pub struct ScenarioDef {
     pub name: String,
     #[serde(default)]
     pub description: String,
+    #[serde(default)]
+    pub difficulty: Difficulty,
     /// The ship the player flies directly. Fleet scenarios will grow this into
     /// a list of player-controlled ships; keep single-ship content working.
     pub player: ShipSpawn,

@@ -2,6 +2,7 @@
     kind: "scenario",
     id: "base.scenario.skirmish",
     name: "Fleet Exercise at the Belt",
+    difficulty: normal,
     description: "A wide fleet engagement: five ships on each side, spread across a large arena.",
     // Full size of the rectangular arena. The edge pushes back softly.
     arena: (6000.0, 3600.0),

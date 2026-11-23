@@ -320,6 +320,7 @@ uses team (player vs hostile) and colour.
     id: "mymod.scenario.patrol",
     name: "Patrol",
     description: "Optional.",
+    difficulty: normal,          // easy | normal | hard; shown in the picker
     arena: (3200.0, 2000.0),     // full rectangle, centred on the origin
     player: (
         ship: "base.ship.kestrel",
@@ -370,6 +371,10 @@ uses team (player vs hostile) and colour.
     ],
 )
 ```
+
+`difficulty` is picker metadata only for now; it does not change enemy stats or
+AI. The picker also derives a player summary from the player hull and loadout,
+and shows ally/hostile counts and arena size.
 
 The player flies the `player` ship directly. `allies` are AI ships on the
 player's team; they engage the nearest hostile by default and obey the global

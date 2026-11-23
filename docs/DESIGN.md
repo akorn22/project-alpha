@@ -13,6 +13,11 @@ before any overworld map. Multiplayer is deferred: single-player controls and
 fleet command must be satisfying on their own first. PvP remains a distant
 stretch goal.
 
+The loop shell is now real: main menu → scenario picker → combat → result
+screen → retry/next/back. Scenarios advertise name, description, difficulty,
+player flight and counts, and an optional arena size. Settings are a stub
+(fullscreen works; volume/rebinding are placeholders).
+
 ## Pillars
 
 1. **Flight feel first.** A responsive, readable arcade-Newtonian model beats a

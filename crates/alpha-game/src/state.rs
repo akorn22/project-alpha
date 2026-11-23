@@ -24,8 +24,16 @@ pub enum AppState {
     /// Shown when content failed to load. F5 retries.
     #[default]
     Boot,
-    /// Loads (or reloads) mods, then goes to `Combat` or back to `Boot`.
+    /// Loads (or reloads) mods, then goes to the main menu or back to `Boot`.
     Reload,
+    /// Title screen: new game, mods, settings, quit.
+    MainMenu,
+    /// Pick a scenario from all loaded mods.
+    ScenarioSelect,
+    /// Window/audio/input placeholders.
+    Settings,
+    /// Read-only list of loaded mods.
+    ModsInfo,
     Combat,
     /// Player died; overlay, R restarts.
     Dead,

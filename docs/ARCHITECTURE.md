@@ -133,6 +133,19 @@ spawns exhaust particles proportional to the current input; destroyed engines
 vanish. This uses a **separate** `FxRng`, so visual randomness can never alter
 weapon spread/AI decisions in the deterministic simulation.
 
+## Menus and the selected scenario
+
+`menu.rs` owns the title screen, scenario picker, mods list, settings stub and
+result screens. They are keyboard-driven text screens for now: up/down/W/S to
+select, Enter to confirm, Esc to back. `SelectedScenario` is the bridge between
+the picker/result screens and `arena::spawn_arena`; without it the arena falls
+back to the lowest-ID scenario.
+
+`RunStats` is reset by the arena and snapshotted while the player exists
+(time, hull, lost systems); the result screen reads the last snapshot even after
+the player entity is despawned. Settings hold fullscreen and a volume value; only
+fullscreen is applied until audio and input rebinding exist.
+
 ## Determinism rules
 
 Follow these when adding gameplay code:

@@ -45,19 +45,21 @@ simulated, AI is a placeholder, no sprite support, module health/damage numbers
 are still being tuned, and destroyed armour/shield modules do not yet remove
 their passive effects.
 
-## M2 — The loop shell
+## M2 — The loop shell ✅
 
 Goal: make the game a repeatable loop instead of a single hard-coded encounter.
 
-* Main menu (new game, mods list, quit) and scenario picker.
+* Main menu (new game, mods list, settings, quit) and scenario picker.
 * Scenario metadata used by the UI: name, description, difficulty, player
-  count, recommended loadout, arena size.
-* Briefing → play → result screen → "next / retry / back to scenarios".
-* Reuse the arena/state machinery; no overworld, no campaign.
-* Basic settings: window mode, master volume placeholder, input rebind stub.
+  flight/loadout summary, ally/hostile counts and arena size.
+* Briefing → play → result screen → "retry / next / scenario select / main menu".
+* Result stats: time, hull remaining, hostiles at start, lost systems.
+* Settings: fullscreen applies; master-volume value and input rebinding are
+  placeholders until audio/bindings exist.
+* `SelectedScenario` drives the arena instead of the hard-coded default.
 
-**Exit:** launch, pick the example scenario, fly, see a result, go back and pick
-the other one, without editing files or restarting.
+**Exit:** done — launch, pick either shipped scenario, fly, see a result, retry
+or pick the other one, without editing files or restarting.
 
 ## M3 — Outfitting and hangar
 

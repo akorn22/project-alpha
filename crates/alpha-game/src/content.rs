@@ -63,7 +63,7 @@ fn reload(mut commands: Commands, mut next: ResMut<NextState<AppState>>) {
     let playable = report.db.default_scenario().is_some();
     commands.insert_resource(GameContent { report, root });
     next.set(if playable {
-        AppState::Combat
+        AppState::MainMenu
     } else {
         AppState::Boot
     });

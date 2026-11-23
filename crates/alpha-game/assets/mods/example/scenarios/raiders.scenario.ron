@@ -2,6 +2,7 @@
     kind: "scenario",
     id: "example.scenario.raiders",
     name: "Raiders in the Dark",
+    difficulty: hard,
     description: "Three up-gunned raiders against the base Kestrel.",
     arena: (3400.0, 2200.0),
     player: (

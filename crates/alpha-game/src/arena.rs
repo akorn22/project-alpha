@@ -12,6 +12,7 @@ use bevy::prelude::*;
 
 use crate::combat::SimRng;
 use crate::content::GameContent;
+use crate::menu::SelectedScenario;
 use crate::ship::{ShipAssets, Team, spawn_ship};
 use crate::state::{AppState, Paused};
 
@@ -35,6 +36,17 @@ pub struct Encounter {
     pub hostiles: usize,
 }
 
+/// Snapshot of the current run, used by the result screen. It keeps the last
+/// values seen before the player ship is despawned.
+#[derive(Resource, Debug, Clone, Default)]
+pub struct RunStats {
+    pub elapsed: f32,
+    pub hull: f32,
+    pub hull_max: f32,
+    pub lost: Vec<String>,
+    pub hostiles_start: usize,
+}
+
 /// FNV-1a, so a scenario always gets the same random seed.
 fn seed_from(id: &str) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
@@ -45,6 +57,7 @@ fn seed_from(id: &str) -> u64 {
     hash
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_arena(
     mut commands: Commands,
     content: Res<GameContent>,
@@ -53,11 +66,17 @@ fn spawn_arena(
     mut rng: ResMut<SimRng>,
     mut paused: ResMut<Paused>,
     mut virtual_time: ResMut<Time<Virtual>>,
+    selected: Res<SelectedScenario>,
 ) {
     paused.0 = false;
     virtual_time.unpause();
     let db = content.db();
-    let Some(scenario) = db.default_scenario() else {
+    let scenario = selected
+        .0
+        .as_ref()
+        .and_then(|id| db.scenario(id))
+        .or_else(|| db.default_scenario());
+    let Some(scenario) = scenario else {
         error!("no scenario to start");
         return;
     };
@@ -71,6 +90,10 @@ fn spawn_arena(
     }));
     commands.insert_resource(Encounter {
         hostiles: scenario.hostiles.len(),
+    });
+    commands.insert_resource(RunStats {
+        hostiles_start: scenario.hostiles.len(),
+        ..Default::default()
     });
     *rng = SimRng(Rng::new(seed_from(scenario.id.as_str())));
 
