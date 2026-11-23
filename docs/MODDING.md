@@ -383,10 +383,18 @@ the nearest ship on the player's team. Fleet scenarios with several
 player-controlled ships are planned; the `player`/`allies` pair is the current
 compatibility surface.
 
-The game starts the **first scenario by ID**. Since content is sorted by ID,
-`base.scenario.*` sorts before `example.*` and `mymod.*`; prefix a new base
-scenario with `base.` only if you intend to replace the default. A future
-scenario picker will remove this rule.
+Between scenario select and combat, the game shows a **fleet refit** screen. It
+lists the player ship and every ally, and lets the player change the modules
+fitted to each of them. The hull of each entry is fixed by the scenario; the
+screen never changes the hull, position, heading, faction or AI order. Refits
+are runtime state, not file edits: retry keeps the current refit, another
+scenario builds a fresh one from its defaults, and named loadout presets are not
+saved yet.
+
+The scenario picker lists every loaded scenario. The **first scenario by ID** is
+the fallback when no scenario has been selected yet. Since content is sorted by
+ID, `base.scenario.*` sorts before `example.*` and `mymod.*`; prefix a new base
+scenario with `base.` only if you intend to replace the fallback.
 
 ## Validation rules
 
@@ -421,6 +429,9 @@ Run `alpha-validate` before shipping. Warnings do not fail the command; errors d
 * **Destroyed non-engine/weapon modules have no gameplay effect yet.** Their
   status is tracked and shown, but armour/shield/reactor effects are not removed
   when they die. Shields and power are still not simulated.
+* **The refit screen changes modules, not hulls.** Hull choice comes from the
+  scenario. Named per-hull refit presets and the shield/utility/balance pass are
+  deferred (see `docs/DECISIONS.md`).
 * **Module damage numbers are provisional.** A hit damages the nearest module
   and the hull; health and the damage split are data-tunable but not final.
 * **No co-op or network play.** Multiplayer is deferred until single-player

@@ -7,11 +7,11 @@
 //! Flow:
 //!
 //! ```text
-//! Boot ──▶ Reload ──▶ Combat ──▶ Dead
-//!            ▲            │        │
-//!            │            └▶ Victory
-//!            └── F5 ──────┘
-//!                R ──▶ Restart ──▶ Combat
+//! Boot ──▶ Reload ──▶ MainMenu ──▶ ScenarioSelect ──▶ Hangar ──▶ Combat
+//!            ▲                                         ▲            │
+//!            │                                         │        Dead/Victory
+//!            └── F5 ───────────────────────────────────┴── Refit ──┘
+//!                                                         R ──▶ Restart ──▶ Combat
 //! ```
 
 use bevy::prelude::*;
@@ -30,6 +30,9 @@ pub enum AppState {
     MainMenu,
     /// Pick a scenario from all loaded mods.
     ScenarioSelect,
+    /// Fleet refit: edit the loadout of every player-side ship in the scenario.
+    /// Hulls are fixed by the scenario; modules are not.
+    Hangar,
     /// Window/audio/input placeholders.
     Settings,
     /// Read-only list of loaded mods.

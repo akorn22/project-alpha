@@ -6,8 +6,10 @@ content/art and depth. Multiplayer is explicitly deferred; the overworld, PvP
 and scripting are stretch goals. The immediate priority is making the direct
 controls and the command overlay satisfying for one player.
 
-Each milestone has an exit criterion you can check. The repository is at the end
-of **M1**.
+Each milestone has an exit criterion you can check. **M0-M2 are complete.** M3 is
+in progress: the fleet refit UI is in, while the module-effect and balance pass
+is deliberately waiting for playtesting (see
+[DECISIONS.md](DECISIONS.md#0023--fleet-refit-screen-first-module-effects-later)).
 
 ## M0 — Foundations ✅
 
@@ -52,7 +54,8 @@ Goal: make the game a repeatable loop instead of a single hard-coded encounter.
 * Main menu (new game, mods list, settings, quit) and scenario picker.
 * Scenario metadata used by the UI: name, description, difficulty, player
   flight/loadout summary, ally/hostile counts and arena size.
-* Briefing → play → result screen → "retry / next / scenario select / main menu".
+* Briefing → play → result screen → "retry / refit fleet / next / scenario select /
+  main menu".
 * Result stats: time, hull remaining, hostiles at start, lost systems.
 * Settings: fullscreen applies; master-volume value and input rebinding are
   placeholders until audio/bindings exist.
@@ -61,21 +64,45 @@ Goal: make the game a repeatable loop instead of a single hard-coded encounter.
 **Exit:** done — launch, pick either shipped scenario, fly, see a result, retry
 or pick the other one, without editing files or restarting.
 
-## M3 — Outfitting and hangar
+## M3 — Outfitting and fleet refit 🚧
 
 Goal: make fitting a real, readable choice with the mount constraints from M1.
 
-* Hangar UI: hull picker, visual mount layout, module browser filtered by what
-  actually fits, live stat comparison.
-* Show tag/kind/size rejection reasons in the UI, not just the log.
-* Save, load and rename loadout presets; carry a loadout into a scenario.
-* More module effects: shields (capacity/regen), engines (already), utility;
-  decide whether power/heat joins the fitting model.
-* Three hulls with distinct identities (fast interceptor, armoured corvette,
-  support/utility), all moddable.
+Shipped:
 
-**Exit:** two players can argue about the best loadout for the same scenario,
-both are viable, and the UI explains why a module is unavailable.
+* A **fleet refit screen** between scenario select and combat. The scenario
+  fixes every player-side hull; the player edits the modules fitted to the
+  player ship and every AI wingman.
+* Fleet list with a hull preview/icon; clicking a ship (or `Up`/`Down`) switches
+  the central refit view.
+* Top-down hull diagram with clickable mount chips, colour-coded by mount kind,
+  showing the fitted module and highlighting the selected/hovered mount.
+* Module browser with fit status, short rejection reason, full kind/size/tag
+  rejection text for the highlighted module, and a filter (`F`) for "only what
+  fits".
+* Live stats (hull, mass, shield, acceleration, terminal speed, turn rate, DPS,
+  systems) compared with the scenario default, plus a per-module "if fitted"
+  comparison.
+* Per-ship and whole-fleet reset; retry keeps the refit, a different scenario
+  builds a fresh one from its defaults. `cargo test` covers the refit data and
+  the spawn override.
+
+Deferred deliberately (see
+[DECISIONS.md](DECISIONS.md#0023--fleet-refit-screen-first-module-effects-later)):
+
+* Named, per-hull refit presets. Those belong to the meta/overworld layer and
+  will need a saved schema (M7).
+* Shields (capacity/regen), utility effects, and a weapon/engine balance pass.
+  These are planned together **after** the refit UI has been playtested; the
+  current model still parses shields/reactors but does not simulate them.
+* Power/heat as fitting constraints. Decision: no for now; mass, tags and mount
+  constraints remain the model.
+* Adding a fourth support hull. The three shipped hulls stay as they are for now.
+
+**Exit (revised):** refit the player and wingmen, see exactly why a module is
+unavailable, launch, and see the changed loadout in combat. Then the deferred
+effect/balance pass: two viable loadouts for the same scenario that a player can
+argue about.
 
 ## M4 — Fleet combat and command (single-player)
 

@@ -441,3 +441,45 @@ data or restarting. Art/UI infrastructure does not exist yet.
 future hangar work. Keyboard-only menus are intentionally temporary; mouse/UI
 widgets can replace them without changing the state flow. Scenario difficulty is
 descriptive until enemy tuning/encounter design uses it.
+
+---
+
+## 0023 — Fleet refit screen first, module effects later
+
+**Context:** M3 was planned as a hangar with a hull picker, named loadout
+presets, shields and utility effects, and a fourth support hull. Before any of
+that, the mount/fitting model had no usable interface: the only way to try a
+fit was to edit a scenario `.ron` file. Module effects (especially shields,
+utility and weapon/engine balance) need extensive playtesting, and playtesting
+needs the refit UI first.
+
+**Decision:**
+
+* The M3 interface is a **fleet refit screen** between scenario select and
+  combat. It builds a `FleetRefit` from the selected scenario: one ship entry
+  for the player and one per AI ally.
+* **Hulls are fixed by the scenario.** The screen edits only modules
+  (engines, weapons, armour, shields, reactors, utility) and never swaps hulls.
+  This keeps scenario intent and later fleet composition meaningful.
+* The screen is **hybrid input**: fleet rows and mount chips are picked with the
+  mouse; the fleet list and module browser are keyboard-driven. The hull
+  diagram is built from UI nodes, not a second camera.
+* Every player-side ship is refittable, not just the directly flown one.
+* The refit is a **runtime resource applied at spawn**, not a change to scenario
+  data. Retry keeps it; choosing another scenario rebuilds it from that
+  scenario's defaults; a content reload repairs loadouts that no longer build.
+* No named loadout presets yet. Per-hull refits belong to the meta/overworld
+  layer, where they can be saved with an explicit schema (M7).
+* No power/heat model. Fitting constraints stay kind + size + tags + mass.
+* No new hull. The three shipped hulls keep their current identities until the
+  effect/balance pass has data.
+* Shields, utility effects and the weapon/engine balance pass are planned
+  together **after** the refit UI has been playtested. Parsing them without
+  simulating them remains a known limitation.
+
+**Consequences:** the refit loop is usable now and the UI already explains
+kind/size/tag rejections and compares live stats, so the effect pass can be
+judged in play. Presets, shields, utility and power/heat remain open work; the
+roadmap and docs mark them as deferred rather than forgotten. `FleetRefit` is
+the seam for a future saved-loadout format: save it as scenario-independent
+`ShipId` + mount/module IDs and validate on load.

@@ -12,6 +12,7 @@ use bevy::prelude::*;
 
 use crate::combat::SimRng;
 use crate::content::GameContent;
+use crate::hangar::FleetRefit;
 use crate::menu::SelectedScenario;
 use crate::ship::{ShipAssets, Team, spawn_ship};
 use crate::state::{AppState, Paused};
@@ -67,6 +68,7 @@ fn spawn_arena(
     mut paused: ResMut<Paused>,
     mut virtual_time: ResMut<Time<Virtual>>,
     selected: Res<SelectedScenario>,
+    refit: Option<Res<FleetRefit>>,
 ) {
     paused.0 = false;
     virtual_time.unpause();
@@ -104,7 +106,24 @@ fn spawn_arena(
         scenario.allies.len(),
         scenario.hostiles.len()
     );
-    spawn_scenario(&mut commands, db, &assets, &mut materials, scenario);
+    // Only use a refit that was built for this scenario. A stale refit (for
+    // example after changing the selected scenario) falls back to the data.
+    let refit = refit.as_deref().filter(|refit| refit.covers(scenario));
+    spawn_scenario(&mut commands, db, &assets, &mut materials, scenario, refit);
+}
+
+/// The refit overrides a scenario spawn only when it covers the same slot and
+/// hull. Everything else (position, heading, faction, AI order) stays scenario
+/// data: the refit screen only edits the loadout.
+fn effective_spawn<'a>(
+    base: &'a alpha_content::defs::ShipSpawn,
+    refit: Option<&'a FleetRefit>,
+    index: usize,
+) -> &'a alpha_content::defs::ShipSpawn {
+    refit
+        .and_then(|refit| refit.ship_at(index))
+        .filter(|ship| ship.spawn.ship == base.ship)
+        .map_or(base, |ship| &ship.spawn)
 }
 
 fn spawn_scenario(
@@ -113,13 +132,15 @@ fn spawn_scenario(
     assets: &ShipAssets,
     materials: &mut Assets<ColorMaterial>,
     scenario: &ScenarioDef,
+    refit: Option<&FleetRefit>,
 ) {
+    let player_spawn = effective_spawn(&scenario.player, refit, 0);
     if let Some(player) = spawn_ship(
         commands,
         db,
         assets,
         materials,
-        &scenario.player,
+        player_spawn,
         Team::Player,
         true,
         scenario.id.as_str(),
@@ -128,6 +149,7 @@ fn spawn_scenario(
     }
 
     for (index, spawn) in scenario.allies.iter().enumerate() {
+        let spawn = effective_spawn(spawn, refit, index + 1);
         if spawn_ship(
             commands,
             db,
@@ -159,5 +181,53 @@ fn spawn_scenario(
         {
             warn!("hostile #{index} in `{}` could not be spawned", scenario.id);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alpha_content::load_mods;
+    use std::path::Path;
+
+    #[test]
+    fn a_refit_overrides_the_matching_slot_only() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/mods");
+        let report = load_mods(&root);
+        let scenario = report
+            .db
+            .scenario(&"base.scenario.skirmish".parse().unwrap())
+            .expect("the base skirmish ships with the game");
+
+        let mut refit = FleetRefit::from_scenario(&report.db, scenario);
+        refit.clear("nose");
+
+        let player = effective_spawn(&scenario.player, Some(&refit), 0);
+        assert!(
+            player.loadout.iter().all(|fitting| fitting.mount != "nose"),
+            "the refit loadout should replace the scenario player loadout"
+        );
+
+        // The ally slot keeps its own hull and loadout; a refit only carries
+        // the same slot/hull pair.
+        let ally = effective_spawn(&scenario.allies[0], Some(&refit), 1);
+        assert_eq!(ally.ship, scenario.allies[0].ship);
+        assert_eq!(ally.loadout, scenario.allies[0].loadout);
+    }
+
+    #[test]
+    fn a_stale_refit_is_not_used_for_another_scenario() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/mods");
+        let report = load_mods(&root);
+        let base = report
+            .db
+            .scenario(&"base.scenario.skirmish".parse().unwrap())
+            .unwrap();
+        let other = report
+            .db
+            .scenario(&"example.scenario.raiders".parse().unwrap())
+            .unwrap();
+        let refit = FleetRefit::from_scenario(&report.db, base);
+        assert!(!refit.covers(other));
     }
 }

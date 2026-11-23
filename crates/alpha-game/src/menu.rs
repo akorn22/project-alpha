@@ -216,7 +216,7 @@ fn scenario_select(
                 .ship(&scenario.player.ship)
                 .map_or_else(|| "unknown hull".to_owned(), |ship| ship.name.clone());
             format!(
-                "{}\n\nArena: {:.0} x {:.0}\nPlayer: {} with {} fitted module(s)\nAllies: {} | Hostiles: {}\n\nEnter launch | Esc back",
+                "{}\n\nArena: {:.0} x {:.0}\nPlayer: {} with {} fitted module(s)\nAllies: {} | Hostiles: {}\n\nEnter refit fleet | Esc back",
                 scenario.description,
                 arena.x,
                 arena.y,
@@ -236,7 +236,7 @@ fn scenario_select(
         && let Some(scenario) = scenarios.get(cursor.0)
     {
         selected.0 = Some(scenario.id.clone());
-        next.set(AppState::Combat);
+        next.set(AppState::Hangar);
     }
 }
 
@@ -382,9 +382,15 @@ fn result_screen(
     mut selected: ResMut<SelectedScenario>,
     mut text: Query<&mut Text, With<MenuText>>,
 ) {
-    let items = ["Retry", "Next scenario", "Scenario select", "Main menu"]
-        .map(String::from)
-        .to_vec();
+    let items = [
+        "Retry",
+        "Refit fleet",
+        "Next scenario",
+        "Scenario select",
+        "Main menu",
+    ]
+    .map(String::from)
+    .to_vec();
     navigate(&keys, &mut cursor, items.len());
 
     if keys.just_pressed(KeyCode::Escape) {
@@ -422,16 +428,17 @@ fn result_screen(
     }
     match cursor.0 {
         0 => next.set(AppState::Restart),
-        1 => {
+        1 => next.set(AppState::Hangar),
+        2 => {
             if let Some(content) = &content
                 && let Some(next_id) = next_scenario(content.db(), selected.0.as_ref())
             {
                 selected.0 = Some(next_id);
             }
-            next.set(AppState::Restart);
+            next.set(AppState::Hangar);
         }
-        2 => next.set(AppState::ScenarioSelect),
-        3 => next.set(AppState::MainMenu),
+        3 => next.set(AppState::ScenarioSelect),
+        4 => next.set(AppState::MainMenu),
         _ => {}
     }
 }

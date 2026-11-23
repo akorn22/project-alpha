@@ -175,6 +175,38 @@ impl ContentDb {
         Ok(build)
     }
 
+    /// Check whether a module can be fitted to a mount without building a
+    /// whole ship. The hangar uses this to explain why a module is unavailable.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BuildError`] for an unknown ship/mount/module, a wrong mount
+    /// kind, an oversized module, or a missing fitting tag.
+    pub fn check_fitting(
+        &self,
+        ship_id: &ShipId,
+        mount_id: &str,
+        module_id: &ModuleId,
+    ) -> Result<(), BuildError> {
+        let ship = self.ship(ship_id).ok_or_else(|| BuildError::UnknownShip {
+            ship: ship_id.clone(),
+        })?;
+        let mount = ship
+            .mounts
+            .iter()
+            .find(|mount| mount.id == mount_id)
+            .ok_or_else(|| BuildError::UnknownMount {
+                ship: ship_id.clone(),
+                mount: mount_id.to_owned(),
+            })?;
+        let module = self
+            .module(module_id)
+            .ok_or_else(|| BuildError::UnknownModule {
+                module: module_id.clone(),
+            })?;
+        check_fit(ship, mount, module)
+    }
+
     fn apply_fitting(
         &self,
         ship: &ShipDef,
@@ -205,32 +237,7 @@ impl ContentDb {
                 module: fitting.module.clone(),
             })?;
 
-        if mount.kind != module.effect.mount_kind() {
-            return Err(BuildError::WrongKind {
-                ship: ship.id.clone(),
-                mount: mount.id.clone(),
-                mount_kind: mount.kind,
-                module: module.id.clone(),
-                module_kind: module.effect.mount_kind(),
-            });
-        }
-        if !mount.size.fits(module.size) {
-            return Err(BuildError::TooBig {
-                mount: mount.id.clone(),
-                mount_size: mount.size,
-                module: module.id.clone(),
-                module_size: module.size,
-            });
-        }
-        if !mount.accepts.is_empty() && !module.tags.iter().any(|tag| mount.accepts.contains(tag)) {
-            return Err(BuildError::TagNotAccepted {
-                ship: ship.id.clone(),
-                mount: mount.id.clone(),
-                accepts: mount.accepts.clone(),
-                module: module.id.clone(),
-                tags: module.tags.clone(),
-            });
-        }
+        check_fit(ship, mount, module)?;
 
         build.mass += module.mass;
         let mut fitted_weapon = None;
@@ -329,6 +336,36 @@ pub struct FittedModule {
     pub module: ModuleDef,
     /// Resolved weapon profile when this module is a weapon.
     pub weapon: Option<WeaponDef>,
+}
+
+fn check_fit(ship: &ShipDef, mount: &MountDef, module: &ModuleDef) -> Result<(), BuildError> {
+    if mount.kind != module.effect.mount_kind() {
+        return Err(BuildError::WrongKind {
+            ship: ship.id.clone(),
+            mount: mount.id.clone(),
+            mount_kind: mount.kind,
+            module: module.id.clone(),
+            module_kind: module.effect.mount_kind(),
+        });
+    }
+    if !mount.size.fits(module.size) {
+        return Err(BuildError::TooBig {
+            mount: mount.id.clone(),
+            mount_size: mount.size,
+            module: module.id.clone(),
+            module_size: module.size,
+        });
+    }
+    if !mount.accepts.is_empty() && !module.tags.iter().any(|tag| mount.accepts.contains(tag)) {
+        return Err(BuildError::TagNotAccepted {
+            ship: ship.id.clone(),
+            mount: mount.id.clone(),
+            accepts: mount.accepts.clone(),
+            module: module.id.clone(),
+            tags: module.tags.clone(),
+        });
+    }
+    Ok(())
 }
 
 /// A spawn that cannot be built from the loaded content.

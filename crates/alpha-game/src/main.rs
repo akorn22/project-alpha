@@ -1,14 +1,17 @@
 //! Project Alpha — a 2D ship combat prototype.
 //!
 //! Run with `cargo run -p alpha-game` (or `cargo run --bin alpha`). The game
-//! starts in the lowest-ID scenario across all loaded mods; mods live in
+//! starts at the main menu; the scenario picker selects a scenario, the fleet
+//! refit screen edits the player-side loadouts, then combat starts. The
+//! lowest-ID scenario is only the fallback. Mods live in
 //! `crates/alpha-game/assets/mods`, or wherever `ALPHA_MODS` points.
 //!
 //! Crate layout:
 //!
 //! * `alpha-content` — RON data model, mod loader, registry, validation.
 //! * `alpha-sim` — deterministic flight/combat math, no Bevy.
-//! * this crate — Bevy glue: input, fixed-step schedule, rendering, HUD.
+//! * this crate — Bevy glue: input, fixed-step schedule, rendering, HUD and
+//!   the fleet refit screen.
 //!
 //! Controls are printed in the HUD; see also `docs/DESIGN.md`.
 
@@ -22,6 +25,7 @@ mod combat;
 mod content;
 mod fleet;
 mod flight;
+mod hangar;
 mod hud;
 mod menu;
 mod ship;
@@ -58,6 +62,7 @@ fn main() -> AppExit {
             content::ContentPlugin,
             ship::ShipPlugin,
             flight::FlightPlugin,
+            hangar::HangarPlugin,
             fleet::FleetPlugin,
             combat::CombatPlugin,
             arena::ArenaPlugin,

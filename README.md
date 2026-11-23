@@ -8,10 +8,10 @@ more focused: **pick a scenario, outfit a ship, fly it, command a flight, repeat
 deferred for now: single-player control and fleet command come first.
 
 **Current state:** a playable combat slice with a game shell around it. Launch
-into a main menu, pick a scenario from any loaded mod, fly the fight, read the
-result screen, retry/next/back. Aim with the mouse, strafe with WASD, fit
-engines/weapons into tag-constrained mounts, shoot corsairs, and open the Tab
-tactical view to order AI wingmen. Engines are individual thrusters mounted on
+into a main menu, pick a scenario from any loaded mod, refit every player-side
+ship in the fleet, fly the fight, read the result screen, retry/refit/next/back.
+Aim with the mouse, strafe with WASD, fit engines/weapons into tag-constrained
+mounts, shoot corsairs, and open the Tab tactical view to order AI wingmen. Engines are individual thrusters mounted on
 the hull, drawn as primitive engine blocks with exhaust particles; modules take
 damage and can be disabled, and the arena is a soft-edged rectangle. All ships, weapons, modules, factions and scenarios are data files,
 and mods load from a directory at start-up.
@@ -46,6 +46,23 @@ Without Nix you need Rust 1.99.1 (see `rust-toolchain.toml`) and Bevy's
 | `F5` | reload all mods |
 | menus | `Up`/`Down` (or `W`/`S`) select, `Enter` confirm, `Esc` back |
 
+In the **fleet refit** screen (between scenario select and combat), the scenario
+fixes each hull; you change the modules fitted to the player ship and every AI
+wingman. Click a ship in the fleet list, click a mount on the hull diagram (or
+use `Left`/`Right`), then choose a module.
+
+| Refit input | Action |
+|---|---|
+| `Tab` | switch focus between the fleet list and the module list |
+| `Up` / `Down` (or `W`/`S`) | move within the focused list |
+| `Left` / `Right` (or `A`/`D`) | previous / next mount on the selected hull |
+| click fleet row / mount | select that ship / mount with the mouse |
+| `Enter` / click module | fit the highlighted module if it fits |
+| `Delete` / `Backspace` | clear the selected mount |
+| `F` | show every module, or only the ones that fit |
+| `R` / `Shift`+`R` | reset the selected ship / the whole fleet to scenario defaults |
+| `L` / `Esc` | launch / back to scenario select |
+
 In the tactical view: **left-click** an enemy to focus it, **right-click** to
 set a rally point, `H` hold, `G` engage nearest, `Y` retreat, `Tab`/`Esc` close.
 
@@ -67,7 +84,7 @@ directory to load from there. See [MODDING.md](docs/MODDING.md).
 |---|---|
 | `crates/alpha-sim` | Deterministic flight/combat/AI math. **No Bevy.** |
 | `crates/alpha-content` | RON data model, mod loader, registry, validation. **No Bevy.** |
-| `crates/alpha-game` | Bevy app: fixed-step schedule, input, rendering, HUD. |
+| `crates/alpha-game` | Bevy app: fixed-step schedule, input, rendering, HUD, fleet refit screen. |
 | `crates/alpha-content/src/bin/alpha-validate.rs` | CI-friendly content validator. |
 
 ```sh
@@ -87,9 +104,12 @@ cargo clippy --workspace
 
 ## Status and expectations
 
-The prototype deliberately contains no hangar UI, no sound, no save games, no
-multiplayer and no universe. Those are sequenced in the roadmap so the combat
-loop, then the outfitting loop, then fleet command gets solid before the project
-grows outward. The menu/settings/result loop is in place; settings are currently
-stubs (fullscreen and a volume value with no audio consumer). Hand-drawn art is the intended final direction; the
-current vector hulls are placeholders (see [ART.md](docs/ART.md)).
+The prototype deliberately contains no sound, no save games, no multiplayer and
+no universe. Those are sequenced in the roadmap so the combat loop, then the
+outfitting loop, then fleet command gets solid before the project grows outward.
+The menu/settings/result loop and the fleet refit screen are in place; settings
+are currently stubs (fullscreen and a volume value with no audio consumer).
+Named loadout presets, shield/utility simulation and the module-balance pass are
+the next outfitting work (see [ROADMAP.md](docs/ROADMAP.md)). Hand-drawn art is
+the intended final direction; the current vector hulls are placeholders (see
+[ART.md](docs/ART.md)).

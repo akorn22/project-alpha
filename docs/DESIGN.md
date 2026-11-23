@@ -4,7 +4,7 @@ Project Alpha is a 2D top-down **fleet combat simulator**. The near-term game is
 a loop, not a world:
 
 ```text
-main menu → select scenario → (optional) outfit ship(s) → fly the scenario → results → repeat
+main menu → select scenario → refit the fleet → fly the scenario → results → repeat
 ```
 
 The universe with factions, trade, colonisation and war is a *possible later
@@ -13,10 +13,12 @@ before any overworld map. Multiplayer is deferred: single-player controls and
 fleet command must be satisfying on their own first. PvP remains a distant
 stretch goal.
 
-The loop shell is now real: main menu → scenario picker → combat → result
-screen → retry/next/back. Scenarios advertise name, description, difficulty,
-player flight and counts, and an optional arena size. Settings are a stub
-(fullscreen works; volume/rebinding are placeholders).
+The loop shell is now real: main menu → scenario picker → fleet refit → combat
+→ result screen → retry/refit/next/back. Scenarios advertise name, description,
+difficulty, player flight and counts, and an optional arena size. The refit
+screen edits the modules of every player-side ship; the scenario fixes the
+hulls. Named loadout presets are deliberately deferred to the meta layer (M7).
+Settings are a stub (fullscreen works; volume/rebinding are placeholders).
 
 ## Pillars
 
@@ -144,9 +146,13 @@ The data model supports the important parts today:
   thrusters, shields are resolved but not simulated. Modules have health and
   can be disabled by fire; disabled engines/weapons stop working.
 
-The hangar milestone adds UI on top of this: browse hulls, drag modules between
-mounts, see mass/hull/speed/weapon stats update live, save a loadout. Fleet
-outfitting extends the same model to several ships.
+The hangar milestone adds UI on top of this: a fleet list with hull previews,
+a top-down mount diagram, a module browser that shows which modules fit (and why
+the others do not), live stat comparison against the scenario default, and
+per-ship reset. The scenario owns the hull choice; the player owns the modules.
+The same model covers the player and every AI wingman in the scenario. Named,
+per-hull refits (presets) wait for the meta/overworld layer, and the shield/
+utility/weapon effect pass comes after this UI has been playtested.
 
 Deliberate simplifications for now:
 
@@ -253,7 +259,10 @@ Resolved (see [DECISIONS.md](DECISIONS.md)):
 | Licence | MIT |
 | Art | Hand-drawn sprites eventually; vector placeholders now |
 | Fitting | Separate mounts constrained by kind, size and tags |
-| First loop | Menu → scenario → optional outfit → play → repeat |
+| Refit screen | Fleet refit; scenario fixes hulls, player edits modules for player + allies |
+| Loadout presets | Deferred to the meta/overworld layer (M7) |
+| Power/heat | Not modelled; mass + tags + mount constraints for now |
+| First loop | Menu → scenario → fleet refit → play → result → repeat |
 | Multiplayer | Deferred; single-player fleet command first; PvP later |
 | Universe | Deferred; fleets and organisation come first |
 | Scripting | Stretch goal, after data-driven systems are exhausted |
@@ -267,7 +276,6 @@ Still open:
 | Tactical view: paused planning, slow motion, or real-time? | M4 | paused |
 | Should the tactical view show weapon ranges/arcs and threat cones? | M4 | markers only for now |
 | Can the player switch the directly controlled ship? | M4 | no, one direct ship |
-| Power/heat as fitting constraints, or keep mass+tags only? | M3/M4 | mass+tags, energy fields reserved |
 | Placeholder art source (CC0 pack vs generated) | M5 | generated vector + optional CC0 |
 | Scenario schema for fleet missions | M4 | `player` + `allies` now; `players`/flights planned |
 | PvP model (lockstep vs server) | M9 | undecided |

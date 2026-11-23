@@ -35,6 +35,9 @@ alpha-content::load_mods(root)
         │
         ▼
 ContentDb   (BTreeMap<ShipId, Sourced<ShipDef>>, …; stable ID order)
+        │  SelectedScenario + FleetRefit (player + ally loadouts)
+        ▼
+arena::spawn_arena
         │  build_ship(&ShipSpawn)
         ▼
 ShipBuild   (effective hull, mass, radius, width, inertia, handling, fitted modules)
@@ -64,7 +67,8 @@ whole-set reload is easy to reason about.
 Update
   global keys (Z/Tab/Esc/R/F5), tactical orders (only while Tab view is open),
   HUD + overlays, camera follow or tactical framing, engine blocks/plumes and
-  exhaust particles, debris, starfield, reticle
+  exhaust particles, debris, starfield, reticle; the refit screen has its own
+  input, fleet-list, mount-diagram and module-browser systems in `Hangar`
 
 RunFixedMainLoop
   BeforeFixedMainLoop: mouse/keyboard → PilotInput resource
@@ -133,13 +137,31 @@ spawns exhaust particles proportional to the current input; destroyed engines
 vanish. This uses a **separate** `FxRng`, so visual randomness can never alter
 weapon spread/AI decisions in the deterministic simulation.
 
-## Menus and the selected scenario
+## Menus, refit and the selected scenario
 
 `menu.rs` owns the title screen, scenario picker, mods list, settings stub and
 result screens. They are keyboard-driven text screens for now: up/down/W/S to
 select, Enter to confirm, Esc to back. `SelectedScenario` is the bridge between
 the picker/result screens and `arena::spawn_arena`; without it the arena falls
 back to the lowest-ID scenario.
+
+`hangar.rs` owns the `Hangar` state between the picker and combat. It builds a
+`FleetRefit` from the selected scenario: one `RefitShip` per player-side spawn
+(the player plus every ally), each holding a copy of the scenario spawn and its
+default loadout. The scenario fixes the hull; the screen edits only modules.
+`FleetRefit::covers` decides whether an existing refit still belongs to the
+scenario, so choosing another scenario rebuilds it from that scenario's data.
+`arena::spawn_arena` filters the refit by `covers` and replaces the loadout of
+the matching slot, leaving position, heading, faction and AI order to the
+scenario. Retry keeps the refit; changing scenario discards it.
+
+The refit UI is deliberately hybrid: the fleet list and module browser are
+keyboard-driven, while fleet rows and mount chips are picked with `bevy_picking`
+(`PointerClick`/`PointerOver` observers). The hull diagram is a UI layout (a
+hull rectangle plus absolutely positioned mount chips), not a second camera.
+Each mount chip and module row is a normal UI node with a marker component; the
+observers turn clicks into `FleetRefit` edits, and the update systems redraw
+from that single resource.
 
 `RunStats` is reset by the arena and snapshotted while the player exists
 (time, hull, lost systems); the result screen reads the last snapshot even after
@@ -243,6 +265,8 @@ MODDING.md).
 | add a new gameplay rule | `alpha-sim` (pure), then a system in `alpha-game` |
 | add a component/system | the relevant `alpha-game` module, gated by `playing` |
 | add a HUD element | `alpha-game::hud` (marker component + spawn in `setup_hud`) |
+| change the refit screen | `alpha-game::hangar::refit` (data) or `hangar::ui` (layout/input) |
+| change how a refit reaches combat | `FleetRefit::covers` and `arena::effective_spawn` |
 | add a scenario/enemy | `assets/mods/*/scenarios`, `alpha-sim::ai` for behaviour |
 | add a new definition type | `defs::Definition` variant, registry map, validator, loader test |
 | add a save format | new crate (`alpha-save`), depends on content/sim, not on Bevy internals |
