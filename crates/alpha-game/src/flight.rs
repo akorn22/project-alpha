@@ -6,26 +6,32 @@
 //!
 //! Controls:
 //!
-//! | Key | Action |
+//! | Input | Action |
 //! |---|---|
-//! | W / S (↑ / ↓) | throttle forward / reverse |
-//! | A / D (← / →) | turn left / right |
-//! | Q / E | strafe left / right |
+//! | mouse | aim the ship |
+//! | W / S (↑ / ↓) | thrust forward / reverse |
+//! | A / D (← / →) | strafe left / right |
 //! | Shift | boost |
-//! | Space | fire all ready weapons |
-//! | Esc | pause |
+//! | left mouse / Space | fire |
+//! | Tab | tactical view (pauses, shows fleet orders) |
+//! | Esc | pause (or close tactical view) |
 //! | R | restart scenario |
 //! | F5 | reload mods |
+//!
+//! Keyboard-only fallback: if no cursor is available, Q/E turn the ship.
 
 use alpha_content::defs::AiOrder;
 use alpha_sim::ai;
 use alpha_sim::collision::keep_inside_circle;
-use alpha_sim::flight::ControlInput;
+use alpha_sim::flight::{ControlInput, ShipState};
+use alpha_sim::math::angle_difference;
 use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
 
 use crate::arena::Arena;
-use crate::ship::{AiPilot, FireRequest, PlayerShip, ShipBody, Weapons};
-use crate::state::{AppState, playing};
+use crate::fleet::{FleetCommand, FleetOrder, Tactical};
+use crate::ship::{AiPilot, AiTarget, FireRequest, PlayerShip, ShipBody, Team, Weapons};
+use crate::state::{AppState, Paused, playing};
 
 pub struct FlightPlugin;
 
@@ -38,26 +44,57 @@ impl Plugin for FlightPlugin {
             )
             .add_systems(
                 FixedUpdate,
-                (apply_player_input, apply_ai_input, step_ships)
+                (
+                    apply_player_input,
+                    select_ai_targets,
+                    apply_ai_input,
+                    step_ships,
+                )
                     .chain()
                     .run_if(playing),
             );
     }
 }
 
+/// How hard the ship turns towards the mouse, and how much it damps its own
+/// angular velocity. Tuned against the base hulls; keep this a controller
+/// constant, not hull data, so all ships feel consistent.
+const AIM_TURN_GAIN: f32 = 5.0;
+const AIM_TURN_DAMPING: f32 = 0.45;
+/// Inside this distance the cursor is too close to define a heading.
+const AIM_DEADZONE: f32 = 8.0;
+
 #[derive(Resource, Default, Debug)]
 pub struct PilotInput {
     pub control: ControlInput,
     pub fire: bool,
+    /// Cursor in world space, for the reticle and camera look-ahead.
+    pub cursor: Option<Vec2>,
 }
 
+/// Convert a window cursor position to world space through a 2D camera.
+pub fn cursor_world(
+    window: &Window,
+    camera: &Camera,
+    camera_transform: &GlobalTransform,
+) -> Option<Vec2> {
+    let cursor = window.cursor_position()?;
+    camera.viewport_to_world_2d(camera_transform, cursor).ok()
+}
+
+#[allow(clippy::too_many_arguments)]
 fn read_pilot_input(
     keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    window: Query<&Window, With<PrimaryWindow>>,
+    camera: Query<(&Camera, &GlobalTransform), With<Camera2d>>,
+    player: Query<&ShipBody, With<PlayerShip>>,
     state: Res<State<AppState>>,
-    paused: Res<crate::state::Paused>,
+    paused: Res<Paused>,
+    tactical: Res<Tactical>,
     mut pilot: ResMut<PilotInput>,
 ) {
-    if *state.get() != AppState::Combat || paused.0 {
+    if *state.get() != AppState::Combat || paused.0 || tactical.active {
         *pilot = PilotInput::default();
         return;
     }
@@ -68,14 +105,38 @@ fn read_pilot_input(
         (positive - negative) as f32
     };
 
-    pilot.control = ControlInput {
+    let mut control = ControlInput {
         throttle: axis(KeyCode::KeyW, KeyCode::KeyS) + axis(KeyCode::ArrowUp, KeyCode::ArrowDown),
-        strafe: axis(KeyCode::KeyE, KeyCode::KeyQ),
-        turn: axis(KeyCode::KeyA, KeyCode::KeyD) + axis(KeyCode::ArrowLeft, KeyCode::ArrowRight),
+        strafe: axis(KeyCode::KeyD, KeyCode::KeyA) + axis(KeyCode::ArrowRight, KeyCode::ArrowLeft),
+        turn: 0.0,
         boost: keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight),
     };
-    pilot.control = pilot.control.clamped();
-    pilot.fire = keys.pressed(KeyCode::Space);
+
+    let cursor = match (window.single(), camera.single()) {
+        (Ok(window), Ok((camera, transform))) => cursor_world(window, camera, transform),
+        _ => None,
+    };
+    pilot.cursor = cursor;
+
+    if let Some(cursor) = cursor {
+        if let Ok(body) = player.single() {
+            let delta = cursor - body.state.pos;
+            if delta.length() > AIM_DEADZONE {
+                // PD steering: proportional to the aim error, damped by the
+                // ship's current angular velocity so it does not oscillate.
+                let error = angle_difference(body.state.heading, delta.to_angle());
+                let turn = (error * AIM_TURN_GAIN - body.state.angular_vel * AIM_TURN_DAMPING)
+                    .clamp(-1.0, 1.0);
+                control.turn = if turn.abs() < 0.01 { 0.0 } else { turn };
+            }
+        }
+    } else {
+        // No cursor (e.g. window lost focus): keep a keyboard turn fallback.
+        control.turn = axis(KeyCode::KeyQ, KeyCode::KeyE);
+    }
+
+    pilot.control = control.clamped();
+    pilot.fire = keys.pressed(KeyCode::Space) || mouse.pressed(MouseButton::Left);
 }
 
 fn apply_player_input(
@@ -88,32 +149,159 @@ fn apply_player_input(
     }
 }
 
-fn apply_ai_input(
-    player: Query<&ShipBody, (With<PlayerShip>, Without<AiPilot>)>,
-    mut pilots: Query<(&mut ShipBody, &AiPilot, &mut FireRequest), Without<PlayerShip>>,
-) {
-    let Ok(target) = player.single() else {
-        for (mut body, _, mut fire) in &mut pilots {
-            body.control = ControlInput::default();
-            fire.0 = false;
-        }
-        return;
-    };
+#[derive(Debug, Clone, Copy)]
+struct Contact {
+    entity: Entity,
+    position: Vec2,
+    velocity: Vec2,
+    team: Team,
+}
 
-    for (mut body, pilot, mut fire) in &mut pilots {
-        let decision = match pilot.order {
-            AiOrder::Chase => ai::pursue(
-                &body.state,
-                target.state.pos,
-                target.state.vel,
-                &pilot.params,
-            ),
-            AiOrder::Hold => ai::hold(&body.state, target.state.pos, &pilot.params),
-            AiOrder::Drift => ai::AiControl::default(),
+/// Pick a target for every AI ship once per fixed tick.
+///
+/// Hostiles pick the nearest ship on the player's team. Allies obey the fleet
+/// command: an explicit attack target if valid, otherwise the nearest hostile.
+/// Storing position/velocity alongside the entity keeps the control system free
+/// of cross-entity queries and avoids stale references after a death.
+fn select_ai_targets(
+    command: Res<FleetCommand>,
+    ships: Query<(Entity, &ShipBody, &Team)>,
+    mut ai: Query<(Entity, &ShipBody, &Team, &AiPilot, &mut AiTarget), Without<PlayerShip>>,
+) {
+    let contacts: Vec<Contact> = ships
+        .iter()
+        .map(|(entity, body, team)| Contact {
+            entity,
+            position: body.state.pos,
+            velocity: body.state.vel,
+            team: *team,
+        })
+        .collect();
+
+    for (entity, body, team, _pilot, mut target) in &mut ai {
+        let preferred = if *team == Team::Player {
+            match command.order {
+                FleetOrder::Attack(target) => Some(target),
+                _ => None,
+            }
+        } else {
+            None
         };
-        body.control = decision.input;
-        fire.0 = decision.fire;
+
+        let chosen = preferred
+            .and_then(|preferred| {
+                contacts
+                    .iter()
+                    .find(|contact| contact.entity == preferred && contact.team != *team)
+            })
+            .copied()
+            .or_else(|| {
+                contacts
+                    .iter()
+                    .filter(|contact| contact.entity != entity && contact.team != *team)
+                    .min_by(|a, b| {
+                        let da = a.position.distance_squared(body.state.pos);
+                        let db = b.position.distance_squared(body.state.pos);
+                        da.total_cmp(&db)
+                            .then_with(|| a.entity.to_bits().cmp(&b.entity.to_bits()))
+                    })
+                    .copied()
+            });
+
+        match chosen {
+            Some(contact) => {
+                target.entity = Some(contact.entity);
+                target.position = contact.position;
+                target.velocity = contact.velocity;
+                target.distance = contact.position.distance(body.state.pos);
+            }
+            None => {
+                target.entity = None;
+                target.position = body.state.pos;
+                target.velocity = Vec2::ZERO;
+                target.distance = f32::INFINITY;
+            }
+        }
     }
+}
+
+fn apply_ai_input(
+    command: Res<FleetCommand>,
+    mut pilots: Query<
+        (&mut ShipBody, &AiPilot, &AiTarget, &Team, &mut FireRequest),
+        Without<PlayerShip>,
+    >,
+) {
+    for (mut body, pilot, target, team, mut fire) in &mut pilots {
+        let has_target = target.entity.is_some();
+        let mut fire_wanted = false;
+
+        let control = if *team == Team::Player {
+            // Allies follow the player's fleet order.
+            match command.order {
+                FleetOrder::EngageNearest | FleetOrder::Attack(_) => {
+                    if has_target {
+                        let decision = ai::pursue(
+                            &body.state,
+                            target.position,
+                            target.velocity,
+                            &pilot.params,
+                        );
+                        fire_wanted = decision.fire;
+                        decision.input
+                    } else {
+                        ControlInput::default()
+                    }
+                }
+                FleetOrder::Rally(point) => {
+                    fire_wanted = can_fire(&body.state, target, &pilot.params);
+                    ai::goto(&body.state, point, &pilot.params)
+                }
+                FleetOrder::Retreat => {
+                    if has_target {
+                        ai::retreat(&body.state, target.position, &pilot.params)
+                    } else {
+                        ControlInput::default()
+                    }
+                }
+                FleetOrder::Hold => {
+                    if has_target {
+                        let decision = ai::hold(&body.state, target.position, &pilot.params);
+                        fire_wanted = decision.fire;
+                        decision.input
+                    } else {
+                        ControlInput::default()
+                    }
+                }
+            }
+        } else {
+            // Hostiles ignore the player's command and use their scenario order.
+            match pilot.order {
+                AiOrder::Chase if has_target => {
+                    let decision =
+                        ai::pursue(&body.state, target.position, target.velocity, &pilot.params);
+                    fire_wanted = decision.fire;
+                    decision.input
+                }
+                AiOrder::Hold if has_target => {
+                    let decision = ai::hold(&body.state, target.position, &pilot.params);
+                    fire_wanted = decision.fire;
+                    decision.input
+                }
+                AiOrder::Chase | AiOrder::Hold | AiOrder::Drift => ControlInput::default(),
+            }
+        };
+
+        body.control = control;
+        fire.0 = fire_wanted;
+    }
+}
+
+fn can_fire(state: &ShipState, target: &AiTarget, params: &ai::AiParams) -> bool {
+    target.entity.is_some()
+        && target.distance < params.engage_range
+        && angle_difference(state.heading, (target.position - state.pos).to_angle()).abs()
+            < params.fire_cone
 }
 
 fn step_ships(arena: Option<Res<Arena>>, mut ships: Query<(&mut ShipBody, &mut Weapons)>) {

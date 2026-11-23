@@ -3,13 +3,15 @@
 A 2D top-down fleet combat simulator in Rust + [Bevy](https://bevy.org), built
 around moddable, data-driven ships and encounters. The long-term idea is a
 universe with factions, trade, colonisation and war; the near-term goal is much
-more focused: **pick a scenario, outfit a ship, fly it, repeat** — and make that
-good enough to build fleets and local co-op on top.
+more focused: **pick a scenario, outfit a ship, fly it, command a flight, repeat**
+— and make that good enough before adding anything bigger. Multiplayer is
+deferred for now: single-player control and fleet command come first.
 
-**Current state:** a playable single-ship combat slice (M1). Fly an interceptor,
-fit modules into tag-constrained mounts, shoot corsairs, die, press R. All
-ships, weapons, modules, factions and scenarios are data files, and mods load
-from a directory at start-up.
+**Current state:** a playable combat slice with direct flight and a first fleet
+command prototype. Aim with the mouse, strafe with WASD, fit modules into
+tag-constrained mounts, shoot corsairs, and open the Tab tactical view to order
+AI wingmen. All ships, weapons, modules, factions and scenarios are data files,
+and mods load from a directory at start-up.
 
 **Target platform:** Linux (development and current testing). See
 [DECISIONS.md](docs/DECISIONS.md#0011--linux-first-platform-target).
@@ -26,16 +28,20 @@ cargo run -p alpha-game
 Without Nix you need Rust 1.99.1 (see `rust-toolchain.toml`) and Bevy's
 [Linux dependencies](https://github.com/bevyengine/bevy/blob/main/docs/linux_dependencies.md).
 
-| Key | Action |
+| Input | Action |
 |---|---|
-| `W` / `S` (or ↑ / ↓) | throttle forward / reverse |
-| `A` / `D` (or ← / →) | turn left / right |
-| `Q` / `E` | strafe left / right |
+| mouse | aim the ship |
+| `W` / `S` (or ↑ / ↓) | thrust forward / reverse |
+| `A` / `D` (or ← / →) | strafe left / right |
 | `Shift` | boost |
-| `Space` | fire |
-| `Esc` | pause |
+| left mouse / `Space` | fire |
+| `Tab` | tactical view: pause, zoom out, command allies |
+| `Esc` | pause (or close tactical view) |
 | `R` | restart scenario |
 | `F5` | reload all mods |
+
+In the tactical view: **left-click** an enemy to focus it, **right-click** to
+set a rally point, `H` hold, `G` engage nearest, `Y` retreat, `Tab`/`Esc` close.
 
 Mods live in `crates/alpha-game/assets/mods`. Point `ALPHA_MODS` at another
 directory to load from there. See [MODDING.md](docs/MODDING.md).
@@ -67,7 +73,7 @@ cargo clippy --workspace
 ## Status and expectations
 
 The prototype deliberately contains no main menu, no hangar UI, no sound, no
-save games and no universe. Those are sequenced in the roadmap so the combat
-loop, then the outfitting loop, then fleets and local co-op get solid before the
-project grows outward. Hand-drawn art is the intended final direction; the
+save games, no multiplayer and no universe. Those are sequenced in the roadmap so the combat
+loop, then the outfitting loop, then fleet command gets solid before the project
+grows outward. Hand-drawn art is the intended final direction; the
 current vector hulls are placeholders (see [ART.md](docs/ART.md)).

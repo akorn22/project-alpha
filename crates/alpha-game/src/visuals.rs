@@ -7,6 +7,8 @@ use bevy::prelude::*;
 
 use crate::arena::Arena;
 use crate::combat::SimRng;
+use crate::fleet::Tactical;
+use crate::flight::PilotInput;
 use crate::state::AppState;
 
 const STARFIELD_SIZE: f32 = 2800.0;
@@ -19,7 +21,8 @@ impl Plugin for VisualsPlugin {
         app.add_systems(OnEnter(AppState::Combat), spawn_starfield)
             .add_systems(
                 Update,
-                (scroll_stars, update_particles, draw_arena).run_if(in_state(AppState::Combat)),
+                (scroll_stars, update_particles, draw_arena, draw_reticle)
+                    .run_if(in_state(AppState::Combat)),
             );
     }
 }
@@ -122,6 +125,24 @@ fn update_particles(
         let alpha = (particle.ttl / particle.max_ttl).clamp(0.0, 1.0);
         sprite.color = particle.color.with_alpha(alpha);
     }
+}
+
+/// Crosshair at the mouse position. The ship turns towards it.
+fn draw_reticle(
+    pilot: Res<PilotInput>,
+    tactical: Res<Tactical>,
+    paused: Res<crate::state::Paused>,
+    mut gizmos: Gizmos,
+) {
+    if tactical.active || paused.0 {
+        return;
+    }
+    let Some(cursor) = pilot.cursor else {
+        return;
+    };
+    let color = Color::srgba(0.55, 0.95, 1.0, 0.75);
+    gizmos.circle_2d(cursor, 9.0, color);
+    gizmos.cross_2d(cursor, 6.0, color);
 }
 
 fn draw_arena(arena: Option<Res<Arena>>, mut gizmos: Gizmos) {

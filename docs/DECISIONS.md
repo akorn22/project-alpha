@@ -184,7 +184,7 @@ classic way to fail.
 1. combat slice (done),
 2. game shell: menu → scenario select → play → result → repeat,
 3. outfitting/hangar with mount constraints,
-4. fleet combat and organisation, including local co-op,
+4. fleet combat and organisation (local co-op was later deferred, see 0016),
 5. art/content pipeline, then encounter/AI depth, then meta/persistence,
 6. the overworld/universe only if still wanted afterwards.
 
@@ -232,6 +232,9 @@ which is scheduled as its own milestone (M5).
 
 ## 0015 — Local co-op before PvP; scripting stays a stretch goal
 
+> Superseded in part by 0016: local co-op is deferred until single-player
+> controls and fleet command are satisfying.
+
 **Context:** multiplayer is desirable, but networking multiplies every design
 problem. Scripting is powerful, but premature scripting freezes APIs and adds
 security/performance burdens.
@@ -245,3 +248,48 @@ WASM host API kept out of the deterministic core initially.
 **Consequences:** input, ownership and camera get designed for N local players
 early. No networking code before the single-machine loop and determinism are
 solid. Mod behaviour remains data-driven in the near term.
+
+
+---
+
+## 0016 — Single-player first; local co-op deferred
+
+**Context:** local co-op was the first multiplayer target, but it multiplies
+input, camera, UI and pause design work. The direct controls and the fleet
+command interface are not proven yet for one player.
+
+**Decision:** drop local co-op from the critical path. Make a single direct
+pilot plus AI wingmen satisfying first, with a paused tactical order overlay.
+PvP remains a distant stretch goal; local co-op can be revisited later if the
+single-player loop is good and there is demand.
+
+**Consequences:** one input context (`PilotInput`), one directly flown ship
+(`PlayerShip`), one camera, one global `FleetCommand`. No split-screen or
+device-join work now. The deterministic sim still supports multiple ships and
+keeps the door open, but no multiplayer code is written until single-player is
+solid.
+
+---
+
+## 0017 — Control scheme: mouse aim + WASD, Tab tactical orders
+
+**Context:** the game needs a control scheme that feels direct and modern for
+one player, and a way to command more than one ship without an RTS layer.
+
+**Decision:**
+
+* The player flies one ship directly: mouse aims, `W/S` thrust/reverse, `A/D`
+  strafe, `Shift` boosts, left mouse/`Space` fires. Aiming uses a PD controller
+  through hull torque, so turn rate remains a hull stat.
+* `Tab` opens a **paused**, zoomed-out tactical view of the whole arena. Orders:
+  left-click an enemy (attack), right-click ground (rally), `H` hold, `G` engage
+  nearest, `Y` retreat.
+* One global fleet order applies to all AI wingmen for now. Scenarios can list
+  `allies`; they pick the nearest hostile by default and otherwise obey the
+  order. Per-ship/per-flight selection and formations are the next increment.
+
+**Consequences:** direct control and fleet command can be evaluated together
+immediately. The tactical view pauses the sim (via virtual time), so camera
+animation uses real time. The order model is intentionally small (`FleetOrder`)
+to extend later. Co-op/network input is unaffected and deferred; no per-player
+input routing is needed now.

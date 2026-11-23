@@ -44,6 +44,12 @@ fn every_shipped_scenario_resolves() {
             .db
             .build_ship(&scenario.player)
             .unwrap_or_else(|error| panic!("{} player: {error}", scenario.id));
+        for (index, ally) in scenario.allies.iter().enumerate() {
+            report
+                .db
+                .build_ship(ally)
+                .unwrap_or_else(|error| panic!("{} ally #{index}: {error}", scenario.id));
+        }
         for (index, hostile) in scenario.hostiles.iter().enumerate() {
             report
                 .db
@@ -53,6 +59,16 @@ fn every_shipped_scenario_resolves() {
     }
     // Both the base and the example scenario are in the set.
     assert!(report.db.stats().scenarios >= 2);
+}
+
+#[test]
+fn the_default_scenario_has_wingmen() {
+    let report = load_mods(&mods_root());
+    let scenario = report.db.default_scenario().expect("a default scenario");
+    assert!(
+        !scenario.allies.is_empty(),
+        "the base skirmish should demonstrate fleet orders with at least one ally"
+    );
 }
 
 #[test]

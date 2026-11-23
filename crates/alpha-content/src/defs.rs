@@ -396,9 +396,13 @@ pub struct ScenarioDef {
     pub name: String,
     #[serde(default)]
     pub description: String,
-    /// Ships the local player flies.
+    /// The ship the player flies directly. Fleet scenarios will grow this into
+    /// a list of player-controlled ships; keep single-ship content working.
     pub player: ShipSpawn,
-    /// Ships flown by the simple AI.
+    /// Friendly AI ships under the player's command.
+    #[serde(default)]
+    pub allies: Vec<ShipSpawn>,
+    /// Ships flown by the hostile AI.
     #[serde(default)]
     pub hostiles: Vec<ShipSpawn>,
     /// Radius of the circular combat area; ships are kept inside it.

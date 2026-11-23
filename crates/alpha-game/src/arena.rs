@@ -60,7 +60,13 @@ fn spawn_arena(
     commands.insert_resource(Arena { radius });
     *rng = SimRng(Rng::new(seed_from(scenario.id.as_str())));
 
-    info!("scenario `{}`: {}", scenario.id, scenario.name);
+    info!(
+        "scenario `{}`: {} (player, {} ally, {} hostile)",
+        scenario.id,
+        scenario.name,
+        scenario.allies.len(),
+        scenario.hostiles.len()
+    );
     spawn_scenario(&mut commands, db, &assets, &mut materials, scenario);
 }
 
@@ -82,6 +88,23 @@ fn spawn_scenario(
         scenario.id.as_str(),
     ) {
         debug!(?player, "player spawned");
+    }
+
+    for (index, spawn) in scenario.allies.iter().enumerate() {
+        if spawn_ship(
+            commands,
+            db,
+            assets,
+            materials,
+            spawn,
+            Team::Player,
+            false,
+            scenario.id.as_str(),
+        )
+        .is_none()
+        {
+            warn!("ally #{index} in `{}` could not be spawned", scenario.id);
+        }
     }
 
     for (index, spawn) in scenario.hostiles.iter().enumerate() {

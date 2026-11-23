@@ -9,7 +9,8 @@ main menu → select scenario → (optional) outfit ship(s) → fly the scenario
 
 The universe with factions, trade, colonisation and war is a *possible later
 layer*, not the current destination. Fleet combat and fleet organisation come
-before any overworld map. Local co-op is the first multiplayer target; PvP is a
+before any overworld map. Multiplayer is deferred: single-player controls and
+fleet command must be satisfying on their own first. PvP remains a distant
 stretch goal.
 
 ## Pillars
@@ -18,16 +19,19 @@ stretch goal.
    physically accurate one. Momentum, drift, boost and turn rate are the verbs.
 2. **Data-driven from day one.** Ships, mounts, weapons, modules, factions and
    scenarios are data, not code. Every new hard-coded ship is a design failure.
-3. **Mount-specific fitting.** Ships have distinct hardpoints with real
+3. **Direct control first.** One ship is flown directly with mouse aim and
+   WASD translation. The interface for commanding more ships grows on top of a
+   control scheme that already feels good alone.
+4. **Mount-specific fitting.** Ships have distinct hardpoints with real
    constraints (kind, size, accepted tags). A loadout is a set of choices with
    trade-offs, not a single "best weapon" pick.
-4. **Deterministic simulation core.** Fixed timestep, seeded RNG, no ECS in the
-   rules. This enables tests, replays, a headless server, local co-op and
-   eventually lockstep PvP.
-5. **Mods are first-class.** Stable string IDs, load order, overrides,
+5. **Deterministic simulation core.** Fixed timestep, seeded RNG, no ECS in the
+   rules. This enables tests, replays, a headless server and eventually
+   lockstep PvP.
+6. **Mods are first-class.** Stable string IDs, load order, overrides,
    validation errors with file paths, a reload key, and a data format flexible
    enough that scripting is a stretch goal rather than a prerequisite.
-6. **Fleets before worlds.** Multiple ships, formations, orders and co-op before
+7. **Fleets before worlds.** Multiple ships, formations and orders before
    sectors, economies or colonisation.
 7. **Small, staged scope.** Each milestone must be playable or testable alone.
 
@@ -109,29 +113,38 @@ Deliberate simplifications for now:
   complex rule ("medium kinetic only, no missiles"), extend the data model
   explicitly rather than piling up special cases in the registry.
 
-## Fleets and local co-op (next major gameplay step)
+## Direct control and fleet command (next major gameplay step)
 
 The first loop is single-ship, but the architecture and the roadmap aim at
-fleets *before* an overworld:
+fleets *before* an overworld. The intended control scheme:
 
-* **Multiple player ships.** A scenario will describe several player-controlled
-  ships (and AI wingmen), grouped into flights. Ownership is per ship, not a
-  global "the player" marker.
-* **Local co-op.** At least two local players, each with their own input device
-  and ship(s). Shared camera vs split-screen, and pause semantics, are open
-  questions. The deterministic sim already supports multiple ships; the work is
-  input mapping, ownership, UI and camera.
-* **Organisation.** Fleet builder (which hulls, which loadouts, which flight),
-  formations, simple orders ("attack my target", "hold", "regroup") and AI
-  wingmen that obey them. This is the strategic layer the user cares about
-  before any map.
-* **Scale target.** A handful of ships per side (skirmish scale), not hundreds.
-  If capital fleets become a goal, spatial partitioning and LOD are later work.
+* **Fly one ship directly.** Mouse aims the ship (PD steering through the
+  hull's torque, so turn rate stays a hull stat); `W/S` thrust and reverse,
+  `A/D` strafe left/right, `Shift` boosts, left mouse or `Space` fires. No
+  keyboard turning in normal play; the mouse is the stick.
+* **`Tab` tactical view.** The game pauses and the camera fits the whole arena.
+  From there the player commands AI wingmen: left-click an enemy to focus fire,
+  right-click to set a rally point, `H` hold, `G` engage nearest, `Y` retreat.
+  Orders are drawn in the world (target ring, rally marker, lines from allies).
+* **One global command for now.** All allied ships obey the same order. Per-ship
+  or per-flight orders, selection and formations are the next increment; the
+  command model is deliberately small so it can grow.
+* **AI wingmen today.** Scenarios can list `allies`; they spawn on the player's
+  team, pick the nearest hostile by default and obey the fleet command. Hostiles
+  target the nearest player-team ship.
+* **Scale target.** A handful of ships per side (4–8), not hundreds. If capital
+  fleets become a goal, spatial partitioning and LOD are later work.
 
-Current single-player assumptions to replace, in order: the `PlayerShip` marker,
-the `PilotInput` resource, the single camera target, and the scenario's single
-`player` spawn. They are already isolated enough to make this a contained
-refactor (see ARCHITECTURE.md).
+What this explicitly does **not** include yet: local co-op, split-screen,
+networked play, per-ship selection, formations, or a campaign map. Local co-op
+was considered and deliberately deferred until single-player controls and the
+command overlay feel good.
+
+Current single-player assumptions that still need replacing for full fleet
+control: the `PlayerShip` marker (the directly controlled ship), the
+`PilotInput` resource (one direct pilot), the single camera target, and the
+scenario's single `player` spawn (fleet scenarios will grow player flights).
+They are isolated enough to refactor (see ARCHITECTURE.md).
 
 ## Art direction
 
@@ -150,14 +163,16 @@ Details, specs and a commission brief live in [ART.md](ART.md).
 
 ## Later: the universe
 
-Only after fleets, co-op and the scenario loop are solid, and only if still
+Only after fleets, command and the scenario loop are solid, and only if still
 wanted:
 
 * **Sector layer** — graph of systems/lanes, ownership, patrols, prices.
 * **Strategic layer** — factions with budgets, goals and fleets; colonies with
   production and needs; trade routes that create targets.
 * **Persistence** — save games with a stable schema and migrations.
-* **PvP** — lockstep or server-authoritative, on top of the deterministic sim.
+* **Multiplayer (PvP, maybe co-op later)** — lockstep or server-authoritative,
+  on top of the deterministic sim. Deferred until the single-player loop and
+  determinism are solid.
 
 None of that needs to be faked early. The hooks that matter (stable IDs,
 separable sim, data-driven tuning, per-ship ownership) are being kept honest.
@@ -170,7 +185,7 @@ separable sim, data-driven tuning, per-ship ownership) are being kept honest.
 * General-purpose scripting. Data-driven content comes first; scripts (probably
   WASM) only when a concrete mechanic cannot be expressed in data.
 * Final art before the pipeline and the game loop exist.
-* PvP before local co-op and a replay/determinism harness.
+* PvP before a replay/determinism harness and a solid single-player loop.
 
 ## Decisions and open questions
 
@@ -184,7 +199,7 @@ Resolved (see [DECISIONS.md](DECISIONS.md)):
 | Art | Hand-drawn sprites eventually; vector placeholders now |
 | Fitting | Separate mounts constrained by kind, size and tags |
 | First loop | Menu → scenario → optional outfit → play → repeat |
-| Multiplayer | Local co-op soon; PvP later |
+| Multiplayer | Deferred; single-player fleet command first; PvP later |
 | Universe | Deferred; fleets and organisation come first |
 | Scripting | Stretch goal, after data-driven systems are exhausted |
 
@@ -192,11 +207,12 @@ Still open:
 
 | Question | Needed by | Current default |
 |---|---|---|
-| Co-op camera: shared screen, dynamic zoom, or split-screen? | M4 | shared camera, dynamic zoom |
-| Co-op pause: pause all, or per-player? | M4 | pause all |
 | Fleet size target (ships per side) | M4 | 4–8 |
-| Fleet control: direct control of one ship + orders, or RTS-style selection? | M4 | fly one, order the rest |
+| Order scope: global, per-flight, or per-ship with selection? | M4 | global now, per-flight next |
+| Tactical view: paused planning, slow motion, or real-time? | M4 | paused |
+| Should the tactical view show weapon ranges/arcs and threat cones? | M4 | markers only for now |
+| Can the player switch the directly controlled ship? | M4 | no, one direct ship |
 | Power/heat as fitting constraints, or keep mass+tags only? | M3/M4 | mass+tags, energy fields reserved |
 | Placeholder art source (CC0 pack vs generated) | M5 | generated vector + optional CC0 |
-| Scenario schema for players/flights | M4 | `players: Vec<…>` planned |
+| Scenario schema for fleet missions | M4 | `player` + `allies` now; `players`/flights planned |
 | PvP model (lockstep vs server) | M9 | undecided |

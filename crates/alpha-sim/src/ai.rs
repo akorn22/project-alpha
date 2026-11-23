@@ -87,6 +87,65 @@ pub fn pursue(
     }
 }
 
+/// Fly towards a world position, slowing down as it arrives.
+///
+/// Used for rally points and future fleet orders. Firing is decided by the
+/// caller, which usually combines this with [`hold`]'s target check.
+pub fn goto(state: &ShipState, point: Vec2, params: &AiParams) -> ControlInput {
+    let delta = point - state.pos;
+    let distance = delta.length();
+    if distance < 4.0 {
+        return ControlInput {
+            throttle: -0.2,
+            ..Default::default()
+        };
+    }
+
+    let desired = delta.to_angle();
+    let error = angle_difference(state.heading, desired);
+    let turn = if error.abs() < 0.02 {
+        0.0
+    } else {
+        (error * params.turn_gain).clamp(-1.0, 1.0)
+    };
+    let throttle = if distance > 120.0 {
+        1.0
+    } else if distance > 30.0 {
+        0.35
+    } else {
+        -0.4
+    };
+
+    ControlInput {
+        throttle,
+        turn,
+        boost: distance > 450.0 && error.abs() < 0.4,
+        ..Default::default()
+    }
+}
+
+/// Run away from a threat, boosting when possible.
+pub fn retreat(state: &ShipState, threat: Vec2, _params: &AiParams) -> ControlInput {
+    let away = state.pos - threat;
+    let desired = if away.length_squared() > 1.0 {
+        away.to_angle()
+    } else {
+        state.heading
+    };
+    let error = angle_difference(state.heading, desired);
+    let turn = if error.abs() < 0.02 {
+        0.0
+    } else {
+        (error * 2.5).clamp(-1.0, 1.0)
+    };
+    ControlInput {
+        throttle: 1.0,
+        turn,
+        boost: error.abs() < 0.5,
+        ..Default::default()
+    }
+}
+
 /// Hold position: face the target, shoot when possible, do not move.
 pub fn hold(state: &ShipState, target_pos: Vec2, params: &AiParams) -> AiControl {
     let desired = (target_pos - state.pos).to_angle();
@@ -169,6 +228,43 @@ mod tests {
             &AiParams::default(),
         );
         assert!(control.input.throttle < 0.0);
+    }
+
+    #[test]
+    fn goto_closes_the_distance_and_brakes() {
+        let state = state_at(Vec2::ZERO, 0.0);
+        let params = AiParams::default();
+        let control = goto(&state, Vec2::new(300.0, 0.0), &params);
+        assert!(control.throttle > 0.0);
+        assert!(control.turn.abs() < 1e-6);
+
+        let close = goto(&state, Vec2::new(10.0, 0.0), &params);
+        assert!(close.throttle < 0.0, "should brake on arrival");
+    }
+
+    #[test]
+    fn goto_turns_towards_the_point() {
+        let state = state_at(Vec2::ZERO, 0.0);
+        let params = AiParams::default();
+        let control = goto(&state, Vec2::new(0.0, 100.0), &params);
+        assert!(control.turn > 0.0, "expected a left turn");
+    }
+
+    #[test]
+    fn retreat_heads_away_and_boosts() {
+        let params = AiParams::default();
+        // Already facing away from the threat: full throttle and boost.
+        let facing_away = state_at(Vec2::ZERO, PI);
+        let control = retreat(&facing_away, Vec2::new(100.0, 0.0), &params);
+        assert!(control.throttle > 0.0);
+        assert!(control.turn.abs() < 1e-6);
+        assert!(control.boost);
+
+        // Facing the threat: it turns around without boosting yet.
+        let facing_threat = state_at(Vec2::ZERO, 0.0);
+        let control = retreat(&facing_threat, Vec2::new(100.0, 0.0), &params);
+        assert!(control.turn.abs() > 0.0);
+        assert!(control.throttle > 0.0);
     }
 
     #[test]

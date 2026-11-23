@@ -17,6 +17,29 @@
             (mount: "engine", module: "base.module.vector_thrusters"),
         ],
     ),
+    allies: [
+        (
+            ship: "base.ship.vulture",
+            faction: "base.faction.freeholds",
+            position: (-260.0, 210.0),
+            heading: 0.0,
+            ai: chase,
+            loadout: [
+                (mount: "nose", module: "base.module.pulse_laser"),
+                (mount: "plating", module: "base.module.light_plating"),
+            ],
+        ),
+        (
+            ship: "base.ship.vulture",
+            faction: "base.faction.freeholds",
+            position: (-260.0, -210.0),
+            heading: 0.0,
+            ai: chase,
+            loadout: [
+                (mount: "nose", module: "base.module.pulse_laser"),
+            ],
+        ),
+    ],
     hostiles: [
         (
             ship: "base.ship.vulture",

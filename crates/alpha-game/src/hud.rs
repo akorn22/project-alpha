@@ -8,12 +8,17 @@ use bevy::prelude::*;
 use bevy::text::FontSize;
 
 use crate::content::GameContent;
-use crate::ship::{Health, PlayerShip, ShipBody, ShipInfo};
+use crate::fleet::{FleetCommand, Tactical};
+use crate::ship::{AiPilot, Health, PlayerShip, ShipBody, ShipInfo, Team};
 use crate::state::{AppState, Paused};
 
 /// Kept in one place so the HUD and `docs/DESIGN.md` cannot drift apart too far.
-pub const HINTS: &str = "W/S throttle · A/D turn · Q/E strafe · Shift boost · Space fire\n\
-Esc pause · R restart · F5 reload mods";
+pub const HINTS: &str = "Mouse aim · W/S throttle · A/D strafe · Shift boost · LMB/Space fire\n\
+Tab tactical · Esc pause · R restart · F5 reload mods";
+
+const TACTICAL_HELP: &str = "LMB attack target · RMB rally point\n\
+H hold · G engage nearest · Y retreat\n\
+Tab / Esc close";
 
 pub struct HudPlugin;
 
@@ -22,7 +27,8 @@ impl Plugin for HudPlugin {
         app.add_systems(OnEnter(AppState::Combat), setup_hud)
             .add_systems(
                 Update,
-                (update_hud, toggle_pause_overlay).run_if(in_state(AppState::Combat)),
+                (update_hud, toggle_pause_overlay, update_tactical)
+                    .run_if(in_state(AppState::Combat)),
             )
             .add_systems(OnEnter(AppState::Boot), setup_boot_screen)
             .add_systems(Update, update_boot_status.run_if(in_state(AppState::Boot)))
@@ -43,6 +49,10 @@ struct HullFill;
 struct ContentText;
 #[derive(Component)]
 struct PauseOverlay;
+#[derive(Component)]
+struct TacticalOverlay;
+#[derive(Component)]
+struct TacticalText;
 #[derive(Component)]
 struct BootStatus;
 
@@ -138,6 +148,40 @@ fn setup_hud(mut commands: Commands) {
                     TextLayout::justify(Justify::Center),
                 ));
             });
+
+            root.spawn((
+                Name::new("tactical overlay"),
+                Node {
+                    position_type: PositionType::Absolute,
+                    width: percent(100.0),
+                    height: percent(100.0),
+                    left: px(0.0),
+                    top: px(0.0),
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::SpaceBetween,
+                    padding: UiRect::all(px(28.0)),
+                    display: Display::None,
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.0, 0.02, 0.05, 0.28)),
+                TacticalOverlay,
+            ))
+            .with_children(|overlay| {
+                overlay.spawn((
+                    label("TACTICAL VIEW", 38.0, Color::srgb(0.6, 0.9, 1.0)),
+                    TextLayout::justify(Justify::Center),
+                ));
+                overlay.spawn((
+                    label("", 18.0, Color::srgb(0.8, 0.9, 1.0)),
+                    TextLayout::justify(Justify::Center),
+                    TacticalText,
+                ));
+                overlay.spawn((
+                    label(TACTICAL_HELP, 15.0, Color::srgb(0.55, 0.7, 0.8)),
+                    TextLayout::justify(Justify::Center),
+                ));
+            });
         });
 }
 
@@ -200,6 +244,33 @@ fn update_hud(
         if color.0 != tint {
             color.0 = tint;
         }
+    }
+}
+
+fn update_tactical(
+    tactical: Res<Tactical>,
+    command: Res<FleetCommand>,
+    allies: Query<(&Team, Option<&PlayerShip>), With<AiPilot>>,
+    mut overlay: Query<&mut Node, With<TacticalOverlay>>,
+    mut text: Query<&mut Text, With<TacticalText>>,
+) {
+    if let Ok(mut node) = overlay.single_mut() {
+        let display = if tactical.active {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if node.display != display {
+            node.display = display;
+        }
+    }
+    if let Ok(mut text) = text.single_mut() {
+        let order = command.order.label().to_uppercase();
+        let allies = allies
+            .iter()
+            .filter(|(team, player)| **team == Team::Player && player.is_none())
+            .count();
+        text.0 = format!("ORDER: {order}   ·   ALLIES: {allies}");
     }
 }
 

@@ -16,6 +16,8 @@
 
 use bevy::prelude::*;
 
+use crate::fleet::Tactical;
+
 #[derive(States, Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum AppState {
     /// Shown when content failed to load. F5 retries.
@@ -36,9 +38,9 @@ pub enum AppState {
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Paused(pub bool);
 
-/// Run condition: in combat and not paused.
-pub fn playing(state: Res<State<AppState>>, paused: Res<Paused>) -> bool {
-    *state.get() == AppState::Combat && !paused.0
+/// Run condition: in combat, not paused, not planning in the tactical view.
+pub fn playing(state: Res<State<AppState>>, paused: Res<Paused>, tactical: Res<Tactical>) -> bool {
+    *state.get() == AppState::Combat && !paused.0 && !tactical.active
 }
 
 pub struct StatePlugin;
@@ -70,10 +72,30 @@ fn global_keys(
     keys: Res<ButtonInput<KeyCode>>,
     state: Res<State<AppState>>,
     mut paused: ResMut<Paused>,
+    mut tactical: ResMut<Tactical>,
     mut virtual_time: ResMut<Time<Virtual>>,
     mut next: ResMut<NextState<AppState>>,
 ) {
-    if *state.get() == AppState::Combat && keys.just_pressed(KeyCode::Escape) {
+    let combat = *state.get() == AppState::Combat;
+
+    // Tab opens the tactical view, which freezes the sim for planning.
+    if combat && !paused.0 && keys.just_pressed(KeyCode::Tab) {
+        tactical.active = !tactical.active;
+        if tactical.active {
+            virtual_time.pause();
+        } else {
+            virtual_time.unpause();
+        }
+        info!(tactical = tactical.active, "tactical view toggled");
+    }
+
+    if tactical.active {
+        if keys.just_pressed(KeyCode::Escape) {
+            tactical.active = false;
+            virtual_time.unpause();
+            info!("tactical view closed");
+        }
+    } else if combat && keys.just_pressed(KeyCode::Escape) {
         paused.0 = !paused.0;
         if paused.0 {
             // Stop virtual time so the fixed clock does not accumulate hundreds
@@ -89,7 +111,7 @@ fn global_keys(
         state.get(),
         AppState::Combat | AppState::Dead | AppState::Victory
     );
-    if restarts && keys.just_pressed(KeyCode::KeyR) {
+    if restarts && !tactical.active && keys.just_pressed(KeyCode::KeyR) {
         next.set(AppState::Restart);
     }
 

@@ -11,7 +11,7 @@ use alpha_sim::rng::Rng;
 use bevy::prelude::*;
 
 use crate::arena::Arena;
-use crate::ship::{AiPilot, FireRequest, Health, PlayerShip, ShipBody, Team, Weapons};
+use crate::ship::{FireRequest, Health, PlayerShip, ShipBody, Team, Weapons};
 use crate::state::{AppState, playing};
 use crate::visuals;
 
@@ -168,13 +168,17 @@ fn step_bullets(
 
 fn check_outcome(
     player: Query<&Health, With<PlayerShip>>,
-    hostiles: Query<&Health, With<AiPilot>>,
+    ships: Query<(&Health, &Team), Without<PlayerShip>>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     if player.iter().any(|health| health.hull.is_destroyed()) {
         return;
     }
-    if hostiles.iter().all(|health| health.hull.is_destroyed()) {
+    // Only hostile ships count; allies also have AiPilot.
+    let hostiles_alive = ships
+        .iter()
+        .any(|(health, team)| *team == Team::Hostile && !health.hull.is_destroyed());
+    if !hostiles_alive {
         next.set(AppState::Victory);
     }
 }

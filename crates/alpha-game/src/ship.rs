@@ -92,6 +92,28 @@ pub struct AiPilot {
     pub params: AiParams,
 }
 
+/// The contact an AI ship is currently flying against. Recomputed every fixed
+/// tick by `flight::select_ai_targets`, so it never holds a stale entity.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct AiTarget {
+    pub entity: Option<Entity>,
+    pub position: Vec2,
+    pub velocity: Vec2,
+    /// Distance at selection time; `f32::INFINITY` when there is no target.
+    pub distance: f32,
+}
+
+impl Default for AiTarget {
+    fn default() -> Self {
+        Self {
+            entity: None,
+            position: Vec2::ZERO,
+            velocity: Vec2::ZERO,
+            distance: f32::INFINITY,
+        }
+    }
+}
+
 /// Set by the pilot systems each tick and cleared by the firing system.
 #[derive(Component, Default, Debug)]
 pub struct FireRequest(pub bool);
@@ -231,13 +253,16 @@ pub fn spawn_ship(
             .first()
             .map(|weapon| weapon.weapon.projectile_speed)
             .unwrap_or(700.0);
-        entity.insert(AiPilot {
-            order,
-            params: AiParams {
-                projectile_speed,
-                ..Default::default()
+        entity.insert((
+            AiPilot {
+                order,
+                params: AiParams {
+                    projectile_speed,
+                    ..Default::default()
+                },
             },
-        });
+            AiTarget::default(),
+        ));
     }
 
     Some(entity.id())

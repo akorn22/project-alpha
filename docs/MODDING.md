@@ -255,6 +255,19 @@ uses team (player vs hostile) and colour.
             (mount: "engine", module: "base.module.vector_thrusters"),
         ],
     ),
+    // Friendly AI wingmen: same shape as `player`, but they obey fleet orders.
+    allies: [
+        (
+            ship: "base.ship.vulture",
+            faction: "base.faction.freeholds",
+            position: (-250.0, 200.0),
+            heading: 0.0,
+            ai: chase,
+            loadout: [
+                (mount: "nose", module: "base.module.pulse_laser"),
+            ],
+        ),
+    ],
     hostiles: [
         (
             ship: "base.ship.vulture",
@@ -269,6 +282,13 @@ uses team (player vs hostile) and colour.
     ],
 )
 ```
+
+The player flies the `player` ship directly. `allies` are AI ships on the
+player's team; they engage the nearest hostile by default and obey the global
+fleet order issued from the tactical view (`Tab`). Hostiles (`hostiles`) target
+the nearest ship on the player's team. Fleet scenarios with several
+player-controlled ships are planned; the `player`/`allies` pair is the current
+compatibility surface.
 
 The game starts the **first scenario by ID**. Since content is sorted by ID,
 `base.scenario.*` sorts before `example.*` and `mymod.*`; prefix a new base
@@ -301,8 +321,10 @@ Run `alpha-validate` before shipping. Warnings do not fail the command; errors d
   [ART.md](ART.md); until then, leave `sprite` out or expect it to be ignored.
 * **No per-mod assets in the asset server yet.** Once sprite loading lands,
   assets will live in the mod folder and load with a mod-relative path.
-* **Single player, single ship per player.** Fleet and local co-op support is the
-  next major milestone; the scenario schema will grow player flights, with a
-  compatibility path for existing scenarios.
+* **Single player, one directly flown ship.** Scenarios can add AI allies and
+  the Tab tactical view issues fleet orders today. Per-ship/per-flight selection,
+  formations and multiple player-flown ships are the next fleet milestone.
+* **No co-op or network play.** Multiplayer is deferred until single-player
+  control and command are satisfying.
 * **No mod settings/UI.** `enabled` and load order come from manifests; there is
   no in-game mod menu yet.

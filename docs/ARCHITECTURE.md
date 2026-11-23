@@ -60,14 +60,17 @@ whole-set reload is easy to reason about.
 
 ```text
 Update
-  global keys (Esc/R/F5), HUD text, camera follow, particles, starfield
+  global keys (Tab/Esc/R/F5), tactical orders (only while Tab view is open),
+  HUD + overlays, camera follow or tactical framing, particles, starfield,
+  reticle
 
 RunFixedMainLoop
-  BeforeFixedMainLoop: read pilot input → PilotInput resource
+  BeforeFixedMainLoop: mouse/keyboard → PilotInput resource
   FixedUpdate (0..n times, 60 Hz):
-      apply player input ─┐
-      apply AI input      ├─ chain
-      step ships (flight) ┘
+      apply player input
+      select AI targets (FleetCommand for allies, nearest hostile for hostiles)
+      apply AI input (flight orders, firing)
+      step ships (flight + arena walls + weapon cooldowns)
       fire weapons
       step bullets + swept collision + damage
       check outcome
@@ -99,26 +102,41 @@ Follow these when adding gameplay code:
    now; strict cross-platform lockstep would require a math library pin or
    fixed-point. Revisit if multiplayer is green-lit.
 
-## Fleets and local co-op readiness
+## Fleet command flow and readiness
 
-The current game is single-ship, but fleets and local co-op are the next major
-gameplay milestone. The rules already support many ships (`alpha-sim` is
-per-ship), so the changes are in the Bevy layer and the scenario schema:
+The game currently has one directly flown ship plus AI wingmen. Fleets are the
+next major gameplay milestone, so the seams matter:
 
 | Current assumption | Target |
 |---|---|
-| `PlayerShip` marker, exactly one | `ControlledBy(player_id)` / ownership per ship |
-| `PilotInput` resource, one pilot | one input context per local player, device-mapped |
-| camera follows `PlayerShip` | one camera context per player; shared camera + dynamic zoom first |
-| scenario has one `player: ShipSpawn` | `players: Vec<FlightDef>` (ships + wingmen), with a compatibility path |
-| pause is global | likely still global for co-op; revisit for PvP |
-| no selection/orders | flight selection and an order model shared by AI wingmen and hostiles |
+| `PlayerShip` marker: the one directly flown ship | keep one direct ship; add ship switching later if wanted |
+| `PilotInput`: one direct pilot (mouse/WASD) | unchanged for single player; multiplayer deferred |
+| `FleetCommand`: one global order for all allies | per-flight/per-ship orders with selection |
+| scenario has `player` + `allies: Vec<ShipSpawn>` | player flights (`players: Vec<FlightDef>`), compatibility path |
+| `AiPilot` + `AiTarget` on every AI ship | same for wingmen and hostiles; orders add formation behaviour |
+| camera follows `PlayerShip`; Tab fits the arena | tactical selection UI, order feedback, optional ship switching |
 
-Keep these seams clean when touching gameplay code: do not read the player
-singleton from sim code, keep control decisions per entity, and avoid baking
-single-player assumptions into HUD/camera systems. The goal is 4–8 ships per
-side, not hundreds; spatial partitioning and LOD are only needed if the scale
-target changes.
+Concretely:
+
+* `flight::read_pilot_input` turns mouse position into a heading request and
+  WASD into thrust/strafe. It runs before the fixed loop.
+* `flight::select_ai_targets` resolves an `AiTarget` per AI ship each tick.
+  Allies prefer `FleetCommand::Attack(entity)` if valid, else the nearest
+  hostile; hostiles always take the nearest player-team ship. Positions are
+  copied into the target component, so no stale entity references are read.
+* `flight::apply_ai_input` turns `AiPilot`, `AiTarget` and `FleetCommand` into a
+  `ControlInput` and a fire decision. `alpha-sim::ai` provides `pursue`, `hold`,
+  `goto` and `retreat`; the Bevy layer only wires data together.
+* `fleet` owns `FleetCommand`, `Tactical`, the paused overview, mouse/keyboard
+  order input, and order gizmos. `state` owns the Tab/Esc transitions and the
+  virtual-time pause, to keep input handling in one place.
+* The tactical view runs in `Update` while the sim is paused; gizmos still draw,
+  so orders remain visible.
+
+Deferred: local co-op, split-screen, network play, ship switching, selection of
+individual ships, formations. Keep control decisions per entity and avoid
+reading the player singleton from `alpha-sim`; the goal is 4–8 ships per side,
+not hundreds. Spatial partitioning and LOD are only needed if that changes.
 
 ## Content loading
 
@@ -174,5 +192,6 @@ When they earn their keep, not before:
 * `alpha-save` — explicit schema versioning and migrations for campaigns.
 * `alpha-tools` — mod packaging, art validation, sprite atlas builder, balance
   tables.
-* Fleet/co-op input module — when local co-op lands, input mapping and ownership
-  may deserve its own module inside `alpha-game` before becoming a crate.
+* Fleet order/selection module — if per-ship selection and formations outgrow
+  `fleet.rs`, split it into its own module (or `alpha-fleet`) before considering
+  a crate. Co-op/network input is deferred with multiplayer.

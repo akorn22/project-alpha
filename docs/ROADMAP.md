@@ -1,8 +1,10 @@
 # Roadmap
 
 Ordered by dependency and by the agreed product direction: the scenario loop
-first, then outfitting, then **fleets and local co-op**, then content/art and
-depth. The overworld is explicitly deferred; PvP and scripting are stretch goals.
+first, then outfitting, then **single-player fleet combat and command**, then
+content/art and depth. Multiplayer is explicitly deferred; the overworld, PvP
+and scripting are stretch goals. The immediate priority is making the direct
+controls and the command overlay satisfying for one player.
 
 Each milestone has an exit criterion you can check. The repository is at the end
 of **M1**.
@@ -64,26 +66,27 @@ Goal: make fitting a real, readable choice with the mount constraints from M1.
 **Exit:** two players can argue about the best loadout for the same scenario,
 both are viable, and the UI explains why a module is unavailable.
 
-## M4 — Fleet combat and organisation (local co-op)
+## M4 — Fleet combat and command (single-player)
 
-Goal: the focus before any overworld. Several ships per side, at least two local
-players, and enough organisation to make fleets interesting.
+Goal: the focus before any overworld. Several ships per side, one directly
+flown ship, and an order interface that makes fleets interesting. Multiplayer
+is out of scope until this is fun for one person.
 
-* Scenario schema grows from one `player` spawn to player-controlled ships and
-  flights (`players: Vec<FlightDef>`), keeping old single-player scenarios
-  readable or auto-migrated.
-* Per-ship ownership: `ControlledBy(player_id)` instead of the global
-  `PlayerShip` marker; one camera/input context per local player.
-* Local co-op: keyboard + gamepad (and two gamepads) mapping, join/leave in the
-  menu, shared camera with dynamic zoom, pause-all semantics.
+* Keep polishing direct control: mouse aim, WASD translation, camera
+  look-ahead, reticle, boost and fire feel.
+* `Tab` tactical view: paused, whole-arena framing, order markers, clear readout
+  of what every ally is doing.
+* Scenario schema grows from `player` + `allies` to player flights
+  (`players: Vec<FlightDef>` or equivalent), keeping old scenarios readable.
 * Fleet builder: pick hulls and loadouts for a flight, assign AI wingmen.
-* Orders: attack my target, hold position, regroup, focus fire; simple
-  formations. AI wingmen and hostile fleets obey the same order model.
-* Selection/organisation UI for the player's flight.
+* Orders: global (today), then per-flight/per-ship selection, attack specific
+  enemy, rally, retreat, hold, regroup, focus fire; simple formations.
+* Wingman AI obeys orders; hostile fleets use the same order model.
+* Selection UI (hotkeys and mouse) and order feedback in the tactical view.
 * Fleet-scale balance pass (4–8 ships per side) and a performance check.
 
-**Exit:** two people on one machine, each flying a ship, with two AI wingmen,
-beat a six-ship hostile flight using at least one order, in a modded scenario.
+**Exit:** fly one ship and command three AI wingmen through the tactical view,
+using attack, rally and retreat orders, and beat a six-ship hostile flight.
 
 ## M5 — Art and content pipeline
 
@@ -148,8 +151,11 @@ you can explain.
 In rough order of value:
 
 * **PvP multiplayer** — replay format from seed + input stream, a headless
-  harness, then co-op/PvP over the network. Needs the deterministic core to hold
-  up; no universe networking before local play is excellent.
+  harness, then PvP over the network. Needs the deterministic core to hold up;
+  no universe networking before single-player is excellent.
+* **Local co-op (revisit)** — only if the single-player fleet command proves
+  fun and there is demand. It multiplies input, camera and UI work, so it is
+  deliberately not on the critical path.
 * **Scripting** — only when a concrete mechanic cannot be expressed in data.
   Prefer WASM with a narrow, versioned host API; keep it out of the deterministic
   core until determinism is proven. See [DECISIONS.md](DECISIONS.md).

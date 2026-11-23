@@ -16,6 +16,7 @@ mod arena;
 mod camera;
 mod combat;
 mod content;
+mod fleet;
 mod flight;
 mod hud;
 mod ship;
@@ -52,6 +53,7 @@ fn main() -> AppExit {
             content::ContentPlugin,
             ship::ShipPlugin,
             flight::FlightPlugin,
+            fleet::FleetPlugin,
             combat::CombatPlugin,
             arena::ArenaPlugin,
             camera::CameraPlugin,

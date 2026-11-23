@@ -333,6 +333,9 @@ fn check_scenario(
     }
 
     check_spawn(problems, db, scenario, &scenario.player, "player");
+    for (index, ally) in scenario.allies.iter().enumerate() {
+        check_spawn(problems, db, scenario, ally, &format!("allies[{index}]"));
+    }
     for (index, hostile) in scenario.hostiles.iter().enumerate() {
         check_spawn(
             problems,
@@ -343,7 +346,10 @@ fn check_scenario(
         );
     }
 
-    for spawn in std::iter::once(&scenario.player).chain(&scenario.hostiles) {
+    for spawn in std::iter::once(&scenario.player)
+        .chain(&scenario.allies)
+        .chain(&scenario.hostiles)
+    {
         if let Some(faction) = &spawn.faction
             && db.faction(faction).is_none()
         {
