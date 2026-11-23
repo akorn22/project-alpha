@@ -1,0 +1,63 @@
+//! Regression test for the content that ships with the game.
+//!
+//! This is the test that catches "I renamed a mount and forgot a loadout", the
+//! most common data bug in a project like this. It runs in CI and needs no
+//! display, GPU or Bevy.
+
+use alpha_content::load_mods;
+use std::path::Path;
+
+fn mods_root() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../alpha-game/assets/mods")
+}
+
+#[test]
+fn shipped_mods_load_without_errors() {
+    let report = load_mods(&mods_root());
+    assert!(
+        report.errors.is_empty(),
+        "shipped content has errors:\n{:#?}",
+        report.errors
+    );
+    assert!(
+        report
+            .db
+            .scenario(&"base.scenario.skirmish".parse().unwrap())
+            .is_some()
+    );
+    assert!(
+        report
+            .db
+            .ship(&"base.ship.kestrel".parse().unwrap())
+            .is_some()
+    );
+    // The base content must stay playable without the example mod.
+    assert!(report.db.stats().ships >= 3);
+    assert!(report.db.stats().weapons >= 2);
+}
+
+#[test]
+fn every_shipped_scenario_resolves() {
+    let report = load_mods(&mods_root());
+    for scenario in report.db.scenarios() {
+        report
+            .db
+            .build_ship(&scenario.player)
+            .unwrap_or_else(|error| panic!("{} player: {error}", scenario.id));
+        for (index, hostile) in scenario.hostiles.iter().enumerate() {
+            report
+                .db
+                .build_ship(hostile)
+                .unwrap_or_else(|error| panic!("{} hostile #{index}: {error}", scenario.id));
+        }
+    }
+    // Both the base and the example scenario are in the set.
+    assert!(report.db.stats().scenarios >= 2);
+}
+
+#[test]
+fn the_default_scenario_is_base_content() {
+    let report = load_mods(&mods_root());
+    let scenario = report.db.default_scenario().expect("a default scenario");
+    assert_eq!(scenario.id.as_str(), "base.scenario.skirmish");
+}

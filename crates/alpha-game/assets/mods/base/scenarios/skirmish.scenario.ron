@@ -1,0 +1,56 @@
+(
+    kind: "scenario",
+    id: "base.scenario.skirmish",
+    name: "Skirmish at the Belt",
+    description: "One interceptor against a corsair patrol. Learn the handling.",
+    arena_radius: 1300.0,
+    player: (
+        ship: "base.ship.kestrel",
+        faction: "base.faction.freeholds",
+        position: (0.0, 0.0),
+        heading: 0.0,
+        loadout: [
+            (mount: "nose", module: "base.module.pulse_laser"),
+            (mount: "left_wing", module: "base.module.pulse_laser"),
+            (mount: "right_wing", module: "base.module.pulse_laser"),
+            (mount: "plating", module: "base.module.light_plating"),
+            (mount: "engine", module: "base.module.vector_thrusters"),
+        ],
+    ),
+    hostiles: [
+        (
+            ship: "base.ship.vulture",
+            faction: "base.faction.corsairs",
+            position: (520.0, 320.0),
+            heading: 3.14159,
+            ai: chase,
+            loadout: [
+                (mount: "nose", module: "base.module.pulse_laser"),
+                (mount: "plating", module: "base.module.light_plating"),
+            ],
+        ),
+        (
+            ship: "base.ship.vulture",
+            faction: "base.faction.corsairs",
+            position: (520.0, -320.0),
+            heading: 3.14159,
+            ai: chase,
+            loadout: [
+                (mount: "nose", module: "base.module.pulse_laser"),
+            ],
+        ),
+        (
+            ship: "base.ship.mauler",
+            faction: "base.faction.corsairs",
+            position: (760.0, 0.0),
+            heading: 3.14159,
+            ai: hold,
+            loadout: [
+                (mount: "nose", module: "base.module.autocannon"),
+                (mount: "left_wing", module: "base.module.pulse_laser"),
+                (mount: "right_wing", module: "base.module.pulse_laser"),
+                (mount: "plating", module: "base.module.light_plating"),
+            ],
+        ),
+    ],
+)

@@ -1,0 +1,99 @@
+//! App states and the orthogonal pause flag.
+//!
+//! `Paused` is not a state on purpose: pausing must not tear down the arena or
+//! re-run its `OnEnter`, it only stops the gameplay systems. States are used
+//! for things that really change what is on screen.
+//!
+//! Flow:
+//!
+//! ```text
+//! Boot ──▶ Reload ──▶ Combat ──▶ Dead
+//!            ▲            │        │
+//!            │            └▶ Victory
+//!            └── F5 ──────┘
+//!                R ──▶ Restart ──▶ Combat
+//! ```
+
+use bevy::prelude::*;
+
+#[derive(States, Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum AppState {
+    /// Shown when content failed to load. F5 retries.
+    #[default]
+    Boot,
+    /// Loads (or reloads) mods, then goes to `Combat` or back to `Boot`.
+    Reload,
+    Combat,
+    /// Player died; overlay, R restarts.
+    Dead,
+    /// All hostiles destroyed; overlay, R restarts.
+    Victory,
+    /// Restarts the scenario and reloads its content.
+    Restart,
+}
+
+/// Gameplay is paused while this is `true`. Lives only in [`AppState::Combat`].
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Paused(pub bool);
+
+/// Run condition: in combat and not paused.
+pub fn playing(state: Res<State<AppState>>, paused: Res<Paused>) -> bool {
+    *state.get() == AppState::Combat && !paused.0
+}
+
+pub struct StatePlugin;
+
+impl Plugin for StatePlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(OnEnter(AppState::Boot), maybe_reload)
+            .add_systems(OnEnter(AppState::Restart), restart)
+            .add_systems(Update, global_keys);
+    }
+}
+
+/// First boot: ask for a content load. Returning to `Boot` after a failed
+/// reload must *not* retry automatically, or errors would loop forever.
+fn maybe_reload(
+    content: Option<Res<crate::content::GameContent>>,
+    mut next: ResMut<NextState<AppState>>,
+) {
+    if content.is_none() {
+        next.set(AppState::Reload);
+    }
+}
+
+fn restart(mut next: ResMut<NextState<AppState>>) {
+    next.set(AppState::Combat);
+}
+
+fn global_keys(
+    keys: Res<ButtonInput<KeyCode>>,
+    state: Res<State<AppState>>,
+    mut paused: ResMut<Paused>,
+    mut virtual_time: ResMut<Time<Virtual>>,
+    mut next: ResMut<NextState<AppState>>,
+) {
+    if *state.get() == AppState::Combat && keys.just_pressed(KeyCode::Escape) {
+        paused.0 = !paused.0;
+        if paused.0 {
+            // Stop virtual time so the fixed clock does not accumulate hundreds
+            // of ticks while the game sits paused.
+            virtual_time.pause();
+        } else {
+            virtual_time.unpause();
+        }
+        info!(paused = paused.0, "pause toggled");
+    }
+
+    let restarts = matches!(
+        state.get(),
+        AppState::Combat | AppState::Dead | AppState::Victory
+    );
+    if restarts && keys.just_pressed(KeyCode::KeyR) {
+        next.set(AppState::Restart);
+    }
+
+    if keys.just_pressed(KeyCode::F5) {
+        next.set(AppState::Reload);
+    }
+}

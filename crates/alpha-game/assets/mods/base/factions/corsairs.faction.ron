@@ -1,0 +1,8 @@
+(
+    kind: "faction",
+    id: "base.faction.corsairs",
+    name: "Corsairs",
+    description: "Raiders operating at the edge of the settled lanes.",
+    color: [255, 90, 70],
+    relation: hostile,
+)

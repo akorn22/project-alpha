@@ -1,0 +1,11 @@
+[package]
+name = "alpha-sim"
+description = "Deterministic 2D flight and combat simulation for Project Alpha"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+glam.workspace = true
+serde.workspace = true

@@ -1,0 +1,63 @@
+//! Project Alpha — a 2D ship combat prototype.
+//!
+//! Run with `cargo run -p alpha-game` (or `cargo run --bin alpha`). The game
+//! starts in the first scenario of the first loaded mod; mods live in
+//! `crates/alpha-game/assets/mods`, or wherever `ALPHA_MODS` points.
+//!
+//! Crate layout:
+//!
+//! * `alpha-content` — RON data model, mod loader, registry, validation.
+//! * `alpha-sim` — deterministic flight/combat math, no Bevy.
+//! * this crate — Bevy glue: input, fixed-step schedule, rendering, HUD.
+//!
+//! Controls are printed in the HUD; see also `docs/DESIGN.md`.
+
+mod arena;
+mod camera;
+mod combat;
+mod content;
+mod flight;
+mod hud;
+mod ship;
+mod state;
+mod visuals;
+
+use bevy::asset::AssetMetaCheck;
+use bevy::prelude::*;
+use state::{AppState, Paused};
+
+fn main() -> AppExit {
+    App::new()
+        .add_plugins(
+            DefaultPlugins
+                // No asset needs a .meta sidecar; asking for one can get a
+                // server's 404 page instead.
+                .set(AssetPlugin {
+                    meta_check: AssetMetaCheck::Never,
+                    ..default()
+                })
+                .set(WindowPlugin {
+                    primary_window: Some(Window {
+                        title: "Project Alpha".into(),
+                        resolution: (1280, 720).into(),
+                        ..default()
+                    }),
+                    ..default()
+                }),
+        )
+        .insert_resource(ClearColor(Color::srgb(0.012, 0.016, 0.032)))
+        .init_state::<AppState>()
+        .init_resource::<Paused>()
+        .add_plugins((
+            content::ContentPlugin,
+            ship::ShipPlugin,
+            flight::FlightPlugin,
+            combat::CombatPlugin,
+            arena::ArenaPlugin,
+            camera::CameraPlugin,
+            hud::HudPlugin,
+            visuals::VisualsPlugin,
+            state::StatePlugin,
+        ))
+        .run()
+}

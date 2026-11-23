@@ -1,0 +1,135 @@
+//! Things that make motion readable: a parallax starfield, the arena ring, and
+//! short-lived debris particles. All vector art, no textures yet.
+
+use alpha_sim::rng::Rng;
+use bevy::math::Isometry2d;
+use bevy::prelude::*;
+
+use crate::arena::Arena;
+use crate::combat::SimRng;
+use crate::state::AppState;
+
+const STARFIELD_SIZE: f32 = 2800.0;
+const STAR_COUNT: usize = 220;
+
+pub struct VisualsPlugin;
+
+impl Plugin for VisualsPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(OnEnter(AppState::Combat), spawn_starfield)
+            .add_systems(
+                Update,
+                (scroll_stars, update_particles, draw_arena).run_if(in_state(AppState::Combat)),
+            );
+    }
+}
+
+#[derive(Component, Debug)]
+struct Star {
+    /// Position in the repeating starfield tile.
+    base: Vec2,
+    /// 0 = infinitely far (moves with the camera), 1 = fixed in the world.
+    parallax: f32,
+}
+
+fn spawn_starfield(mut commands: Commands, mut rng: ResMut<SimRng>) {
+    for index in 0..STAR_COUNT {
+        let brightness = rng.0.range(0.25, 0.9);
+        let size = rng.0.range(0.8, 2.4);
+        let color = Color::srgba(brightness, brightness * 1.02, brightness * 1.15, 0.9);
+        commands.spawn((
+            Name::new(format!("star {index}")),
+            Star {
+                base: Vec2::new(
+                    rng.0.range(0.0, STARFIELD_SIZE),
+                    rng.0.range(0.0, STARFIELD_SIZE),
+                ),
+                parallax: rng.0.range(0.15, 0.85),
+            },
+            Transform::from_xyz(0.0, 0.0, -10.0),
+            Sprite::from_color(color, Vec2::splat(size)),
+            DespawnOnExit(AppState::Combat),
+        ));
+    }
+}
+
+/// Keep the repeating star tile centred on the camera. Stars with lower
+/// parallax move less, which reads as distance.
+fn scroll_stars(
+    camera: Query<&Transform, With<Camera2d>>,
+    mut stars: Query<(&Star, &mut Transform), Without<Camera2d>>,
+) {
+    let Ok(camera) = camera.single() else {
+        return;
+    };
+    let camera = camera.translation.truncate();
+    let size = Vec2::splat(STARFIELD_SIZE);
+    let half = size * 0.5;
+
+    for (star, mut transform) in &mut stars {
+        let relative = (star.base - camera * (1.0 - star.parallax)).rem_euclid(size) - half;
+        transform.translation = (camera + relative).extend(-10.0);
+    }
+}
+
+#[derive(Component, Debug)]
+pub struct Particle {
+    velocity: Vec2,
+    ttl: f32,
+    max_ttl: f32,
+    color: Color,
+}
+
+/// Spawn a burst of debris. Called on hits and deaths.
+pub fn spawn_burst(
+    commands: &mut Commands,
+    rng: &mut Rng,
+    position: Vec2,
+    color: Color,
+    count: usize,
+) {
+    for _ in 0..count {
+        let ttl = rng.range(0.12, 0.4);
+        let direction = Vec2::from_angle(rng.range(0.0, std::f32::consts::TAU));
+        commands.spawn((
+            Name::new("debris"),
+            Particle {
+                velocity: direction * rng.range(40.0, 260.0),
+                ttl,
+                max_ttl: ttl,
+                color,
+            },
+            Transform::from_xyz(position.x, position.y, 3.0),
+            Sprite::from_color(color, Vec2::splat(rng.range(1.5, 4.0))),
+            DespawnOnExit(AppState::Combat),
+        ));
+    }
+}
+
+fn update_particles(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut particles: Query<(Entity, &mut Particle, &mut Transform, &mut Sprite)>,
+) {
+    let dt = time.delta_secs();
+    for (entity, mut particle, mut transform, mut sprite) in &mut particles {
+        particle.ttl -= dt;
+        if particle.ttl <= 0.0 {
+            commands.entity(entity).despawn();
+            continue;
+        }
+        transform.translation += (particle.velocity * dt).extend(0.0);
+        let alpha = (particle.ttl / particle.max_ttl).clamp(0.0, 1.0);
+        sprite.color = particle.color.with_alpha(alpha);
+    }
+}
+
+fn draw_arena(arena: Option<Res<Arena>>, mut gizmos: Gizmos) {
+    if let Some(arena) = arena {
+        gizmos.circle_2d(
+            Isometry2d::IDENTITY,
+            arena.radius,
+            Color::srgba(0.25, 0.45, 0.7, 0.35),
+        );
+    }
+}

@@ -1,0 +1,9 @@
+(
+    kind: "module",
+    id: "base.module.light_plating",
+    name: "Light Plating",
+    description: "A little more hull in exchange for a little more mass.",
+    size: small,
+    mass: 1.5,
+    effect: ( type: "armor", hull_bonus: 20.0 ),
+)

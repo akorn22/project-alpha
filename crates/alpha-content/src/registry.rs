@@ -1,0 +1,339 @@
+//! The content registry: every definition, resolved and looked up by typed ID.
+//!
+//! A [`ContentDb`] is built from the files of all enabled mods (see
+//! [`crate::mods`]) and is immutable while the game runs. It also resolves a
+//! [`ShipSpawn`] into a [`ShipBuild`], which is what the game actually spawns:
+//! the hull plus everything its modules add.
+//!
+//! Duplicate IDs are possible when a mod overrides base content; the loader
+//! reports a warning and the later mod wins. The registry remembers where each
+//! definition came from so those warnings can name the file.
+
+use crate::defs::*;
+use crate::id::{FactionId, ModId, ModuleId, ScenarioId, ShipId, WeaponId};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+/// Where a definition came from. Derefs to the definition for convenience.
+#[derive(Debug, Clone)]
+pub struct Sourced<T> {
+    pub def: T,
+    pub mod_id: ModId,
+    pub path: PathBuf,
+}
+
+impl<T> std::ops::Deref for Sourced<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.def
+    }
+}
+
+/// A discovered mod package.
+#[derive(Debug, Clone)]
+pub struct ModInfo {
+    pub manifest: ModManifest,
+    pub dir: PathBuf,
+}
+
+impl ModInfo {
+    pub fn id(&self) -> &ModId {
+        &self.manifest.id
+    }
+}
+
+/// Every definition of a loaded content set.
+#[derive(Debug, Clone, Default)]
+pub struct ContentDb {
+    ships: BTreeMap<ShipId, Sourced<ShipDef>>,
+    weapons: BTreeMap<WeaponId, Sourced<WeaponDef>>,
+    modules: BTreeMap<ModuleId, Sourced<ModuleDef>>,
+    factions: BTreeMap<FactionId, Sourced<FactionDef>>,
+    scenarios: BTreeMap<ScenarioId, Sourced<ScenarioDef>>,
+    mods: Vec<ModInfo>,
+}
+
+impl ContentDb {
+    pub(crate) fn new(mods: Vec<ModInfo>) -> Self {
+        Self {
+            mods,
+            ..Default::default()
+        }
+    }
+
+    /// Loaded mods in load order.
+    pub fn mods(&self) -> &[ModInfo] {
+        &self.mods
+    }
+
+    pub fn ship(&self, id: &ShipId) -> Option<&Sourced<ShipDef>> {
+        self.ships.get(id)
+    }
+
+    pub fn weapon(&self, id: &WeaponId) -> Option<&Sourced<WeaponDef>> {
+        self.weapons.get(id)
+    }
+
+    pub fn module(&self, id: &ModuleId) -> Option<&Sourced<ModuleDef>> {
+        self.modules.get(id)
+    }
+
+    pub fn faction(&self, id: &FactionId) -> Option<&Sourced<FactionDef>> {
+        self.factions.get(id)
+    }
+
+    pub fn scenario(&self, id: &ScenarioId) -> Option<&Sourced<ScenarioDef>> {
+        self.scenarios.get(id)
+    }
+
+    /// The scenario new games start with: the first one by ID.
+    pub fn default_scenario(&self) -> Option<&Sourced<ScenarioDef>> {
+        self.scenarios.values().next()
+    }
+
+    pub fn ships(&self) -> impl Iterator<Item = &Sourced<ShipDef>> {
+        self.ships.values()
+    }
+
+    pub fn weapons(&self) -> impl Iterator<Item = &Sourced<WeaponDef>> {
+        self.weapons.values()
+    }
+
+    pub fn modules(&self) -> impl Iterator<Item = &Sourced<ModuleDef>> {
+        self.modules.values()
+    }
+
+    pub fn factions(&self) -> impl Iterator<Item = &Sourced<FactionDef>> {
+        self.factions.values()
+    }
+
+    pub fn scenarios(&self) -> impl Iterator<Item = &Sourced<ScenarioDef>> {
+        self.scenarios.values()
+    }
+
+    /// Resolve a spawn into the numbers needed to simulate one ship.
+    pub fn build_ship(&self, spawn: &ShipSpawn) -> Result<ShipBuild, BuildError> {
+        let ship = self
+            .ship(&spawn.ship)
+            .ok_or_else(|| BuildError::UnknownShip {
+                ship: spawn.ship.clone(),
+            })?;
+
+        let mut build = ShipBuild {
+            ship: ship.id.clone(),
+            name: ship.name.clone(),
+            class: ship.class,
+            hull: ship.hull,
+            mass: ship.mass,
+            radius: ship.radius,
+            length: ship.length,
+            handling: ship.handling,
+            weapons: Vec::new(),
+            fitted: Vec::new(),
+            shield: 0.0,
+            shield_regen: 0.0,
+            sprite: ship.sprite.clone(),
+        };
+
+        for fitting in &spawn.loadout {
+            let mount = ship
+                .mounts
+                .iter()
+                .find(|mount| mount.id == fitting.mount)
+                .ok_or_else(|| BuildError::UnknownMount {
+                    ship: ship.id.clone(),
+                    mount: fitting.mount.clone(),
+                })?;
+            if build.fitted.iter().any(|f| f.mount.id == mount.id) {
+                return Err(BuildError::DuplicateMount {
+                    mount: mount.id.clone(),
+                });
+            }
+
+            let module = self
+                .module(&fitting.module)
+                .ok_or_else(|| BuildError::UnknownModule {
+                    module: fitting.module.clone(),
+                })?;
+
+            if mount.kind != module.effect.mount_kind() {
+                return Err(BuildError::WrongKind {
+                    ship: ship.id.clone(),
+                    mount: mount.id.clone(),
+                    mount_kind: mount.kind,
+                    module: module.id.clone(),
+                    module_kind: module.effect.mount_kind(),
+                });
+            }
+            if !mount.size.fits(module.size) {
+                return Err(BuildError::TooBig {
+                    mount: mount.id.clone(),
+                    mount_size: mount.size,
+                    module: module.id.clone(),
+                    module_size: module.size,
+                });
+            }
+
+            build.mass += module.mass;
+            match &module.effect {
+                ModuleKind::Weapon { weapon } => {
+                    let weapon_def =
+                        self.weapon(weapon)
+                            .ok_or_else(|| BuildError::UnknownWeapon {
+                                module: module.id.clone(),
+                                weapon: weapon.clone(),
+                            })?;
+                    build.weapons.push(FittedWeapon {
+                        mount: mount.clone(),
+                        weapon: weapon_def.def.clone(),
+                    });
+                }
+                ModuleKind::Armor { hull_bonus } => build.hull += hull_bonus,
+                ModuleKind::Shield { capacity, regen } => {
+                    build.shield += capacity;
+                    build.shield_regen += regen;
+                }
+                ModuleKind::Engine {
+                    thrust_bonus,
+                    torque_bonus,
+                } => {
+                    build.handling.thrust += thrust_bonus;
+                    build.handling.torque += torque_bonus;
+                }
+                ModuleKind::Reactor { .. } | ModuleKind::Utility => {}
+            }
+
+            build.fitted.push(FittedModule {
+                mount: mount.clone(),
+                module: module.def.clone(),
+            });
+        }
+
+        Ok(build)
+    }
+
+    /// A faction colour, falling back to neutral grey for unaffiliated ships.
+    pub fn faction_color(&self, faction: Option<&FactionId>) -> [u8; 3] {
+        faction
+            .and_then(|id| self.faction(id))
+            .map(|faction| faction.color)
+            .unwrap_or(crate::defs::DEFAULT_FACTION_COLOR)
+    }
+
+    pub(crate) fn insert(
+        &mut self,
+        def: Definition,
+        mod_id: &ModId,
+        path: &std::path::Path,
+    ) -> Option<(DefinitionKey, ModId)> {
+        let key = def.key();
+        macro_rules! store {
+            ($map:expr, $def:expr) => {{
+                let id = $def.id.clone();
+                let sourced = Sourced {
+                    def: $def,
+                    mod_id: mod_id.clone(),
+                    path: path.to_path_buf(),
+                };
+                match $map.insert(id, sourced) {
+                    Some(old) => Some((key, old.mod_id)),
+                    None => None,
+                }
+            }};
+        }
+        match def {
+            Definition::Ship(def) => store!(self.ships, def),
+            Definition::Weapon(def) => store!(self.weapons, def),
+            Definition::Module(def) => store!(self.modules, def),
+            Definition::Faction(def) => store!(self.factions, def),
+            Definition::Scenario(def) => store!(self.scenarios, def),
+        }
+    }
+}
+
+/// A ship resolved from content: hull stats plus everything its modules add.
+#[derive(Debug, Clone)]
+pub struct ShipBuild {
+    pub ship: ShipId,
+    pub name: String,
+    pub class: ShipClass,
+    pub hull: f32,
+    pub mass: f32,
+    pub radius: f32,
+    pub length: f32,
+    pub handling: HandlingDef,
+    pub weapons: Vec<FittedWeapon>,
+    pub fitted: Vec<FittedModule>,
+    pub shield: f32,
+    pub shield_regen: f32,
+    pub sprite: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct FittedWeapon {
+    pub mount: MountDef,
+    pub weapon: WeaponDef,
+}
+
+#[derive(Debug, Clone)]
+pub struct FittedModule {
+    pub mount: MountDef,
+    pub module: ModuleDef,
+}
+
+/// A spawn that cannot be built from the loaded content.
+#[derive(Debug, Clone, thiserror::Error)]
+pub enum BuildError {
+    #[error("unknown ship `{ship}`")]
+    UnknownShip { ship: ShipId },
+    #[error("ship `{ship}` has no mount `{mount}`")]
+    UnknownMount { ship: ShipId, mount: String },
+    #[error("mount `{mount}` is fitted more than once")]
+    DuplicateMount { mount: String },
+    #[error("unknown module `{module}`")]
+    UnknownModule { module: ModuleId },
+    #[error("unknown weapon `{weapon}` (needed by module `{module}`)")]
+    UnknownWeapon { module: ModuleId, weapon: WeaponId },
+    #[error(
+        "ship `{ship}` mount `{mount}` is a {mount_kind} mount, but module `{module}` is a {module_kind} module"
+    )]
+    WrongKind {
+        ship: ShipId,
+        mount: String,
+        mount_kind: MountKind,
+        module: ModuleId,
+        module_kind: MountKind,
+    },
+    #[error("mount `{mount}` is {mount_size}, but module `{module}` is {module_size}")]
+    TooBig {
+        mount: String,
+        mount_size: MountSize,
+        module: ModuleId,
+        module_size: MountSize,
+    },
+}
+
+/// Counts for the start-up log and HUD.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ContentStats {
+    pub mods: usize,
+    pub ships: usize,
+    pub weapons: usize,
+    pub modules: usize,
+    pub factions: usize,
+    pub scenarios: usize,
+}
+
+impl ContentDb {
+    pub fn stats(&self) -> ContentStats {
+        ContentStats {
+            mods: self.mods.len(),
+            ships: self.ships.len(),
+            weapons: self.weapons.len(),
+            modules: self.modules.len(),
+            factions: self.factions.len(),
+            scenarios: self.scenarios.len(),
+        }
+    }
+}

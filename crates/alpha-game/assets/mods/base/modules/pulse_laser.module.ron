@@ -1,0 +1,9 @@
+(
+    kind: "module",
+    id: "base.module.pulse_laser",
+    name: "Pulse Laser",
+    description: "A single light pulse laser.",
+    size: small,
+    mass: 0.8,
+    effect: ( type: "weapon", weapon: "base.weapon.pulse_laser" ),
+)

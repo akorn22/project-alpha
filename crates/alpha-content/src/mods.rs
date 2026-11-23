@@ -1,0 +1,557 @@
+//! Loading mods from a directory.
+//!
+//! Layout of a mod directory:
+//!
+//! ```text
+//! assets/mods/base/
+//! ├── mod.ron            # ModManifest
+//! ├── ships/kestrel.ron  # one Definition per file
+//! ├── weapons/pulse.ron
+//! ├── modules/laser.ron
+//! ├── factions/freeholds.ron
+//! └── scenarios/skirmish.ron
+//! ```
+//!
+//! Subdirectories are free-form: every `.ron` file below the mod root (except
+//! `mod.ron` itself) is parsed, and files/directories starting with `_` are
+//! skipped so content can be parked without unloading it. Load order is a
+//! deterministic topological sort over `depends_on` / `load_after`, then by mod
+//! ID. Later mods override earlier definitions with the same ID (with a
+//! warning), which is how mods patch base content.
+//!
+//! Loading is synchronous and uses `std::fs`, so it works the same for the
+//! game, tests and a future headless server. It does not need Bevy. Asset
+//! hot-reload for mod files can be layered on later; the game reloads the whole
+//! content set with F5 today.
+
+use crate::CONTENT_API_VERSION;
+use crate::defs::{Definition, ModManifest};
+use crate::error::ContentError;
+use crate::id::ModId;
+use crate::registry::{ContentDb, ModInfo};
+use crate::validate;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+pub const MANIFEST_FILE: &str = "mod.ron";
+
+/// Result of one content load, successful or not.
+#[derive(Debug, Default)]
+pub struct LoadReport {
+    /// Everything that loaded. May be partial after errors.
+    pub db: ContentDb,
+    /// Enabled mods, in load order.
+    pub mods: Vec<ModInfo>,
+    pub errors: Vec<ContentError>,
+    pub warnings: Vec<ContentError>,
+}
+
+impl LoadReport {
+    pub fn has_errors(&self) -> bool {
+        !self.errors.is_empty()
+    }
+
+    /// One line for the start-up log.
+    pub fn summary(&self) -> String {
+        let stats = self.db.stats();
+        format!(
+            "{} mod(s): {} ships, {} weapons, {} modules, {} factions, {} scenario(s); {} error(s), {} warning(s)",
+            stats.mods,
+            stats.ships,
+            stats.weapons,
+            stats.modules,
+            stats.factions,
+            stats.scenarios,
+            self.errors.len(),
+            self.warnings.len(),
+        )
+    }
+}
+
+/// Discover and load every enabled mod below `root`.
+///
+/// A missing `root` is an error, but an empty one is fine (the game then has no
+/// content to run and says so).
+pub fn load_mods(root: &Path) -> LoadReport {
+    let mut report = LoadReport::default();
+    let (mut mods, mut errors, mut warnings) = discover(root);
+    report.errors.append(&mut errors);
+    report.warnings.append(&mut warnings);
+
+    let (order, mut sort_errors) = load_order(&mods);
+    report.errors.append(&mut sort_errors);
+
+    // Keep the reported mod list in the same order the content was loaded.
+    let by_id: BTreeMap<ModId, ModInfo> = mods.drain(..).map(|m| (m.id().clone(), m)).collect();
+    let ordered_mods: Vec<ModInfo> = order
+        .iter()
+        .filter_map(|id| by_id.get(id).cloned())
+        .collect();
+
+    let mut db = ContentDb::new(ordered_mods.clone());
+    for info in &ordered_mods {
+        load_mod_content(&mut db, info, &mut report);
+    }
+
+    if db.mods().is_empty() {
+        report.errors.push(ContentError::general(format!(
+            "no enabled mods found in `{}`",
+            root.display()
+        )));
+    }
+
+    let validation = validate::validate(&db);
+    for problem in validation {
+        if matches!(
+            problem,
+            ContentError::UnprefixedId { .. } | ContentError::Override { .. }
+        ) {
+            report.warnings.push(problem);
+        } else {
+            report.errors.push(problem);
+        }
+    }
+
+    report.mods = ordered_mods;
+    report.db = db;
+    report
+}
+
+/// Find mod directories below `root` and parse their manifests.
+fn discover(root: &Path) -> (Vec<ModInfo>, Vec<ContentError>, Vec<ContentError>) {
+    let mut mods = Vec::new();
+    let mut errors = Vec::new();
+    let mut warnings = Vec::new();
+
+    let entries = match fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(source) => {
+            errors.push(ContentError::Io {
+                path: root.to_path_buf(),
+                source,
+            });
+            return (mods, errors, warnings);
+        }
+    };
+
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for entry in entries {
+        match entry {
+            Ok(entry) if entry.path().is_dir() => dirs.push(entry.path()),
+            Ok(_) => {}
+            Err(source) => errors.push(ContentError::Io {
+                path: root.to_path_buf(),
+                source,
+            }),
+        }
+    }
+    dirs.sort();
+
+    for dir in dirs {
+        let manifest_path = dir.join(MANIFEST_FILE);
+        if !manifest_path.is_file() {
+            warnings.push(ContentError::general(format!(
+                "{}: directory has no {MANIFEST_FILE}, skipping it",
+                dir.display()
+            )));
+            continue;
+        }
+        let text = match fs::read_to_string(&manifest_path) {
+            Ok(text) => text,
+            Err(source) => {
+                errors.push(ContentError::Io {
+                    path: manifest_path,
+                    source,
+                });
+                continue;
+            }
+        };
+        let manifest: ModManifest = match ron::from_str(&text) {
+            Ok(manifest) => manifest,
+            Err(source) => {
+                errors.push(ContentError::Parse {
+                    path: manifest_path,
+                    source,
+                });
+                continue;
+            }
+        };
+
+        if manifest.api_version > CONTENT_API_VERSION {
+            errors.push(ContentError::ApiVersion {
+                mod_id: manifest.id.clone(),
+                found: manifest.api_version,
+                supported: CONTENT_API_VERSION,
+            });
+        }
+        if manifest.version.trim().is_empty() {
+            warnings.push(ContentError::Manifest {
+                path: manifest_path.clone(),
+                message: "no version given; setting one helps players report bugs".into(),
+            });
+        }
+
+        if !manifest.enabled {
+            warnings.push(ContentError::general(format!(
+                "mod `{}` is disabled in its manifest, skipping it",
+                manifest.id
+            )));
+            continue;
+        }
+
+        mods.push(ModInfo { manifest, dir });
+    }
+
+    (mods, errors, warnings)
+}
+
+/// Topologically sort the mods, deterministically.
+fn load_order(mods: &[ModInfo]) -> (Vec<ModId>, Vec<ContentError>) {
+    let mut errors = Vec::new();
+    let present: BTreeSet<ModId> = mods.iter().map(|m| m.id().clone()).collect();
+
+    // id -> set of mods that must load before it
+    let mut pending: BTreeMap<ModId, BTreeSet<ModId>> = BTreeMap::new();
+    for info in mods {
+        let mut deps = BTreeSet::new();
+        for dep in &info.manifest.depends_on {
+            if present.contains(dep) {
+                deps.insert(dep.clone());
+            } else {
+                errors.push(ContentError::MissingDependency {
+                    mod_id: info.id().clone(),
+                    missing: dep.clone(),
+                });
+            }
+        }
+        for dep in &info.manifest.load_after {
+            if present.contains(dep) {
+                deps.insert(dep.clone());
+            }
+        }
+        pending.insert(info.id().clone(), deps);
+    }
+
+    let mut order = Vec::with_capacity(mods.len());
+    loop {
+        let ready: Vec<ModId> = pending
+            .iter()
+            .filter(|(_, deps)| deps.is_empty())
+            .map(|(id, _)| id.clone())
+            .collect();
+        if ready.is_empty() {
+            break;
+        }
+        for id in ready {
+            pending.remove(&id);
+            for deps in pending.values_mut() {
+                deps.remove(&id);
+            }
+            order.push(id);
+        }
+    }
+
+    if !pending.is_empty() {
+        let mods: Vec<ModId> = pending.keys().cloned().collect();
+        errors.push(ContentError::DependencyCycle { mods: mods.clone() });
+        // Still load the rest, in a stable order, so a cycle does not hide
+        // unrelated content. The error above makes the problem visible.
+        order.extend(mods);
+    }
+
+    (order, errors)
+}
+
+fn load_mod_content(db: &mut ContentDb, info: &ModInfo, report: &mut LoadReport) {
+    let mut files = Vec::new();
+    if let Err(source) = collect_ron_files(&info.dir, &mut files) {
+        report.errors.push(ContentError::Io {
+            path: info.dir.clone(),
+            source,
+        });
+        return;
+    }
+    files.sort();
+
+    let mod_id = info.id().clone();
+    for path in files {
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(source) => {
+                report.errors.push(ContentError::Io { path, source });
+                continue;
+            }
+        };
+        let def: Definition = match ron::from_str(&text) {
+            Ok(def) => def,
+            Err(source) => {
+                report.errors.push(ContentError::Parse { path, source });
+                continue;
+            }
+        };
+        if let Some((key, previous)) = db.insert(def, &mod_id, &path) {
+            report.warnings.push(ContentError::Override {
+                path,
+                key,
+                previous,
+                current: mod_id.clone(),
+            });
+        }
+    }
+}
+
+/// Recursively collect `.ron` content files, skipping the manifest, files and
+/// directories starting with `_`, and hidden directories.
+fn collect_ron_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with('.') {
+            continue;
+        }
+        if path.is_dir() {
+            if name.starts_with('_') {
+                continue;
+            }
+            collect_ron_files(&path, out)?;
+        } else if path.extension().and_then(|ext| ext.to_str()) == Some("ron")
+            && name != MANIFEST_FILE
+            && !name.starts_with('_')
+        {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+
+    fn scratch_dir(label: &str) -> PathBuf {
+        let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "alpha-content-test-{}-{label}-{unique}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write(path: &Path, text: &str) {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(path, text).unwrap();
+    }
+
+    const SHIP: &str = r#"(
+        kind: "ship", id: "test.ship.kestrel", name: "Kestrel",
+        hull: 90.0, radius: 7.0, length: 14.0,
+        handling: (thrust: 220.0, reverse_thrust: 90.0, strafe_thrust: 120.0,
+                   torque: 8.0, linear_drag: 0.5, angular_drag: 6.0, max_speed: 380.0),
+        mounts: [(id: "nose", offset: (8.0, 0.0), kind: weapon, size: small)],
+    )"#;
+
+    const WEAPON: &str = r#"(
+        kind: "weapon", id: "test.weapon.pulse", name: "Pulse",
+        damage: 6.0, cooldown: 0.15, projectile_speed: 700.0,
+    )"#;
+
+    const MODULE: &str = r#"(
+        kind: "module", id: "test.module.pulse", name: "Pulse",
+        size: small, effect: (type: "weapon", weapon: "test.weapon.pulse"),
+    )"#;
+
+    const SCENARIO: &str = r#"(
+        kind: "scenario", id: "test.scenario.skirmish", name: "Skirmish",
+        player: (ship: "test.ship.kestrel", loadout: [(mount: "nose", module: "test.module.pulse")]),
+        hostiles: [(ship: "test.ship.kestrel", position: (200.0, 0.0), ai: drift)],
+    )"#;
+
+    fn write_test_mod(root: &Path, id: &str, manifest_extra: &str) {
+        write(
+            &root.join(id).join("mod.ron"),
+            &format!("(id: \"{id}\", name: \"Test\", version: \"1.0.0\" {manifest_extra})"),
+        );
+        write(&root.join(id).join("ships/kestrel.ron"), SHIP);
+        write(&root.join(id).join("weapons/pulse.ron"), WEAPON);
+        write(&root.join(id).join("modules/pulse.ron"), MODULE);
+        write(&root.join(id).join("scenarios/skirmish.ron"), SCENARIO);
+    }
+
+    #[test]
+    fn loads_a_valid_mod() {
+        let root = scratch_dir("valid");
+        write_test_mod(&root, "test", "");
+
+        let report = load_mods(&root);
+        assert!(
+            report.errors.is_empty(),
+            "unexpected errors: {:#?}",
+            report.errors
+        );
+        assert_eq!(report.db.ships().count(), 1);
+        assert_eq!(report.db.weapons().count(), 1);
+        assert_eq!(report.db.modules().count(), 1);
+        assert_eq!(report.db.scenarios().count(), 1);
+
+        let scenario = report.db.default_scenario().expect("scenario");
+        let build = report.db.build_ship(&scenario.player).expect("build");
+        assert_eq!(build.weapons.len(), 1);
+        assert_eq!(build.hull, 90.0);
+        assert_eq!(build.ship.as_str(), "test.ship.kestrel");
+    }
+
+    #[test]
+    fn a_bad_file_does_not_stop_the_others() {
+        let root = scratch_dir("badfile");
+        write_test_mod(&root, "test", "");
+        write(&root.join("test/ships/broken.ron"), "(kind: \"ship\", id: ");
+
+        let report = load_mods(&root);
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|e| matches!(e, ContentError::Parse { .. }))
+        );
+        assert_eq!(report.db.ships().count(), 1);
+    }
+
+    #[test]
+    fn mods_load_in_dependency_order_and_overrides_win() {
+        let root = scratch_dir("order");
+        write_test_mod(&root, "test", "");
+        // A second mod that depends on test and replaces the weapon.
+        write(
+            &root.join("patch/mod.ron"),
+            r#"(id: "patch", name: "Patch", version: "1.0.0", depends_on: ["test"])"#,
+        );
+        write(
+            &root.join("patch/weapons/pulse.ron"),
+            r#"(
+                kind: "weapon", id: "test.weapon.pulse", name: "Pulse Mk2",
+                damage: 9.0, cooldown: 0.1, projectile_speed: 900.0,
+            )"#,
+        );
+
+        let report = load_mods(&root);
+        assert!(report.errors.is_empty(), "{:#?}", report.errors);
+        assert_eq!(
+            report
+                .mods
+                .iter()
+                .map(|m| m.id().as_str())
+                .collect::<Vec<_>>(),
+            vec!["test", "patch"]
+        );
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|w| matches!(w, ContentError::Override { .. })),
+            "{:#?}",
+            report.warnings
+        );
+        assert_eq!(
+            report
+                .db
+                .weapon(&"test.weapon.pulse".parse().unwrap())
+                .unwrap()
+                .name,
+            "Pulse Mk2"
+        );
+    }
+
+    #[test]
+    fn missing_dependencies_are_reported() {
+        let root = scratch_dir("missing-dep");
+        write(
+            &root.join("lonely/mod.ron"),
+            r#"(id: "lonely", name: "Lonely", version: "1.0.0", depends_on: ["nope"])"#,
+        );
+        let report = load_mods(&root);
+        assert!(report.errors.iter().any(|e| matches!(
+            e,
+            ContentError::MissingDependency { missing, .. } if missing.as_str() == "nope"
+        )));
+    }
+
+    #[test]
+    fn dependency_cycles_are_reported() {
+        let root = scratch_dir("cycle");
+        write(
+            &root.join("a/mod.ron"),
+            r#"(id: "a", name: "A", version: "1", depends_on: ["b"])"#,
+        );
+        write(
+            &root.join("b/mod.ron"),
+            r#"(id: "b", name: "B", version: "1", depends_on: ["a"])"#,
+        );
+        let report = load_mods(&root);
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|e| matches!(e, ContentError::DependencyCycle { .. }))
+        );
+    }
+
+    #[test]
+    fn dependencies_with_a_newer_api_are_rejected() {
+        let root = scratch_dir("api");
+        write(
+            &root.join("future/mod.ron"),
+            &format!(
+                r#"(id: "future", name: "Future", version: "1", api_version: {})"#,
+                CONTENT_API_VERSION + 1
+            ),
+        );
+        let report = load_mods(&root);
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|e| matches!(e, ContentError::ApiVersion { .. }))
+        );
+    }
+
+    #[test]
+    fn underscore_files_are_skipped() {
+        let root = scratch_dir("disabled-content");
+        write_test_mod(&root, "test", "");
+        write(&root.join("test/ships/_wip.ron"), "not even valid ron");
+        let report = load_mods(&root);
+        assert!(report.errors.is_empty(), "{:#?}", report.errors);
+    }
+
+    #[test]
+    fn a_ship_with_a_bad_fitting_is_reported() {
+        let root = scratch_dir("bad-fitting");
+        write_test_mod(&root, "test", "");
+        write(
+            &root.join("test/scenarios/bad.ron"),
+            r#"(
+                kind: "scenario", id: "test.scenario.bad", name: "Bad",
+                player: (ship: "test.ship.kestrel", loadout: [(mount: "nose", module: "test.module.missing")]),
+            )"#,
+        );
+        let report = load_mods(&root);
+        assert!(
+            report.errors.iter().any(|e| matches!(
+                e,
+                ContentError::Invalid { message, .. } if message.contains("test.module.missing")
+            )),
+            "{:#?}",
+            report.errors
+        );
+    }
+}

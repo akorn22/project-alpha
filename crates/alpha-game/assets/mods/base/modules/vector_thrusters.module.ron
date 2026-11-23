@@ -1,0 +1,9 @@
+(
+    kind: "module",
+    id: "base.module.vector_thrusters",
+    name: "Vector Thrusters",
+    description: "Extra thrust and turn authority.",
+    size: small,
+    mass: 1.0,
+    effect: ( type: "engine", thrust_bonus: 35.0, torque_bonus: 1.2 ),
+)

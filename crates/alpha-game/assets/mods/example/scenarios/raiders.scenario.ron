@@ -1,0 +1,50 @@
+(
+    kind: "scenario",
+    id: "example.scenario.raiders",
+    name: "Raiders in the Dark",
+    description: "Three up-gunned raiders against the base Kestrel.",
+    arena_radius: 1500.0,
+    player: (
+        ship: "base.ship.kestrel",
+        faction: "base.faction.freeholds",
+        loadout: [
+            (mount: "nose", module: "base.module.pulse_laser"),
+            (mount: "left_wing", module: "base.module.pulse_laser"),
+            (mount: "right_wing", module: "base.module.pulse_laser"),
+            (mount: "engine", module: "base.module.vector_thrusters"),
+        ],
+    ),
+    hostiles: [
+        (
+            ship: "example.ship.raider",
+            faction: "base.faction.corsairs",
+            position: (420.0, 380.0),
+            heading: 3.14159,
+            ai: chase,
+            loadout: [
+                (mount: "nose", module: "base.module.pulse_laser"),
+                (mount: "left_wing", module: "base.module.pulse_laser"),
+            ],
+        ),
+        (
+            ship: "example.ship.raider",
+            faction: "base.faction.corsairs",
+            position: (420.0, -380.0),
+            heading: 3.14159,
+            ai: chase,
+            loadout: [
+                (mount: "nose", module: "base.module.pulse_laser"),
+            ],
+        ),
+        (
+            ship: "example.ship.raider",
+            faction: "base.faction.corsairs",
+            position: (650.0, 0.0),
+            heading: 3.14159,
+            ai: drift,
+            loadout: [
+                (mount: "nose", module: "base.module.pulse_laser"),
+            ],
+        ),
+    ],
+)

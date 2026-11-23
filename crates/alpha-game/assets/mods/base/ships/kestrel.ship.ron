@@ -1,0 +1,28 @@
+(
+    kind: "ship",
+    id: "base.ship.kestrel",
+    name: "Kestrel",
+    description: "A light interceptor: fast, agile, and thin-skinned.",
+    class: interceptor,
+    hull: 90.0,
+    mass: 9.0,
+    radius: 7.0,
+    length: 16.0,
+    handling: (
+        thrust: 260.0,
+        reverse_thrust: 110.0,
+        strafe_thrust: 150.0,
+        torque: 9.0,
+        linear_drag: 0.55,
+        angular_drag: 7.0,
+        max_speed: 420.0,
+        boost_multiplier: 1.6,
+    ),
+    mounts: [
+        (id: "nose", offset: (8.0, 0.0), size: small, kind: weapon),
+        (id: "left_wing", offset: (1.0, 5.5), size: small, kind: weapon),
+        (id: "right_wing", offset: (1.0, -5.5), size: small, kind: weapon),
+        (id: "plating", offset: (0.0, 0.0), size: small, kind: armor),
+        (id: "engine", offset: (-6.0, 0.0), size: small, kind: engine),
+    ],
+)

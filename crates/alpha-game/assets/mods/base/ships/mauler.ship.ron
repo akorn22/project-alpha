@@ -1,0 +1,27 @@
+(
+    kind: "ship",
+    id: "base.ship.mauler",
+    name: "Mauler",
+    description: "A pocket corvette built around a medium autocannon.",
+    class: corvette,
+    hull: 165.0,
+    mass: 24.0,
+    radius: 11.0,
+    length: 24.0,
+    handling: (
+        thrust: 170.0,
+        reverse_thrust: 80.0,
+        strafe_thrust: 80.0,
+        torque: 5.0,
+        linear_drag: 0.7,
+        angular_drag: 6.0,
+        max_speed: 300.0,
+        boost_multiplier: 1.35,
+    ),
+    mounts: [
+        (id: "nose", offset: (12.0, 0.0), size: medium, kind: weapon),
+        (id: "left_wing", offset: (4.0, 8.0), size: small, kind: weapon),
+        (id: "right_wing", offset: (4.0, -8.0), size: small, kind: weapon),
+        (id: "plating", offset: (0.0, 0.0), size: medium, kind: armor),
+    ],
+)

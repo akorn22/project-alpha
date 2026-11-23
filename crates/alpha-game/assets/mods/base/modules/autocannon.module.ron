@@ -1,0 +1,9 @@
+(
+    kind: "module",
+    id: "base.module.autocannon",
+    name: "Autocannon",
+    description: "A medium autocannon. Needs a medium weapon mount.",
+    size: medium,
+    mass: 3.0,
+    effect: ( type: "weapon", weapon: "base.weapon.autocannon" ),
+)

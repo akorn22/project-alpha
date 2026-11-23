@@ -1,0 +1,26 @@
+(
+    kind: "ship",
+    id: "example.ship.raider",
+    name: "Raider",
+    description: "A up-gunned Vulture variant from the example mod.",
+    class: fighter,
+    hull: 95.0,
+    mass: 9.5,
+    radius: 8.0,
+    length: 17.0,
+    handling: (
+        thrust: 235.0,
+        reverse_thrust: 100.0,
+        strafe_thrust: 130.0,
+        torque: 8.5,
+        linear_drag: 0.58,
+        angular_drag: 7.2,
+        max_speed: 395.0,
+        boost_multiplier: 1.55,
+    ),
+    mounts: [
+        (id: "nose", offset: (8.5, 0.0), size: small, kind: weapon),
+        (id: "left_wing", offset: (2.0, 6.0), size: small, kind: weapon),
+        (id: "plating", offset: (0.0, 0.0), size: small, kind: armor),
+    ],
+)

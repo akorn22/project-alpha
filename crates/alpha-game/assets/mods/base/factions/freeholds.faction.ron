@@ -1,0 +1,8 @@
+(
+    kind: "faction",
+    id: "base.faction.freeholds",
+    name: "Freeholds",
+    description: "The player's side: independent stations and their escorts.",
+    color: [90, 200, 255],
+    relation: friendly,
+)

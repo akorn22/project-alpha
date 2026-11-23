@@ -1,0 +1,25 @@
+(
+    kind: "ship",
+    id: "base.ship.vulture",
+    name: "Vulture",
+    description: "A cheap corsair fighter. Turns well, hits adequately.",
+    class: fighter,
+    hull: 70.0,
+    mass: 8.0,
+    radius: 7.5,
+    length: 15.0,
+    handling: (
+        thrust: 225.0,
+        reverse_thrust: 95.0,
+        strafe_thrust: 120.0,
+        torque: 8.0,
+        linear_drag: 0.6,
+        angular_drag: 7.5,
+        max_speed: 380.0,
+        boost_multiplier: 1.5,
+    ),
+    mounts: [
+        (id: "nose", offset: (7.5, 0.0), size: small, kind: weapon),
+        (id: "plating", offset: (0.0, 0.0), size: small, kind: armor),
+    ],
+)

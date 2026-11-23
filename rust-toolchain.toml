@@ -1,0 +1,6 @@
+# Read by the flake (rust-overlay) and by rustup, so both use the same
+# compiler. Pin an exact version; bump it together with `nix flake update`.
+[toolchain]
+channel = "1.99.1"
+profile = "minimal"
+components = ["rustfmt", "clippy", "rust-analyzer", "rust-src"]

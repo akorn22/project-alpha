@@ -1,0 +1,10 @@
+// The base content package. Everything the game ships with lives here; other
+// mods may add to it or override its definitions by reusing their IDs.
+(
+    id: "base",
+    name: "Project Alpha — Base Content",
+    description: "Core hulls, weapons, modules, factions and the first skirmish.",
+    version: "0.1.0",
+    api_version: 1,
+    authors: ["Project Alpha"],
+)

@@ -1,0 +1,9 @@
+# Build output
+/target
+
+# direnv / nix-direnv cache
+/.direnv
+
+# Local mods and saves
+/assets-mods-local/
+/saves/
