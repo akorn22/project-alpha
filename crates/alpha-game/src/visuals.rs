@@ -9,6 +9,7 @@ use crate::arena::Arena;
 use crate::combat::SimRng;
 use crate::fleet::Tactical;
 use crate::flight::PilotInput;
+use crate::ship::{PlayerShip, ShipBody, Team};
 use crate::state::AppState;
 
 const STARFIELD_SIZE: f32 = 2800.0;
@@ -21,7 +22,14 @@ impl Plugin for VisualsPlugin {
         app.add_systems(OnEnter(AppState::Combat), spawn_starfield)
             .add_systems(
                 Update,
-                (scroll_stars, update_particles, draw_arena, draw_reticle)
+                (
+                    scroll_stars,
+                    update_particles,
+                    draw_arena,
+                    draw_reticle,
+                    draw_player_marker,
+                    draw_tactical_contacts,
+                )
                     .run_if(in_state(AppState::Combat)),
             );
     }
@@ -124,6 +132,49 @@ fn update_particles(
         transform.translation += (particle.velocity * dt).extend(0.0);
         let alpha = (particle.ttl / particle.max_ttl).clamp(0.0, 1.0);
         sprite.color = particle.color.with_alpha(alpha);
+    }
+}
+
+/// Bigger contact rings in the tactical view, because hulls are only a few
+/// pixels at arena zoom.
+fn draw_tactical_contacts(
+    tactical: Res<Tactical>,
+    ships: Query<(&ShipBody, &Team), Without<PlayerShip>>,
+    mut gizmos: Gizmos,
+) {
+    if !tactical.active {
+        return;
+    }
+    for (body, team) in &ships {
+        let color = match team {
+            Team::Player => Color::srgba(0.4, 0.85, 1.0, 0.8),
+            Team::Hostile => Color::srgba(1.0, 0.4, 0.3, 0.8),
+        };
+        gizmos.circle_2d(body.state.pos, 64.0, color);
+        gizmos.cross_2d(body.state.pos, 18.0, color);
+    }
+}
+
+/// A thin ring around the ship the player is flying, so allies are easy to
+/// tell apart from the player in a fleet fight.
+fn draw_player_marker(
+    tactical: Res<Tactical>,
+    player: Query<&ShipBody, With<PlayerShip>>,
+    mut gizmos: Gizmos,
+) {
+    let Ok(body) = player.single() else {
+        return;
+    };
+    if tactical.active {
+        // At arena zoom the hull is tiny; mark the directly flown ship.
+        gizmos.circle_2d(body.state.pos, 72.0, Color::srgba(0.85, 0.98, 1.0, 0.9));
+        gizmos.cross_2d(body.state.pos, 22.0, Color::srgba(0.85, 0.98, 1.0, 0.9));
+    } else {
+        gizmos.circle_2d(
+            body.state.pos,
+            body.radius * 1.7,
+            Color::srgba(0.8, 0.95, 1.0, 0.6),
+        );
     }
 }
 

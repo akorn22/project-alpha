@@ -5,6 +5,6 @@
     description: "Extra thrust and turn authority.",
     size: small,
     tags: ["maneuver"],
-    mass: 1.0,
-    effect: ( type: "engine", thrust_bonus: 35.0, torque_bonus: 1.2 ),
+    mass: 1.5,
+    effect: ( type: "engine", thrust_bonus: 18.0, torque_bonus: 0.12 ),
 )

@@ -122,23 +122,23 @@ strings.
     name: "Falcon",
     description: "Optional text.",
     class: interceptor,          // interceptor | fighter | corvette | frigate | cruiser
-    hull: 100.0,                 // hull points before armour modules
-    mass: 9.0,                   // tons; modules add to it
-    radius: 7.0,                 // collision circle
-    length: 16.0,                // visual triangle length
+    hull: 120.0,                 // hull points before armour modules
+    mass: 24.0,                  // tons; modules add to it
+    radius: 16.0,                // collision circle
+    length: 56.0,                // visual triangle length
     handling: (
-        thrust: 260.0,           // forward acceleration
-        reverse_thrust: 110.0,
-        strafe_thrust: 150.0,
-        torque: 9.0,             // angular acceleration (rad/s²)
-        linear_drag: 0.55,       // 1/s
-        angular_drag: 7.0,       // 1/s
-        max_speed: 420.0,        // caps the forward velocity component
-        boost_multiplier: 1.6,   // thrust and speed cap while boosting
+        thrust: 85.0,            // forward acceleration (slow, heavy)
+        reverse_thrust: 40.0,
+        strafe_thrust: 60.0,
+        torque: 1.0,             // angular acceleration (rad/s²)
+        linear_drag: 0.20,       // 1/s; low = long coasting
+        angular_drag: 0.9,       // 1/s
+        max_speed: 280.0,        // caps the forward velocity component
+        boost_multiplier: 1.55,  // thrust and speed cap while boosting
     ),
     mounts: [
-        (id: "nose", offset: (8.0, 0.0), size: small, kind: weapon, accepts: ["laser"]),
-        (id: "left_wing", offset: (1.0, 5.5), angle: 0.0, size: small, kind: weapon),
+        (id: "nose", offset: (28.0, 0.0), size: small, kind: weapon, accepts: ["laser"]),
+        (id: "left_wing", offset: (4.0, 16.0), angle: 0.0, size: small, kind: weapon),
         (id: "plating", offset: (0.0, 0.0), size: medium, kind: armor),
     ],
     sprite: "sprites/falcon.png", // optional, reserved: not rendered yet
@@ -148,6 +148,16 @@ strings.
 Coordinates: +X is forward, +Y is up (Bevy 2D convention). `offset` is relative
 to the hull centre, in world units. `angle` is added to the hull heading when a
 weapon fires.
+
+**Scale conventions (current heavy tuning).** Hulls are about 50–80 units long;
+choose `radius` around 0.3 × `length` and place mount offsets inside the hull
+silhouette (nose near `length/2`, wings near the visual half-width). Speeds are
+200–280 u/s and drag is 0.20–0.25, so ships coast for several seconds; low
+torque (0.5–1.0) with angular drag around 0.75–0.9 makes turns take a second or
+two. Heavy hulls (corvettes) should sit at the low end of thrust/torque and the
+high end of mass and hull. Weapons in this scale use projectile speeds around
+450–650 u/s, lifetimes 2–3 s and projectile radii 4–6. These are starting
+points, not rules: copy a base hull and adjust from there.
 
 `mounts` fields:
 
@@ -167,12 +177,12 @@ weapon fires.
     kind: "weapon",
     id: "mymod.weapon.repeater",
     name: "Repeater",
-    damage: 6.0,
-    cooldown: 0.14,              // seconds between shots
-    projectile_speed: 720.0,
+    damage: 8.0,
+    cooldown: 0.22,              // seconds between shots
+    projectile_speed: 600.0,
     spread: 0.012,               // random cone half-angle, radians
-    projectile_lifetime: 1.6,    // seconds
-    projectile_radius: 2.5,
+    projectile_lifetime: 2.4,    // seconds
+    projectile_radius: 4.0,
     energy_cost: 0.0,            // reserved for the energy system
 )
 ```
@@ -185,7 +195,7 @@ weapon fires.
     id: "mymod.module.repeater",
     name: "Repeater",
     size: small,
-    mass: 0.8,
+    mass: 1.2,
     tags: ["laser", "energy"],   // matched against a mount's accepts list
     effect: ( type: "weapon", weapon: "mymod.weapon.repeater" ),
 )
@@ -272,7 +282,7 @@ uses team (player vs hostile) and colour.
         (
             ship: "base.ship.vulture",
             faction: "base.faction.corsairs",
-            position: (500.0, 0.0),
+            position: (470.0, 0.0),
             heading: 3.14159,
             ai: chase,           // chase | hold | drift
             loadout: [

@@ -13,11 +13,11 @@ use crate::ship::{AiPilot, Health, PlayerShip, ShipBody, ShipInfo, Team};
 use crate::state::{AppState, Paused};
 
 /// Kept in one place so the HUD and `docs/DESIGN.md` cannot drift apart too far.
-pub const HINTS: &str = "Mouse aim · W/S throttle · A/D strafe · Shift boost · LMB/Space fire\n\
-Tab tactical · Esc pause · R restart · F5 reload mods";
+pub const HINTS: &str = "Mouse aim | W/S throttle | A/D strafe | Shift boost | LMB/Space fire\n\
+Tab tactical | Esc pause | R restart | F5 reload mods";
 
-const TACTICAL_HELP: &str = "LMB attack target · RMB rally point\n\
-H hold · G engage nearest · Y retreat\n\
+const TACTICAL_HELP: &str = "LMB attack target | RMB rally point\n\
+H hold | G engage nearest | Y retreat\n\
 Tab / Esc close";
 
 pub struct HudPlugin;
@@ -49,6 +49,8 @@ struct HullFill;
 struct ContentText;
 #[derive(Component)]
 struct PauseOverlay;
+#[derive(Component)]
+struct HudBottom;
 #[derive(Component)]
 struct TacticalOverlay;
 #[derive(Component)]
@@ -114,13 +116,16 @@ fn setup_hud(mut commands: Commands) {
                 top.spawn((label("", 15.0, Color::srgb(0.85, 0.9, 0.95)), HullText));
             });
 
-            root.spawn(Node {
-                flex_direction: FlexDirection::Row,
-                justify_content: JustifyContent::SpaceBetween,
-                align_items: AlignItems::FlexEnd,
-                column_gap: px(16.0),
-                ..default()
-            })
+            root.spawn((
+                Node {
+                    flex_direction: FlexDirection::Row,
+                    justify_content: JustifyContent::SpaceBetween,
+                    align_items: AlignItems::FlexEnd,
+                    column_gap: px(16.0),
+                    ..default()
+                },
+                HudBottom,
+            ))
             .with_children(|bottom| {
                 bottom.spawn((label(HINTS, 14.0, Color::srgb(0.45, 0.55, 0.65)),));
                 bottom.spawn((label("", 13.0, Color::srgb(0.35, 0.45, 0.55)), ContentText));
@@ -164,19 +169,28 @@ fn setup_hud(mut commands: Commands) {
                     display: Display::None,
                     ..default()
                 },
-                BackgroundColor(Color::srgba(0.0, 0.02, 0.05, 0.28)),
+                BackgroundColor(Color::srgba(0.0, 0.02, 0.05, 0.55)),
                 TacticalOverlay,
             ))
             .with_children(|overlay| {
-                overlay.spawn((
-                    label("TACTICAL VIEW", 38.0, Color::srgb(0.6, 0.9, 1.0)),
-                    TextLayout::justify(Justify::Center),
-                ));
-                overlay.spawn((
-                    label("", 18.0, Color::srgb(0.8, 0.9, 1.0)),
-                    TextLayout::justify(Justify::Center),
-                    TacticalText,
-                ));
+                overlay
+                    .spawn(Node {
+                        flex_direction: FlexDirection::Column,
+                        align_items: AlignItems::Center,
+                        row_gap: px(6.0),
+                        ..default()
+                    })
+                    .with_children(|top| {
+                        top.spawn((
+                            label("TACTICAL VIEW", 38.0, Color::srgb(0.6, 0.9, 1.0)),
+                            TextLayout::justify(Justify::Center),
+                        ));
+                        top.spawn((
+                            label("", 18.0, Color::srgb(0.8, 0.9, 1.0)),
+                            TextLayout::justify(Justify::Center),
+                            TacticalText,
+                        ));
+                    });
                 overlay.spawn((
                     label(TACTICAL_HELP, 15.0, Color::srgb(0.55, 0.7, 0.8)),
                     TextLayout::justify(Justify::Center),
@@ -210,13 +224,13 @@ fn update_hud(
 
     for (mut text, title, speed, hull_text, content_text) in &mut texts {
         if title.is_some() {
-            text.0 = format!("{} — {}", scenario.to_uppercase(), info.name);
+            text.0 = format!("{} - {}", scenario.to_uppercase(), info.name);
         } else if speed.is_some() {
             text.0 = format!(
-                "{} · {:.0} u/s{}",
+                "{} | {:.0} u/s{}",
                 info.class,
                 body.state.speed(),
-                if body.control.boost { " · BOOST" } else { "" }
+                if body.control.boost { " | BOOST" } else { "" }
             );
         } else if hull_text.is_some() {
             text.0 = format!("HULL {:.0} / {:.0}", health.hull.current, health.hull.max);
@@ -225,7 +239,7 @@ fn update_hud(
         {
             let stats = content.db().stats();
             text.0 = format!(
-                "{} mod(s) · {} ships · {} scenarios",
+                "{} mod(s) | {} ships | {} scenarios",
                 stats.mods, stats.ships, stats.scenarios
             );
         }
@@ -251,18 +265,30 @@ fn update_tactical(
     tactical: Res<Tactical>,
     command: Res<FleetCommand>,
     allies: Query<(&Team, Option<&PlayerShip>), With<AiPilot>>,
-    mut overlay: Query<&mut Node, With<TacticalOverlay>>,
+    mut overlay: Query<&mut Node, (With<TacticalOverlay>, Without<HudBottom>)>,
+    mut bottom: Query<&mut Node, (With<HudBottom>, Without<TacticalOverlay>)>,
     mut text: Query<&mut Text, With<TacticalText>>,
 ) {
-    if let Ok(mut node) = overlay.single_mut() {
-        let display = if tactical.active {
-            Display::Flex
-        } else {
-            Display::None
-        };
-        if node.display != display {
-            node.display = display;
-        }
+    let overlay_display = if tactical.active {
+        Display::Flex
+    } else {
+        Display::None
+    };
+    if let Ok(mut node) = overlay.single_mut()
+        && node.display != overlay_display
+    {
+        node.display = overlay_display;
+    }
+    // The main HUD hints sit under the tactical help text; hide them.
+    let bottom_display = if tactical.active {
+        Display::None
+    } else {
+        Display::Flex
+    };
+    if let Ok(mut node) = bottom.single_mut()
+        && node.display != bottom_display
+    {
+        node.display = bottom_display;
     }
     if let Ok(mut text) = text.single_mut() {
         let order = command.order.label().to_uppercase();
@@ -270,7 +296,7 @@ fn update_tactical(
             .iter()
             .filter(|(team, player)| **team == Team::Player && player.is_none())
             .count();
-        text.0 = format!("ORDER: {order}   ·   ALLIES: {allies}");
+        text.0 = format!("ORDER: {order}   |   ALLIES: {allies}");
     }
 }
 
@@ -332,11 +358,11 @@ fn update_boot_status(
     if content.report.has_errors() {
         message.push_str("Content errors:\n");
         for error in content.report.errors.iter().take(8) {
-            message.push_str(&format!("• {error}\n"));
+            message.push_str(&format!("- {error}\n"));
         }
         if content.report.errors.len() > 8 {
             message.push_str(&format!(
-                "… and {} more (see the log)\n",
+                "... and {} more (see the log)\n",
                 content.report.errors.len() - 8
             ));
         }

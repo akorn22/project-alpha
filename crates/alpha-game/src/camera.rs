@@ -13,6 +13,10 @@ use crate::flight::PilotInput;
 use crate::ship::{PlayerShip, ShipBody};
 use crate::state::AppState;
 
+/// World units per pixel at rest. Bigger ships read better with a tighter
+/// camera; tactical view zooms out to the arena.
+const BASE_SCALE: f32 = 0.72;
+
 pub struct CameraPlugin;
 
 impl Plugin for CameraPlugin {
@@ -26,6 +30,10 @@ fn spawn_camera(mut commands: Commands) {
     commands.spawn((
         Name::new("camera"),
         Camera2d,
+        Projection::from(OrthographicProjection {
+            scale: BASE_SCALE,
+            ..OrthographicProjection::default_2d()
+        }),
         Transform::from_xyz(0.0, 0.0, 0.0),
     ));
 }
@@ -70,12 +78,12 @@ fn follow_camera(
         // edge of the screen is not a blind spot.
         let aim_offset = pilot
             .cursor
-            .map(|cursor| (cursor - position).clamp_length_max(160.0) * 0.18)
+            .map(|cursor| (cursor - position).clamp_length_max(220.0) * 0.18)
             .unwrap_or(Vec2::ZERO);
         let speed = (body.state.speed() / body.params.max_speed.max(1.0)).clamp(0.0, 1.0);
         (
-            position + body.state.vel * 0.22 + aim_offset,
-            1.0 + 0.18 * speed,
+            position + body.state.vel * 0.3 + aim_offset,
+            BASE_SCALE * (1.0 + 0.16 * speed),
             7.0,
             3.0,
         )

@@ -5,6 +5,6 @@
     description: "A medium autocannon. Needs a medium weapon mount.",
     size: medium,
     tags: ["kinetic"],
-    mass: 3.0,
+    mass: 4.5,
     effect: ( type: "weapon", weapon: "base.weapon.autocannon" ),
 )

@@ -293,3 +293,34 @@ immediately. The tactical view pauses the sim (via virtual time), so camera
 animation uses real time. The order model is intentionally small (`FleetOrder`)
 to extend later. Co-op/network input is unaffected and deferred; no per-player
 input routing is needed now.
+
+---
+
+## 0018 — Flight feel: heavy, momentum-first tuning
+
+**Context:** the first controllable build felt like *Asteroids*: tiny ships,
+near-instant acceleration and turning, high drag, a wide camera. The desired
+feel is slower, bigger and more sluggish, with pronounced inertia.
+
+**Decision:**
+
+* Increase hull sizes roughly 3–4× (interceptors ~56 world units long,
+  corvettes ~78) and zoom the camera in (`BASE_SCALE = 0.72` world units per
+  pixel, speed-based zoom-out).
+* Lower top speeds to 200–280 u/s and acceleration to 70–85 u/s².
+* Lower linear drag to 0.20–0.25 for long coasting, and lower torque to
+  0.55–1.0 with angular drag 0.75–0.9 so turns spool up over a second or two.
+* Aiming uses a PD controller (`alpha-sim::flight::aim_turn`, gain 5.0,
+  damping 2.5), so mouse input respects hull torque instead of rotating the
+  ship directly.
+* Slow projectiles and enlarge them (450–650 u/s, radius 4–6) so they read at
+  the new scale; scale scenarios and AI ranges to match.
+* Give the directly flown ship a ring and draw larger contact/order markers in
+  the tactical view.
+
+**Consequences:** combat reads as heavy and deliberate rather than twitchy.
+Momentum means overshoot and drift are normal, and the AI needs real braking
+(implemented in `pursue`/`goto`). All of this is data-driven: `handling` and
+weapon files are the first tuning surface, `camera.rs` scale second, controller
+gains last. If it overshoots the target feel, adjust drag/torque in small steps
+and keep the aim convergence test green.

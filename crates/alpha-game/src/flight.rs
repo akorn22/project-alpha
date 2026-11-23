@@ -60,9 +60,9 @@ impl Plugin for FlightPlugin {
 /// angular velocity. Tuned against the base hulls; keep this a controller
 /// constant, not hull data, so all ships feel consistent.
 const AIM_TURN_GAIN: f32 = 5.0;
-const AIM_TURN_DAMPING: f32 = 0.45;
+const AIM_TURN_DAMPING: f32 = 2.5;
 /// Inside this distance the cursor is too close to define a heading.
-const AIM_DEADZONE: f32 = 8.0;
+const AIM_DEADZONE: f32 = 24.0;
 
 #[derive(Resource, Default, Debug)]
 pub struct PilotInput {
@@ -119,16 +119,12 @@ fn read_pilot_input(
     pilot.cursor = cursor;
 
     if let Some(cursor) = cursor {
-        if let Ok(body) = player.single() {
-            let delta = cursor - body.state.pos;
-            if delta.length() > AIM_DEADZONE {
-                // PD steering: proportional to the aim error, damped by the
-                // ship's current angular velocity so it does not oscillate.
-                let error = angle_difference(body.state.heading, delta.to_angle());
-                let turn = (error * AIM_TURN_GAIN - body.state.angular_vel * AIM_TURN_DAMPING)
-                    .clamp(-1.0, 1.0);
-                control.turn = if turn.abs() < 0.01 { 0.0 } else { turn };
-            }
+        if let Ok(body) = player.single()
+            && (cursor - body.state.pos).length() > AIM_DEADZONE
+        {
+            let turn =
+                alpha_sim::flight::aim_turn(&body.state, cursor, AIM_TURN_GAIN, AIM_TURN_DAMPING);
+            control.turn = if turn.abs() < 0.01 { 0.0 } else { turn };
         }
     } else {
         // No cursor (e.g. window lost focus): keep a keyboard turn fallback.

@@ -3,7 +3,7 @@
     id: "example.scenario.raiders",
     name: "Raiders in the Dark",
     description: "Three up-gunned raiders against the base Kestrel.",
-    arena_radius: 1500.0,
+    arena_radius: 1700.0,
     player: (
         ship: "base.ship.kestrel",
         faction: "base.faction.freeholds",
@@ -18,7 +18,7 @@
         (
             ship: "example.ship.raider",
             faction: "base.faction.corsairs",
-            position: (420.0, 380.0),
+            position: (450.0, 250.0),
             heading: 3.14159,
             ai: chase,
             loadout: [
@@ -29,7 +29,7 @@
         (
             ship: "example.ship.raider",
             faction: "base.faction.corsairs",
-            position: (420.0, -380.0),
+            position: (450.0, -250.0),
             heading: 3.14159,
             ai: chase,
             loadout: [

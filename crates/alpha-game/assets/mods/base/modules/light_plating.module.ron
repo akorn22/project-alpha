@@ -5,6 +5,6 @@
     description: "A little more hull in exchange for a little more mass.",
     size: small,
     tags: ["plating"],
-    mass: 1.5,
-    effect: ( type: "armor", hull_bonus: 20.0 ),
+    mass: 2.5,
+    effect: ( type: "armor", hull_bonus: 25.0 ),
 )

@@ -163,9 +163,12 @@ fn issue_orders(
 /// from every allied ship. Uses gizmos, so it works while paused.
 fn draw_orders(
     command: Res<FleetCommand>,
+    tactical: Res<Tactical>,
     ships: Query<(Entity, &ShipBody, &Team, Option<&PlayerShip>)>,
     mut gizmos: Gizmos,
 ) {
+    // Markers must stay readable when the camera is zoomed out to the arena.
+    let marker = if tactical.active { 3.0 } else { 1.0 };
     let allies: Vec<&ShipBody> = ships
         .iter()
         .filter(|(_, _, team, player)| **team == Team::Player && player.is_none())
@@ -179,16 +182,16 @@ fn draw_orders(
                 .find(|(entity, _, _, _)| *entity == target)
                 .map(|(_, body, _, _)| body.state.pos);
             if let Some(target) = target {
-                gizmos.circle_2d(target, 26.0, Color::srgba(1.0, 0.35, 0.25, 0.8));
-                gizmos.cross_2d(target, 10.0, Color::srgba(1.0, 0.55, 0.35, 0.8));
+                gizmos.circle_2d(target, 26.0 * marker, Color::srgba(1.0, 0.35, 0.25, 0.8));
+                gizmos.cross_2d(target, 10.0 * marker, Color::srgba(1.0, 0.55, 0.35, 0.8));
                 for ally in &allies {
                     gizmos.line_2d(ally.state.pos, target, Color::srgba(1.0, 0.35, 0.25, 0.12));
                 }
             }
         }
         FleetOrder::Rally(point) => {
-            gizmos.circle_2d(point, 20.0, Color::srgba(0.35, 0.85, 1.0, 0.85));
-            gizmos.cross_2d(point, 12.0, Color::srgba(0.35, 0.85, 1.0, 0.85));
+            gizmos.circle_2d(point, 20.0 * marker, Color::srgba(0.35, 0.85, 1.0, 0.85));
+            gizmos.cross_2d(point, 12.0 * marker, Color::srgba(0.35, 0.85, 1.0, 0.85));
             for ally in &allies {
                 gizmos.line_2d(ally.state.pos, point, Color::srgba(0.35, 0.85, 1.0, 0.12));
             }

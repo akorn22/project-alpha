@@ -3,7 +3,7 @@
     id: "base.scenario.skirmish",
     name: "Skirmish at the Belt",
     description: "One interceptor against a corsair patrol. Learn the handling.",
-    arena_radius: 1300.0,
+    arena_radius: 1600.0,
     player: (
         ship: "base.ship.kestrel",
         faction: "base.faction.freeholds",
@@ -21,7 +21,7 @@
         (
             ship: "base.ship.vulture",
             faction: "base.faction.freeholds",
-            position: (-260.0, 210.0),
+            position: (-300.0, 200.0),
             heading: 0.0,
             ai: chase,
             loadout: [
@@ -32,7 +32,7 @@
         (
             ship: "base.ship.vulture",
             faction: "base.faction.freeholds",
-            position: (-260.0, -210.0),
+            position: (-300.0, -200.0),
             heading: 0.0,
             ai: chase,
             loadout: [
@@ -44,7 +44,7 @@
         (
             ship: "base.ship.vulture",
             faction: "base.faction.corsairs",
-            position: (520.0, 320.0),
+            position: (470.0, 235.0),
             heading: 3.14159,
             ai: chase,
             loadout: [
@@ -55,7 +55,7 @@
         (
             ship: "base.ship.vulture",
             faction: "base.faction.corsairs",
-            position: (520.0, -320.0),
+            position: (470.0, -235.0),
             heading: 3.14159,
             ai: chase,
             loadout: [
@@ -65,7 +65,7 @@
         (
             ship: "base.ship.mauler",
             faction: "base.faction.corsairs",
-            position: (760.0, 0.0),
+            position: (680.0, 0.0),
             heading: 3.14159,
             ai: hold,
             loadout: [

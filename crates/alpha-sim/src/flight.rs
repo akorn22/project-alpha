@@ -113,6 +113,21 @@ impl ShipState {
     }
 }
 
+/// Turn input that aims a ship at a world point.
+///
+/// A PD controller: proportional to the heading error, damped by the current
+/// angular velocity. This is how mouse aiming works, and putting it here keeps
+/// the feel deterministic and unit-testable. `gain` and `damping` are input
+/// feel, not hull stats; hull torque still limits how fast the ship can turn.
+pub fn aim_turn(state: &ShipState, point: Vec2, gain: f32, damping: f32) -> f32 {
+    let delta = point - state.pos;
+    if delta.length_squared() < 1.0 {
+        return 0.0;
+    }
+    let error = crate::math::angle_difference(state.heading, delta.to_angle());
+    (error * gain - state.angular_vel * damping).clamp(-1.0, 1.0)
+}
+
 /// Advance a ship by one fixed tick.
 ///
 /// Semi-implicit Euler with drag applied as `1 / (1 + drag·dt)` instead of
@@ -158,6 +173,7 @@ pub fn step(state: &mut ShipState, input: ControlInput, params: &FlightParams, d
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::angle_difference;
     use std::f32::consts::FRAC_PI_2;
 
     const DT: f32 = 1.0 / 60.0;
@@ -280,6 +296,49 @@ mod tests {
         }
         // Heading 0 is +X, so "right" is -Y in Bevy's +Y-up space.
         assert!(state.vel.y < -1.0, "expected -Y, got {:?}", state.vel);
+    }
+
+    #[test]
+    fn mouse_aiming_converges_without_oscillating() {
+        // A heavy hull: slow torque, long angular spool, low linear drag.
+        let params = FlightParams {
+            thrust: 85.0,
+            reverse_thrust: 40.0,
+            strafe_thrust: 60.0,
+            torque: 1.0,
+            linear_drag: 0.20,
+            angular_drag: 0.9,
+            max_speed: 280.0,
+            boost_multiplier: 1.55,
+        };
+        let mut state = ship(0.0);
+        let target = Vec2::from_angle(1.0) * 250.0;
+        let mut max_error_after_settle: f32 = 0.0;
+        for tick in 0..60 * 6 {
+            let turn = aim_turn(&state, target, 5.0, 2.5);
+            step(
+                &mut state,
+                ControlInput {
+                    turn,
+                    ..Default::default()
+                },
+                &params,
+                DT,
+            );
+            if tick > 60 * 4 {
+                max_error_after_settle =
+                    max_error_after_settle.max(angle_difference(state.heading, 1.0).abs());
+            }
+        }
+        assert!(
+            max_error_after_settle < 0.05,
+            "aim did not settle, error {max_error_after_settle}"
+        );
+        assert!(
+            state.angular_vel.abs() < 0.1,
+            "ship still spinning at {} rad/s",
+            state.angular_vel
+        );
     }
 
     #[test]

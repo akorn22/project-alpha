@@ -23,16 +23,20 @@ pub struct AiParams {
     pub projectile_speed: f32,
     /// Turn input per radian of error.
     pub turn_gain: f32,
+    /// Counter-steering per rad/s of angular velocity, so heavy ships do not
+    /// oscillate around the target heading.
+    pub turn_damping: f32,
 }
 
 impl Default for AiParams {
     fn default() -> Self {
         Self {
-            engage_range: 260.0,
-            standoff: 90.0,
-            fire_cone: 0.18,
-            projectile_speed: 700.0,
-            turn_gain: 2.5,
+            engage_range: 520.0,
+            standoff: 220.0,
+            fire_cone: 0.22,
+            projectile_speed: 600.0,
+            turn_gain: 2.0,
+            turn_damping: 1.5,
         }
     }
 }
@@ -65,14 +69,15 @@ pub fn pursue(
     let turn = if error.abs() < 0.02 {
         0.0
     } else {
-        (error * params.turn_gain).clamp(-1.0, 1.0)
+        (error * params.turn_gain - state.angular_vel * params.turn_damping).clamp(-1.0, 1.0)
     };
+    // Heavy ships need real braking, not just a little reverse thrust.
     let throttle = if distance > params.engage_range {
         1.0
     } else if distance < params.standoff {
-        -0.4
+        -1.0
     } else {
-        0.2
+        0.0
     };
     let aligned = error.abs() < 0.35;
 
@@ -106,14 +111,14 @@ pub fn goto(state: &ShipState, point: Vec2, params: &AiParams) -> ControlInput {
     let turn = if error.abs() < 0.02 {
         0.0
     } else {
-        (error * params.turn_gain).clamp(-1.0, 1.0)
+        (error * params.turn_gain - state.angular_vel * params.turn_damping).clamp(-1.0, 1.0)
     };
-    let throttle = if distance > 120.0 {
+    let throttle = if distance > 160.0 {
         1.0
-    } else if distance > 30.0 {
-        0.35
+    } else if distance > 50.0 {
+        0.3
     } else {
-        -0.4
+        -1.0
     };
 
     ControlInput {
@@ -125,7 +130,7 @@ pub fn goto(state: &ShipState, point: Vec2, params: &AiParams) -> ControlInput {
 }
 
 /// Run away from a threat, boosting when possible.
-pub fn retreat(state: &ShipState, threat: Vec2, _params: &AiParams) -> ControlInput {
+pub fn retreat(state: &ShipState, threat: Vec2, params: &AiParams) -> ControlInput {
     let away = state.pos - threat;
     let desired = if away.length_squared() > 1.0 {
         away.to_angle()
@@ -136,7 +141,7 @@ pub fn retreat(state: &ShipState, threat: Vec2, _params: &AiParams) -> ControlIn
     let turn = if error.abs() < 0.02 {
         0.0
     } else {
-        (error * 2.5).clamp(-1.0, 1.0)
+        (error * params.turn_gain - state.angular_vel * params.turn_damping).clamp(-1.0, 1.0)
     };
     ControlInput {
         throttle: 1.0,
@@ -153,7 +158,7 @@ pub fn hold(state: &ShipState, target_pos: Vec2, params: &AiParams) -> AiControl
     let turn = if error.abs() < 0.02 {
         0.0
     } else {
-        (error * params.turn_gain).clamp(-1.0, 1.0)
+        (error * params.turn_gain - state.angular_vel * params.turn_damping).clamp(-1.0, 1.0)
     };
     let distance = (target_pos - state.pos).length();
     AiControl {

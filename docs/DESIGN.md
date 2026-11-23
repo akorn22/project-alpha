@@ -54,6 +54,14 @@ All of it runs at a fixed 60 Hz and is a pure function of
 `(state, control, params, dt)`. Tuning lives in data (`handling` in a ship
 definition), not in constants.
 
+The current tuning is deliberately **heavy**: hulls are roughly 50–80 world
+units long, top speeds are 200–280 u/s, linear drag is 0.20–0.25 (long
+coasting), and torque is low relative to angular drag (about 1–2 seconds to
+swing through a radian). Mouse aiming uses a PD controller in `alpha-sim` so
+turn rate still comes from hull torque. The goal is capital-ship-inertia rather
+than Asteroids twitch. Numbers are starting points; tune `handling` first,
+camera scale second, controller gains last.
+
 ### Weapons and damage
 
 * A weapon profile (`WeaponDef`) owns damage, cadence, projectile speed, spread,

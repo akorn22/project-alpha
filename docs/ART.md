@@ -40,8 +40,8 @@ the fallback if commissioning a hull per ship is too expensive.
 | View | top-down, orthographic |
 | Nose direction | +X (right), pivot at the hull's visual centre |
 | Format | PNG, RGBA, transparent background |
-| Size | 128×128 or 256×256 canvas; content roughly 80% of the canvas |
-| Scale | 1 sprite pixel ≈ 0.25 world units at scale 1; hull `length` sets final scale |
+| Size | 256×256 canvas; content roughly 85% of the canvas |
+| Scale | a 256 px sprite maps to a 50–80 world-unit hull; `length` sets final scale |
 | Palette | dark, low-saturation hulls with one bright faction-accent colour |
 | Tinting | sprites are drawn mostly greyscale/neutral so faction tint reads clearly |
 | Layers | `hull`, optional `accent` (tinted), `engine_glow`, `muzzle`; final art delivered layered (PSD/Krita) if possible |

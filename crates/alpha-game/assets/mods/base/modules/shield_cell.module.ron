@@ -6,5 +6,5 @@
     size: small,
     tags: ["shield"],
     mass: 1.2,
-    effect: ( type: "shield", capacity: 30.0, regen: 4.0 ),
+    effect: ( type: "shield", capacity: 40.0, regen: 5.0 ),
 )
