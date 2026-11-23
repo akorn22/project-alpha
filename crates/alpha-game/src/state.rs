@@ -17,6 +17,7 @@
 use bevy::prelude::*;
 
 use crate::fleet::Tactical;
+use crate::flight::AutoStabilize;
 
 #[derive(States, Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum AppState {
@@ -73,10 +74,16 @@ fn global_keys(
     state: Res<State<AppState>>,
     mut paused: ResMut<Paused>,
     mut tactical: ResMut<Tactical>,
+    mut assist: ResMut<AutoStabilize>,
     mut virtual_time: ResMut<Time<Virtual>>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     let combat = *state.get() == AppState::Combat;
+
+    if combat && keys.just_pressed(KeyCode::KeyZ) {
+        assist.0 = !assist.0;
+        info!(assist = assist.0, "linear stabilization toggled");
+    }
 
     // Tab opens the tactical view, which freezes the sim for planning.
     if combat && !paused.0 && keys.just_pressed(KeyCode::Tab) {

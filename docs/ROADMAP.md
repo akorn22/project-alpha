@@ -25,6 +25,8 @@ Goal: prove the flight and shooting loop is worth building on.
 * Data-driven hulls, weapons, modules, factions and scenarios.
 * Modules can be disabled/destroyed by fire; engines and weapons stop working.
 * Rectangular arena with a soft inward border push (no circular bounce).
+* Optional linear stabilization (toggle) plus primitive engine/plume/exhaust
+  visuals per fitted thruster.
 * **Separate mounts constrained by kind, size and fitting tags.**
 * Mod loader: manifests, dependency order, overrides, validation, reload (F5).
 * Registry resolves loadouts into effective stats, with file-specific errors.

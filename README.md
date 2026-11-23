@@ -10,8 +10,9 @@ deferred for now: single-player control and fleet command come first.
 **Current state:** a playable combat slice with direct flight and a first fleet
 command prototype. Aim with the mouse, strafe with WASD, fit engines/weapons into
 tag-constrained mounts, shoot corsairs, and open the Tab tactical view to order
-AI wingmen. Engines are individual thrusters mounted on the hull, modules take
-damage and can be disabled, and the arena is a soft-edged rectangle. All ships, weapons, modules, factions and scenarios are data files,
+AI wingmen. Engines are individual thrusters mounted on the hull, drawn as
+primitive engine blocks with exhaust particles; modules take damage and can be
+disabled, and the arena is a soft-edged rectangle. All ships, weapons, modules, factions and scenarios are data files,
 and mods load from a directory at start-up.
 
 **Target platform:** Linux (development and current testing). See
@@ -35,6 +36,7 @@ Without Nix you need Rust 1.99.1 (see `rust-toolchain.toml`) and Bevy's
 | `W` / `S` (or ↑ / ↓) | thrust forward / reverse |
 | `A` / `D` (or ← / →) | strafe left / right |
 | `Q` / `E` | optional keyboard turn override |
+| `Z` | toggle linear stabilization (auto-brake when not thrusting) |
 | `Shift` | boost |
 | left mouse / `Space` | fire |
 | `Tab` | tactical view: pause, zoom out, command allies |
@@ -44,6 +46,10 @@ Without Nix you need Rust 1.99.1 (see `rust-toolchain.toml`) and Bevy's
 
 In the tactical view: **left-click** an enemy to focus it, **right-click** to
 set a rally point, `H` hold, `G` engage nearest, `Y` retreat, `Tab`/`Esc` close.
+
+`Z` toggles linear stabilization (default on): when you are not pressing a
+translation control, the thrusters cancel your drift. Rotation stays manual —
+mouse aiming and momentum-based turning are unaffected.
 
 Mods live in `crates/alpha-game/assets/mods`. Point `ALPHA_MODS` at another
 directory to load from there. See [MODDING.md](docs/MODDING.md).

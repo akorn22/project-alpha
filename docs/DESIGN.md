@@ -146,6 +146,14 @@ fleets *before* an overworld. The intended control scheme:
   it actually rotates. `W/S` thrust and reverse, `A/D` strafe left/right,
   `Shift` boosts, left mouse or `Space` fires. `Q/E` is an optional keyboard
   turn override.
+* **Linear stabilization (`Z`, default on).** When no translation control is
+  pressed, the ship's main/retro/strafe thrusters automatically cancel its
+  velocity. Rotation is never auto-corrected: mouse aim and angular momentum
+  stay manual. Disabling it restores pure drift; losing engines weakens the
+  assist like any other thruster.
+* **Primitive engine readout.** Each fitted thruster draws a small engine block
+  and a plume, with exhaust particles scaled by the current thrust input. Idle
+  engines stay dim; destroyed engines disappear.
 * **`Tab` tactical view.** The game pauses and the camera fits the whole arena.
   From there the player commands AI wingmen: left-click an enemy to focus fire,
   right-click to set a rally point, `H` hold, `G` engage nearest, `Y` retreat.

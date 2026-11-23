@@ -357,3 +357,30 @@ of only hull points. Mods must provide engine modules/fittings for a ship to
 move. Tuning order: engine thrust/placement → mass/inertia → drag/angular drag →
 controller gains. Damage may need health/damage-fraction tuning if fights become
 too disabling-heavy.
+
+---
+
+## 0020 — Linear stabilization toggle and primitive engine effects
+
+**Context:** the thruster model made drift and inertia physical, but stopping
+precisely requires counter-thrust. The user wants an assist that zeroes velocity
+when no translation input is pressed, while keeping angular/mouse control
+manual. Thrusters also needed a readable visual.
+
+**Decision:**
+
+* Add `alpha-sim::flight::stabilize_linear`: projects the force needed to cancel
+  velocity onto the main/retro/strafe channels. It never fires turn thrusters.
+* `alpha-game::flight::AutoStabilize` defaults to on and is toggled with `Z`.
+  It only runs when throttle and strafe are both zero; turn input is untouched.
+  Default on because precision stopping is useful; `Z` restores pure drift.
+* Draw per-thruster engine blocks/plumes with gizmos and spawn exhaust particles
+  scaled by thrust, using a separate visual RNG (`FxRng`) so effects cannot
+  affect simulation determinism. Destroyed engines disappear from the effect.
+* HUD shows `STAB ON/OFF`; controls and architecture docs updated.
+
+**Consequences:** the player can choose between assisted stopping and pure
+momentum without changing angular handling. The assist is weaker if retro/strafe
+engines are destroyed (physical and intentional). Engine effects are primitive
+placeholders until sprites land. Emission rates and assist gains are tuning
+knobs, not data-driven yet.

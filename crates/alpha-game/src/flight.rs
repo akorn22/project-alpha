@@ -37,6 +37,7 @@ pub struct FlightPlugin;
 impl Plugin for FlightPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PilotInput>()
+            .init_resource::<AutoStabilize>()
             .add_systems(
                 RunFixedMainLoop,
                 read_pilot_input.before(RunFixedMainLoopSystems::BeforeFixedMainLoop),
@@ -62,6 +63,22 @@ const AIM_TURN_GAIN: f32 = 5.0;
 const AIM_TURN_DAMPING: f32 = 2.5;
 /// Inside this distance the cursor is too close to define a heading.
 const AIM_DEADZONE: f32 = 24.0;
+/// Linear flight assist: only velocity is cancelled; angular control stays
+/// fully manual.
+const STABILIZE: alpha_sim::flight::StabilizeConfig = alpha_sim::flight::StabilizeConfig {
+    linear_gain: 1.6,
+    deadzone: 0.5,
+};
+
+/// Toggle with `Z`. Default on: releasing W/A/S/D brings the ship to rest.
+#[derive(Resource, Debug, Clone, Copy)]
+pub struct AutoStabilize(pub bool);
+
+impl Default for AutoStabilize {
+    fn default() -> Self {
+        Self(true)
+    }
+}
 
 #[derive(Resource, Default, Debug)]
 pub struct PilotInput {
@@ -142,10 +159,19 @@ fn read_pilot_input(
 
 fn apply_player_input(
     pilot: Res<PilotInput>,
+    assist: Res<AutoStabilize>,
     mut player: Query<(&mut ShipBody, &mut FireRequest), With<PlayerShip>>,
 ) {
+    let translating = pilot.control.throttle != 0.0 || pilot.control.strafe != 0.0;
     for (mut body, mut fire) in &mut player {
         body.control = pilot.control;
+        if assist.0 && !translating {
+            // Cancel drift, but never touch turn: mouse aiming stays manual.
+            let correction =
+                alpha_sim::flight::stabilize_linear(&body.state, &body.params, &STABILIZE);
+            body.control.throttle = correction.throttle;
+            body.control.strafe = correction.strafe;
+        }
         fire.0 = pilot.fire;
     }
 }

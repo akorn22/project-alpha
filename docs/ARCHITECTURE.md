@@ -62,14 +62,14 @@ whole-set reload is easy to reason about.
 
 ```text
 Update
-  global keys (Tab/Esc/R/F5), tactical orders (only while Tab view is open),
-  HUD + overlays, camera follow or tactical framing, particles, starfield,
-  reticle
+  global keys (Z/Tab/Esc/R/F5), tactical orders (only while Tab view is open),
+  HUD + overlays, camera follow or tactical framing, engine blocks/plumes and
+  exhaust particles, debris, starfield, reticle
 
 RunFixedMainLoop
   BeforeFixedMainLoop: mouse/keyboard → PilotInput resource
   FixedUpdate (0..n times, 60 Hz):
-      apply player input
+      apply player input (optional linear stabilizer fills idle axes)
       select AI targets (FleetCommand for allies, nearest hostile for hostiles)
       apply AI input (flight orders, firing)
       step ships (sync thruster enable flags, flight forces/torque, soft border,
@@ -106,6 +106,18 @@ thruster, so a destroyed engine stops producing force the next tick. Firing only
 iterates operational weapon modules. Projectile hits find the module nearest the
 hull-local impact point and damage it alongside the hull; future reactor/shield
 systems can hang off the same module list.
+
+## Visual effects and the assist
+
+`flight::AutoStabilize` (default on, toggled with `Z`) only fills throttle/strafe
+when the player is not translating. It calls `alpha-sim::flight::stabilize_linear`,
+which projects the needed force onto the main/retro/strafe channels; it never
+emits a turn command, so mouse aiming and angular momentum remain manual.
+
+`visuals::draw_engine_fx` draws one primitive block per operational thruster and
+spawns exhaust particles proportional to the current input; destroyed engines
+vanish. This uses a **separate** `FxRng`, so visual randomness can never alter
+weapon spread/AI decisions in the deterministic simulation.
 
 ## Determinism rules
 
@@ -197,6 +209,8 @@ MODDING.md).
 | add a thruster role | content `EngineControl`, `alpha-sim::flight::ThrusterControl`, game conversion |
 | damage a new system type | content `ModuleKind`, `ship::ModuleRuntime`, `combat::step_bullets` |
 | add sprites | `ShipDef.sprite`, the planned mod asset source, `alpha-game::ship` |
+| add a flight assist | `alpha-sim::flight::stabilize_linear`, `alpha-game::flight::AutoStabilize` |
+| add engine effects | `alpha-game::visuals::draw_engine_fx` |
 | add a new gameplay rule | `alpha-sim` (pure), then a system in `alpha-game` |
 | add a component/system | the relevant `alpha-game` module, gated by `playing` |
 | add a HUD element | `alpha-game::hud` (marker component + spawn in `setup_hud`) |

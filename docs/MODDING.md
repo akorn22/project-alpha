@@ -244,6 +244,10 @@ An engine module:
 )
 ```
 
+Each fitted engine is also visualized automatically as a primitive engine
+block/plume, with exhaust particles scaled by the current input; there is no
+sprite to author for this yet.
+
 `engine.control` is the pilot input that fires it:
 
 | Control | Fires on | Typical placement |

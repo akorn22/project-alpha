@@ -1,16 +1,17 @@
-//! Things that make motion readable: a parallax starfield, the arena ring, and
-//! short-lived debris particles. All vector art, no textures yet.
+//! Things that make motion readable: a parallax starfield, the arena border,
+//! engine blocks and exhaust particles, and short-lived debris. All vector art,
+//! no textures yet.
 
 use alpha_sim::rng::Rng;
-use bevy::math::Isometry2d;
+use bevy::math::{Isometry2d, Rot2};
 use bevy::prelude::*;
 
 use crate::arena::Arena;
 use crate::combat::SimRng;
 use crate::fleet::Tactical;
 use crate::flight::PilotInput;
-use crate::ship::{PlayerShip, ShipBody, Team};
-use crate::state::AppState;
+use crate::ship::{PlayerShip, ShipBody, ShipSystems, Team};
+use crate::state::{AppState, playing};
 
 const STARFIELD_SIZE: f32 = 2800.0;
 const STAR_COUNT: usize = 220;
@@ -19,7 +20,8 @@ pub struct VisualsPlugin;
 
 impl Plugin for VisualsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(OnEnter(AppState::Combat), spawn_starfield)
+        app.init_resource::<FxRng>()
+            .add_systems(OnEnter(AppState::Combat), spawn_starfield)
             .add_systems(
                 Update,
                 (
@@ -31,7 +33,19 @@ impl Plugin for VisualsPlugin {
                     draw_tactical_contacts,
                 )
                     .run_if(in_state(AppState::Combat)),
-            );
+            )
+            .add_systems(Update, draw_engine_fx.run_if(playing));
+    }
+}
+
+/// Visual-only randomness. Kept separate from the simulation RNG so effects
+/// never change weapon spread or AI decisions.
+#[derive(Resource)]
+struct FxRng(Rng);
+
+impl Default for FxRng {
+    fn default() -> Self {
+        Self(Rng::new(0xF1EE_5EED))
     }
 }
 
@@ -114,6 +128,100 @@ pub fn spawn_burst(
             Sprite::from_color(color, Vec2::splat(rng.range(1.5, 4.0))),
             DespawnOnExit(AppState::Combat),
         ));
+    }
+}
+
+/// Primitive engine readout: a small outlined rectangle per thruster plus an
+/// exhaust plume and particles proportional to the current input. Main drives
+/// are big, manoeuvring thrusters are small; disabled engines disappear.
+fn draw_engine_fx(
+    mut commands: Commands,
+    time: Res<Time<Real>>,
+    mut fx: ResMut<FxRng>,
+    ships: Query<(&Transform, &ShipBody, &ShipSystems, &Team)>,
+    mut gizmos: Gizmos,
+) {
+    let dt = time.delta_secs();
+
+    for (transform, body, systems, team) in &ships {
+        let rotate = |local: Vec2| transform.rotation.mul_vec3(local.extend(0.0)).truncate();
+        let base = team.bullet_color();
+
+        for module in &systems.modules {
+            let Some(index) = module.thruster else {
+                continue;
+            };
+            if !module.operational {
+                continue;
+            }
+            let Some(thruster) = body.params.thrusters.get(index) else {
+                continue;
+            };
+            if !thruster.enabled {
+                continue;
+            }
+
+            let mut amount = thruster.control.amount(body.control);
+            if body.control.boost && thruster.control.fires_on_boost() {
+                amount *= body.params.boost_multiplier;
+            }
+            let amount = amount.clamp(0.0, 1.5);
+
+            let direction = rotate(thruster.direction).normalize_or_zero();
+            if direction.length_squared() < 0.5 {
+                continue;
+            }
+            let position = transform.translation.truncate() + rotate(thruster.offset);
+            let length = (thruster.thrust.sqrt() * 0.35).clamp(4.0, 18.0);
+            let width = (length * 0.45).clamp(2.0, 7.0);
+            let angle = direction.to_angle();
+
+            let block_color = if amount > 0.02 {
+                base.with_alpha((0.35 + 0.55 * amount.min(1.0)).min(0.95))
+            } else {
+                Color::srgba(0.3, 0.35, 0.42, 0.55)
+            };
+            gizmos.rect_2d(
+                Isometry2d::new(position - direction * (length * 0.5), Rot2::radians(angle)),
+                Vec2::new(length, width),
+                block_color,
+            );
+
+            if amount <= 0.02 {
+                continue;
+            }
+
+            let plume = length * (0.5 + 1.3 * amount.min(1.0));
+            let plume_center = position - direction * (length + plume * 0.5);
+            gizmos.rect_2d(
+                Isometry2d::new(plume_center, Rot2::radians(angle)),
+                Vec2::new(plume, width * 0.55),
+                base.with_alpha(0.08 + 0.25 * amount.min(1.0)),
+            );
+
+            let emission = (amount.min(1.0) * 28.0 * dt).clamp(0.0, 1.0);
+            if !fx.0.chance(emission) {
+                continue;
+            }
+            let tangent = direction.perp();
+            let velocity = -direction * fx.0.range(60.0, 190.0)
+                + tangent * fx.0.range(-28.0, 28.0)
+                + body.state.vel * 0.2;
+            let ttl = fx.0.range(0.10, 0.24);
+            let color = base.with_alpha(0.9);
+            commands.spawn((
+                Name::new("engine exhaust"),
+                Particle {
+                    velocity,
+                    ttl,
+                    max_ttl: ttl,
+                    color,
+                },
+                Transform::from_xyz(plume_center.x, plume_center.y, 3.0),
+                Sprite::from_color(color, Vec2::splat(fx.0.range(0.8, 2.2))),
+                DespawnOnExit(AppState::Combat),
+            ));
+        }
     }
 }
 

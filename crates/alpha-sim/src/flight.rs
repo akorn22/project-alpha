@@ -167,6 +167,91 @@ impl ShipState {
     }
 }
 
+/// Settings for the optional linear flight assist.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StabilizeConfig {
+    /// How aggressively to cancel velocity, in 1/s.
+    pub linear_gain: f32,
+    /// Speeds below this are considered stopped.
+    pub deadzone: f32,
+}
+
+impl Default for StabilizeConfig {
+    fn default() -> Self {
+        Self {
+            linear_gain: 1.6,
+            deadzone: 0.5,
+        }
+    }
+}
+
+/// Thrust inputs that cancel the ship's current velocity, for use when the
+/// pilot is not pressing a translation control.
+///
+/// This deliberately ignores angular motion: the mouse/turn channel stays
+/// fully manual. It only fires main/retro/strafe channels; turn thrusters are
+/// not used, so aiming does not get overridden.
+pub fn stabilize_linear(
+    state: &ShipState,
+    params: &FlightParams,
+    config: &StabilizeConfig,
+) -> ControlInput {
+    let mut input = ControlInput::default();
+    if state.speed() <= config.deadzone {
+        return input;
+    }
+
+    let desired_world = -state.vel * params.mass * config.linear_gain;
+    let desired_local = desired_world.rotate(Vec2::from_angle(-state.heading));
+
+    // Total available force per translation channel, in hull-local space.
+    let mut main = Vec2::ZERO;
+    let mut retro = Vec2::ZERO;
+    let mut strafe_left = Vec2::ZERO;
+    let mut strafe_right = Vec2::ZERO;
+    for thruster in &params.thrusters {
+        if !thruster.enabled {
+            continue;
+        }
+        let force = thruster.direction * thruster.thrust;
+        match thruster.control {
+            ThrusterControl::Main => main += force,
+            ThrusterControl::Retro => retro += force,
+            ThrusterControl::StrafeLeft => strafe_left += force,
+            ThrusterControl::StrafeRight => strafe_right += force,
+            ThrusterControl::TurnLeft | ThrusterControl::TurnRight => {}
+        }
+    }
+
+    let project = |force: Vec2| {
+        if force.length_squared() > 1e-6 {
+            (desired_local.dot(force) / force.length_squared()).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    };
+
+    let main_amount = project(main);
+    let retro_amount = project(retro);
+    if main_amount >= retro_amount {
+        input.throttle = main_amount;
+    } else {
+        input.throttle = -retro_amount;
+    }
+
+    let left_amount = project(strafe_left);
+    let right_amount = project(strafe_right);
+    if left_amount >= right_amount {
+        // Strafe is positive to the right, so a left-channel correction is
+        // negative input.
+        input.strafe = -left_amount;
+    } else {
+        input.strafe = right_amount;
+    }
+
+    input
+}
+
 /// Turn input that aims a ship at a world point.
 ///
 /// A PD controller: proportional to the heading error, damped by the current
@@ -520,6 +605,41 @@ mod tests {
             max_error_after_settle < 0.08,
             "aim did not settle, error {max_error_after_settle}"
         );
+    }
+
+    #[test]
+    fn stabilizer_cancels_velocity_but_leaves_rotation_alone() {
+        let mut params = heavy_params();
+        // Remove angular drag so we can assert rotation is untouched.
+        params.angular_drag = 0.0;
+        let config = StabilizeConfig::default();
+        let mut state = ship(0.0);
+        state.vel = Vec2::new(120.0, -80.0);
+        state.angular_vel = 1.0;
+
+        let first = stabilize_linear(&state, &params, &config);
+        assert_eq!(first.turn, 0.0, "stabilizer must not touch turn");
+
+        for _ in 0..60 * 5 {
+            let input = stabilize_linear(&state, &params, &config);
+            step(&mut state, input, &params, DT);
+        }
+        assert!(state.speed() < 1.0, "speed {}", state.speed());
+        assert!(
+            (state.angular_vel - 1.0).abs() < 1e-4,
+            "rotation changed: {}",
+            state.angular_vel
+        );
+    }
+
+    #[test]
+    fn stabilizer_does_nothing_below_its_deadzone() {
+        let params = heavy_params();
+        let config = StabilizeConfig::default();
+        let mut state = ship(0.0);
+        state.vel = Vec2::new(config.deadzone * 0.5, 0.0);
+        let input = stabilize_linear(&state, &params, &config);
+        assert!(input.is_idle());
     }
 
     #[test]

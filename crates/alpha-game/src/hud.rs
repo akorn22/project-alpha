@@ -9,12 +9,13 @@ use bevy::text::FontSize;
 
 use crate::content::GameContent;
 use crate::fleet::{FleetCommand, Tactical};
+use crate::flight::AutoStabilize;
 use crate::ship::{AiPilot, Health, PlayerShip, ShipBody, ShipInfo, ShipSystems, Team};
 use crate::state::{AppState, Paused};
 
 /// Kept in one place so the HUD and `docs/DESIGN.md` cannot drift apart too far.
 pub const HINTS: &str = "Mouse aim | W/S throttle | A/D strafe | Shift boost | LMB/Space fire\n\
-Tab tactical | Esc pause | R restart | F5 reload mods";
+Z stabilize | Tab tactical | Esc pause | R restart | F5 reload mods";
 
 const TACTICAL_HELP: &str = "LMB attack target | RMB rally point\n\
 H hold | G engage nearest | Y retreat\n\
@@ -205,6 +206,7 @@ fn setup_hud(mut commands: Commands) {
 #[allow(clippy::type_complexity)]
 fn update_hud(
     content: Option<Res<GameContent>>,
+    assist: Res<AutoStabilize>,
     player: Query<(&ShipBody, &Health, &ShipInfo, &ShipSystems), With<PlayerShip>>,
     mut texts: Query<(
         &mut Text,
@@ -231,10 +233,10 @@ fn update_hud(
             text.0 = format!("{} - {}", scenario.to_uppercase(), info.name);
         } else if speed.is_some() {
             text.0 = format!(
-                "{} | {:.0} u/s{}",
+                "{} | {:.0} u/s | STAB {}",
                 info.class,
                 body.state.speed(),
-                if body.control.boost { " | BOOST" } else { "" }
+                if assist.0 { "ON" } else { "OFF" }
             );
         } else if hull_text.is_some() {
             text.0 = format!("HULL {:.0} / {:.0}", health.hull.current, health.hull.max);
