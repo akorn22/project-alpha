@@ -563,29 +563,39 @@ fn draw_scene(
     );
 }
 
+#[allow(clippy::cast_possible_truncation)]
 fn draw_grid(view: &HangarView, gizmos: &mut Gizmos) {
-    let start = (view.center - Vec2::splat(GRID_HALF_EXTENT)) / GRID_STEP;
-    let start = Vec2::new(start.x.floor(), start.y.floor()) * GRID_STEP;
+    let first = (view.center - Vec2::splat(GRID_HALF_EXTENT)) / GRID_STEP;
+    let start = Vec2::new(first.x.floor(), first.y.floor()) * GRID_STEP;
+    let first_x = first.x.floor() as i64;
+    let first_y = first.y.floor() as i64;
+
     for index in 0..=GRID_LINES {
         let offset = f32::from(index) * GRID_STEP;
-        let major = index % 5 == 0;
-        let color = if major {
-            Color::srgba(0.16, 0.28, 0.42, 0.28)
-        } else {
-            Color::srgba(0.12, 0.2, 0.3, 0.12)
-        };
         let x = start.x + offset;
         let y = start.y + offset;
+        // Highlight absolute world lines, not loop indices: otherwise the
+        // major/minor pattern slides and shimmers while panning.
+        let x_major = (first_x + i64::from(index)).rem_euclid(5) == 0;
+        let y_major = (first_y + i64::from(index)).rem_euclid(5) == 0;
         gizmos.line_2d(
             Vec2::new(x, start.y),
             Vec2::new(x, start.y + GRID_HALF_EXTENT * 2.0),
-            color,
+            grid_color(x_major),
         );
         gizmos.line_2d(
             Vec2::new(start.x, y),
             Vec2::new(start.x + GRID_HALF_EXTENT * 2.0, y),
-            color,
+            grid_color(y_major),
         );
+    }
+}
+
+fn grid_color(major: bool) -> Color {
+    if major {
+        Color::srgba(0.16, 0.28, 0.42, 0.28)
+    } else {
+        Color::srgba(0.12, 0.2, 0.3, 0.12)
     }
 }
 

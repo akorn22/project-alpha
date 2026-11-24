@@ -17,6 +17,7 @@ use alpha_content::defs::{
 use alpha_content::id::ModuleId;
 use bevy::prelude::*;
 use bevy::text::FontSize;
+use bevy::ui::RepeatedGridTrack;
 use bevy::ui_widgets::ScrollArea;
 use std::fmt::Write as _;
 
@@ -39,8 +40,10 @@ impl Plugin for HangarUiPlugin {
                 (
                     hangar_keys,
                     sync_overlay,
+                    sync_confirmation,
                     update_fleet_rows,
                     update_module_rows,
+                    update_buttons,
                     update_panels,
                 )
                     .chain()
@@ -61,10 +64,14 @@ pub(super) struct HangarUi {
     hovered_fleet: Option<usize>,
     pub(super) hovered_slot: Option<usize>,
     hovered_module: Option<ModuleId>,
+    hovered_button: Option<Entity>,
     selection: Option<SlotSelection>,
     /// Key of the overlay that is currently spawned. Kept separate from
     /// `selection` so a changed candidate can rebuild the picker in place.
     overlay: Option<OverlayKey>,
+    confirmation: Option<ResetScope>,
+    /// Scope whose confirmation dialog is currently spawned.
+    confirmation_spawned: Option<ResetScope>,
 }
 
 #[derive(Clone, Debug)]
@@ -98,8 +105,16 @@ struct ModuleOption {
 struct SelectionOverlay;
 
 #[derive(Component)]
+struct ConfirmationOverlay;
+
+#[derive(Component)]
+struct ButtonVisual {
+    primary: bool,
+}
+
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 enum HangarAction {
-    Launch,
+    Finish,
     Back,
     ResetShip,
     ResetAll,
@@ -112,9 +127,20 @@ enum SelectionAction {
     Close,
 }
 
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+enum ConfirmAction {
+    Confirm,
+    Cancel,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ResetScope {
+    Ship,
+    Fleet,
+}
+
 #[derive(Component)]
 enum PanelText {
-    Scenario,
     InfoTitle,
     InfoSub,
     InfoBody,
@@ -250,10 +276,6 @@ fn spawn_fleet_panel(parent: &mut ChildSpawnerCommands, refit: &FleetRefit) {
         ))
         .with_children(|panel| {
             panel.spawn(title("FLEET"));
-            panel.spawn((
-                label("", 10.5, Color::srgb(0.55, 0.65, 0.75)),
-                PanelText::Scenario,
-            ));
             panel.spawn(divider());
 
             for index in 0..refit.ships.len() {
@@ -323,31 +345,18 @@ fn spawn_fleet_row(parent: &mut ChildSpawnerCommands, index: usize) {
 fn spawn_action_row(parent: &mut ChildSpawnerCommands) {
     parent
         .spawn(Node {
-            flex_direction: FlexDirection::Column,
+            display: Display::Grid,
+            width: percent(100.0),
+            grid_template_columns: RepeatedGridTrack::flex(2, 1.0),
+            column_gap: px(5.0),
             row_gap: px(5.0),
             ..default()
         })
-        .with_children(|actions| {
-            actions
-                .spawn(Node {
-                    flex_direction: FlexDirection::Row,
-                    column_gap: px(5.0),
-                    ..default()
-                })
-                .with_children(|row| {
-                    spawn_action(row, "LAUNCH", HangarAction::Launch, true);
-                    spawn_action(row, "BACK", HangarAction::Back, false);
-                });
-            actions
-                .spawn(Node {
-                    flex_direction: FlexDirection::Row,
-                    column_gap: px(5.0),
-                    ..default()
-                })
-                .with_children(|row| {
-                    spawn_action(row, "RESET SHIP", HangarAction::ResetShip, false);
-                    spawn_action(row, "RESET ALL", HangarAction::ResetAll, false);
-                });
+        .with_children(|grid| {
+            spawn_action(grid, "FINISH", HangarAction::Finish, true);
+            spawn_action(grid, "BACK", HangarAction::Back, false);
+            spawn_action(grid, "RESET SHIP", HangarAction::ResetShip, false);
+            spawn_action(grid, "RESET ALL", HangarAction::ResetAll, false);
         });
 }
 
@@ -360,26 +369,14 @@ fn spawn_action(
     parent
         .spawn((
             Node {
-                flex_grow: 1.0,
                 padding: UiRect::axes(px(9.0), px(6.0)),
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,
                 ..default()
             },
-            BackgroundColor(if primary {
-                Color::srgba(0.12, 0.32, 0.5, 0.95)
-            } else {
-                Color::srgba(0.08, 0.13, 0.19, 0.9)
-            }),
-            Outline::new(
-                px(1.0),
-                px(0.0),
-                if primary {
-                    Color::srgba(0.4, 0.8, 1.0, 0.8)
-                } else {
-                    Color::srgba(0.3, 0.42, 0.55, 0.55)
-                },
-            ),
+            BackgroundColor(button_background(primary, false)),
+            Outline::new(px(1.0), px(0.0), button_outline(primary, false)),
+            ButtonVisual { primary },
             action,
         ))
         .with_children(|button| {
@@ -393,6 +390,24 @@ fn spawn_action(
                 },
             ));
         });
+}
+
+fn button_background(primary: bool, hovered: bool) -> Color {
+    match (primary, hovered) {
+        (true, false) => Color::srgba(0.12, 0.32, 0.5, 0.95),
+        (true, true) => Color::srgba(0.19, 0.44, 0.66, 1.0),
+        (false, false) => Color::srgba(0.08, 0.13, 0.19, 0.9),
+        (false, true) => Color::srgba(0.15, 0.25, 0.36, 0.96),
+    }
+}
+
+fn button_outline(primary: bool, hovered: bool) -> Color {
+    match (primary, hovered) {
+        (true, false) => Color::srgba(0.4, 0.8, 1.0, 0.8),
+        (true, true) => Color::srgba(0.68, 0.92, 1.0, 1.0),
+        (false, false) => Color::srgba(0.3, 0.42, 0.55, 0.55),
+        (false, true) => Color::srgba(0.5, 0.7, 0.9, 0.85),
+    }
 }
 
 fn spawn_info_panel(parent: &mut ChildSpawnerCommands) {
@@ -464,14 +479,16 @@ fn hangar_keys(
     mut next: ResMut<NextState<AppState>>,
 ) {
     if keys.just_pressed(KeyCode::Escape) {
-        if ui.selection.is_some() {
+        if ui.confirmation.is_some() {
+            ui.confirmation = None;
+        } else if ui.selection.is_some() {
             ui.selection = None;
         } else {
             next.set(AppState::ScenarioSelect);
         }
         return;
     }
-    if keys.just_pressed(KeyCode::KeyL) && ui.selection.is_none() {
+    if keys.just_pressed(KeyCode::KeyL) && ui.selection.is_none() && ui.confirmation.is_none() {
         next.set(AppState::Combat);
     }
 }
@@ -510,6 +527,86 @@ fn sync_overlay(
         return;
     };
     spawn_selection_overlay(&mut commands, content.db(), &refit, &selection);
+}
+
+fn sync_confirmation(
+    mut commands: Commands,
+    mut ui: ResMut<HangarUi>,
+    overlays: Query<Entity, With<ConfirmationOverlay>>,
+) {
+    if ui.confirmation == ui.confirmation_spawned {
+        return;
+    }
+    for entity in &overlays {
+        commands.entity(entity).despawn();
+    }
+    ui.confirmation_spawned = ui.confirmation;
+    let Some(scope) = ui.confirmation else {
+        return;
+    };
+    spawn_confirmation(&mut commands, scope);
+}
+
+fn spawn_confirmation(commands: &mut Commands, scope: ResetScope) {
+    let (heading, body) = match scope {
+        ResetScope::Ship => ("RESET THIS SHIP?", "Restore its original modules."),
+        ResetScope::Fleet => (
+            "RESET THE FLEET?",
+            "Restore the original modules on every ship.",
+        ),
+    };
+
+    commands
+        .spawn((
+            Name::new("reset confirmation"),
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0.0),
+                top: px(0.0),
+                width: percent(100.0),
+                height: percent(100.0),
+                padding: UiRect::all(px(22.0)),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.004, 0.008, 0.016, 0.58)),
+            GlobalZIndex(20),
+            ConfirmationOverlay,
+            DespawnOnExit(AppState::Hangar),
+        ))
+        .with_children(|overlay| {
+            overlay
+                .spawn((
+                    Node {
+                        width: px(390.0),
+                        max_width: percent(94.0),
+                        padding: UiRect::all(px(16.0)),
+                        flex_direction: FlexDirection::Column,
+                        row_gap: px(10.0),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.035, 0.055, 0.085, 0.98)),
+                    Outline::new(px(1.0), px(0.0), Color::srgba(0.28, 0.48, 0.68, 0.7)),
+                ))
+                .with_children(|dialog| {
+                    dialog.spawn(title(heading));
+                    dialog.spawn(label(body, 11.0, Color::srgb(0.62, 0.72, 0.82)));
+                    dialog
+                        .spawn(Node {
+                            width: percent(100.0),
+                            flex_direction: FlexDirection::Row,
+                            justify_content: JustifyContent::FlexEnd,
+                            column_gap: px(7.0),
+                            margin: UiRect::top(px(4.0)),
+                            ..default()
+                        })
+                        .with_children(|row| {
+                            spawn_confirm_button(row, "CANCEL", ConfirmAction::Cancel, false);
+                            spawn_confirm_button(row, "RESET", ConfirmAction::Confirm, true);
+                        });
+                });
+        });
 }
 
 fn spawn_selection_overlay(
@@ -612,6 +709,7 @@ fn spawn_option_list(
                         min_height: px(0.0),
                         flex_direction: FlexDirection::Column,
                         overflow: Overflow::scroll_y(),
+                        padding: UiRect::all(px(1.0)),
                         row_gap: px(2.0),
                         ..default()
                     },
@@ -961,20 +1059,41 @@ fn spawn_selection_button(
                 justify_content: JustifyContent::Center,
                 ..default()
             },
-            BackgroundColor(if primary {
-                Color::srgba(0.12, 0.32, 0.5, 0.95)
-            } else {
-                Color::srgba(0.08, 0.13, 0.19, 0.9)
-            }),
-            Outline::new(
-                px(1.0),
-                px(0.0),
+            BackgroundColor(button_background(primary, false)),
+            Outline::new(px(1.0), px(0.0), button_outline(primary, false)),
+            ButtonVisual { primary },
+            action,
+        ))
+        .with_children(|button| {
+            button.spawn(label(
+                text,
+                10.5,
                 if primary {
-                    Color::srgba(0.4, 0.8, 1.0, 0.8)
+                    Color::srgb(0.85, 0.95, 1.0)
                 } else {
-                    Color::srgba(0.3, 0.42, 0.55, 0.55)
+                    Color::srgb(0.62, 0.72, 0.82)
                 },
-            ),
+            ));
+        });
+}
+
+fn spawn_confirm_button(
+    parent: &mut ChildSpawnerCommands,
+    text: &str,
+    action: ConfirmAction,
+    primary: bool,
+) {
+    parent
+        .spawn((
+            Node {
+                padding: UiRect::axes(px(14.0), px(7.0)),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            BackgroundColor(button_background(primary, false)),
+            Outline::new(px(1.0), px(0.0), button_outline(primary, false)),
+            ButtonVisual { primary },
             action,
         ))
         .with_children(|button| {
@@ -1004,6 +1123,7 @@ fn on_hangar_click(
     mut next: ResMut<NextState<AppState>>,
     actions: Query<&HangarAction>,
     selection_actions: Query<&SelectionAction>,
+    confirm_actions: Query<&ConfirmAction>,
     fleet_rows: Query<&FleetRow>,
     module_options: Query<&ModuleOption>,
     slots: Query<&Slot>,
@@ -1013,18 +1133,25 @@ fn on_hangar_click(
     }
     let target = click.event_target();
 
+    if let Ok(action) = confirm_actions.get(target) {
+        if *action == ConfirmAction::Confirm {
+            match ui.confirmation {
+                Some(ResetScope::Ship) => refit.reset_selected(),
+                Some(ResetScope::Fleet) => refit.reset_all(),
+                None => {}
+            }
+            ui.selection = None;
+        }
+        ui.confirmation = None;
+        return;
+    }
+
     if let Ok(action) = actions.get(target) {
         match action {
-            HangarAction::Launch => next.set(AppState::Combat),
+            HangarAction::Finish => next.set(AppState::Combat),
             HangarAction::Back => next.set(AppState::ScenarioSelect),
-            HangarAction::ResetShip => {
-                refit.reset_selected();
-                ui.selection = None;
-            }
-            HangarAction::ResetAll => {
-                refit.reset_all();
-                ui.selection = None;
-            }
+            HangarAction::ResetShip => ui.confirmation = Some(ResetScope::Ship),
+            HangarAction::ResetAll => ui.confirmation = Some(ResetScope::Fleet),
         }
         return;
     }
@@ -1122,6 +1249,7 @@ fn apply_selection_action(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn on_hangar_over(
     over: On<PointerOver>,
     state: Res<State<AppState>>,
@@ -1129,12 +1257,16 @@ fn on_hangar_over(
     mut ui: ResMut<HangarUi>,
     fleet_rows: Query<&FleetRow>,
     module_options: Query<&ModuleOption>,
+    buttons: Query<&ButtonVisual>,
     slots: Query<&Slot>,
 ) {
     if *state.get() != AppState::Hangar {
         return;
     }
     let target = over.event_target();
+    if buttons.get(target).is_ok() {
+        ui.hovered_button = Some(target);
+    }
     if let Ok(row) = fleet_rows.get(target) {
         ui.hovered_fleet = Some(row.index);
     }
@@ -1154,12 +1286,16 @@ fn on_hangar_out(
     mut ui: ResMut<HangarUi>,
     fleet_rows: Query<&FleetRow>,
     module_options: Query<&ModuleOption>,
+    buttons: Query<&ButtonVisual>,
     slots: Query<&Slot>,
 ) {
     if *state.get() != AppState::Hangar {
         return;
     }
     let target = out.event_target();
+    if buttons.get(target).is_ok() && ui.hovered_button == Some(target) {
+        ui.hovered_button = None;
+    }
     if let Ok(row) = fleet_rows.get(target)
         && ui.hovered_fleet == Some(row.index)
     {
@@ -1282,38 +1418,29 @@ fn update_module_rows(
     }
 }
 
+fn update_buttons(
+    ui: Res<HangarUi>,
+    mut buttons: Query<(Entity, &ButtonVisual, &mut BackgroundColor, &mut Outline)>,
+) {
+    for (entity, visual, mut background, mut outline) in &mut buttons {
+        let hovered = ui.hovered_button == Some(entity);
+        background.0 = button_background(visual.primary, hovered);
+        outline.color = button_outline(visual.primary, hovered);
+    }
+}
+
 fn update_panels(
     content: Res<GameContent>,
     refit: Res<FleetRefit>,
-    selected: Res<SelectedScenario>,
     mut panels: Query<(&PanelText, &mut Text, &mut TextColor)>,
 ) {
     let db = content.db();
-    let scenario = selected
-        .0
-        .as_ref()
-        .and_then(|id| db.scenario(id))
-        .or_else(|| db.default_scenario());
     let ship = refit.selected_ship();
     let hull = ship.and_then(|ship| db.ship(&ship.spawn.ship));
 
     for (panel, mut text, mut color) in &mut panels {
         color.0 = Color::srgb(0.74, 0.82, 0.9);
         match panel {
-            PanelText::Scenario => {
-                text.0 = scenario.map_or_else(
-                    || "No scenario selected.".to_owned(),
-                    |scenario| {
-                        format!(
-                            "{}\n{} friendly  |  {} hostile",
-                            scenario.name,
-                            1 + scenario.allies.len(),
-                            scenario.hostiles.len()
-                        )
-                    },
-                );
-                color.0 = Color::srgb(0.55, 0.65, 0.75);
-            }
             PanelText::InfoTitle => {
                 text.0 =
                     hull.map_or_else(|| "No ship selected".to_owned(), |hull| hull.name.clone());

@@ -61,7 +61,7 @@ mount socket on the ship, then pick a component and equip or remove it.
 | picker list | choose a component to compare with the equipped one |
 | `EQUIP` / `REMOVE` | apply the chosen component / empty the socket |
 | `Esc` | close the picker, or return to scenario select |
-| `L` | launch |
+| `L` | finish refit |
 
 In the tactical view: **left-click** an enemy to focus it, **right-click** to
 set a rally point, `H` hold, `G` engage nearest, `Y` retreat, `Tab`/`Esc` close.
