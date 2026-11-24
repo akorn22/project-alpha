@@ -81,8 +81,9 @@ thrust. The border zone is drawn so the player can see it coming.
 
 ### Collisions
 
-Ships are circles for collision. When two overlap, they are separated
-proportionally to inverse mass, an impulse is applied with restitution, and both
+Ships collide as their hull shape (the armour regions). When two overlap, they
+are separated proportionally to inverse mass, an impulse is applied with
+restitution at the contact point (so a glancing hit spins them), and both
 take hull damage plus damage to the module nearest the contact point when the
 closing speed exceeds a threshold. Collisions are intentionally violent at high
 speed; ramming is a real risk, not a free movement trick. There is no team check:
@@ -105,8 +106,8 @@ collisions are expected.
 * A spawn (`ShipSpawn`) fits modules into mounts; the registry resolves this to
   a `ShipBuild` with effective hull, mass, handling and weapons, rejecting wrong
   kinds, oversized modules and tag mismatches with a file-specific error.
-* Projectiles use **swept** segment-circle collision, so fast shots cannot
-  tunnel through hulls. Damage is team-based; friendly fire is off for now.
+* Projectiles use **swept** collision against the hull shape, so fast shots
+  cannot tunnel through hulls and shots past a hull's corner miss. Damage is team-based; friendly fire is off for now.
 * Hull points, shields and the energy budget are visible on the HUD, as is the
   state of the ship's systems. Shields absorb by damage type, bleed on collapse,
   overload and disrupt systems; reactors and batteries meter thrust, shields,

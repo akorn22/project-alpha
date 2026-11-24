@@ -27,6 +27,8 @@ impl Plugin for ContentPlugin {
 pub struct CombatRules {
     pub damage: DamageRules,
     pub impulse_gain: f32,
+    /// Largest change in angular speed one impact may cause, in rad/s.
+    pub max_hit_spin: f32,
     pub beam_pulse_interval: f32,
     pub shield_disruption_count: u32,
     pub shield_disruption_time: f32,
@@ -39,6 +41,7 @@ impl Default for CombatRules {
         Self {
             damage: DamageRules::default(),
             impulse_gain: 1.0,
+            max_hit_spin: 2.0,
             beam_pulse_interval: 0.1,
             shield_disruption_count: 2,
             shield_disruption_time: 3.0,
@@ -88,6 +91,7 @@ fn combat_rules(db: &ContentDb) -> CombatRules {
                 ion: damage_profile(&table.ion),
             },
             impulse_gain: combat.impulse_gain,
+            max_hit_spin: combat.max_hit_spin,
             beam_pulse_interval: combat.beam_pulse_interval,
             shield_disruption_count: combat.shield_disruption_count,
             shield_disruption_time: combat.shield_disruption_time,

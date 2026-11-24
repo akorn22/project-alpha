@@ -1,81 +1,59 @@
-//! Circle collision helpers.
+//! Collision geometry: ship hulls as convex polygons, rockets as circles.
 //!
-//! Fast projectiles move further per tick than a ship is wide, so point-in-
-//! circle tests would tunnel. [`segment_hits_circle`] sweeps the projectile's
-//! path instead. Ships are circles for now; polygons can replace this once
-//! hulls get real silhouettes.
+//! A ship's [`HullShape`] is a set of convex parts in hull-local coordinates
+//! (+X forward); in the game these are its armour regions. Fast projectiles
+//! move further per tick than a hull is wide, so hits sweep the projectile's
+//! path: [`segment_hull_entry`] clips the segment against each part
+//! (Cyrus–Beck) and [`segment_circle_entry`] does the same for round targets.
 //!
-//! [`collide_circles`] resolves ship-vs-ship impacts: separation, a restitution
-//! impulse and the closing speed the game turns into hull/module damage.
+//! Ship-vs-ship impacts use [`hull_contact`] (separating-axis test over every
+//! pair of parts, keeping the deepest overlap) and [`resolve_contact`], which
+//! separates the hulls and applies a restitution impulse at the contact point,
+//! so off-centre impacts spin the ships as well as push them.
 
 use glam::Vec2;
 
-/// A ship or obstacle for collision response.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct CircleBody {
-    pub pos: Vec2,
-    pub vel: Vec2,
-    pub radius: f32,
-    pub mass: f32,
+/// A hull's collision shape: convex counter-clockwise parts in hull-local
+/// coordinates, plus a bounding radius for cheap rejection.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HullShape {
+    parts: Vec<Vec<Vec2>>,
+    bound: f32,
 }
 
-/// Result of a resolved circle collision.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct CollisionImpact {
-    /// Unit vector from `a` to `b`.
-    pub normal: Vec2,
-    /// How deep the circles overlapped before separation.
-    pub penetration: f32,
-    /// Closing speed along the normal; `0` if they were already moving apart.
-    pub closing_speed: f32,
-    pub point: Vec2,
-}
-
-/// Separate two overlapping circles and apply an impulse.
-///
-/// `restitution` 0 is a dead stop, 1 is perfectly elastic. The returned impact
-/// is what the caller uses for damage/effects; if the circles were not touching
-/// it returns `None`.
-pub fn collide_circles(
-    a: &mut CircleBody,
-    b: &mut CircleBody,
-    restitution: f32,
-) -> Option<CollisionImpact> {
-    let delta = b.pos - a.pos;
-    let distance = delta.length();
-    let radii = a.radius.max(0.0) + b.radius.max(0.0);
-    if distance >= radii {
-        return None;
+impl HullShape {
+    /// Parts with fewer than three vertices are dropped.
+    #[must_use]
+    pub fn new(parts: Vec<Vec<Vec2>>) -> Self {
+        let parts: Vec<Vec<Vec2>> = parts.into_iter().filter(|part| part.len() >= 3).collect();
+        let bound = parts
+            .iter()
+            .flatten()
+            .map(|point| point.length())
+            .fold(0.0, f32::max);
+        Self { parts, bound }
     }
 
-    let normal = if distance > 1e-4 {
-        delta / distance
-    } else {
-        Vec2::X
-    };
-    let penetration = radii - distance;
-    let inv_a = 1.0 / a.mass.max(f32::EPSILON);
-    let inv_b = 1.0 / b.mass.max(f32::EPSILON);
-    let inv_sum = inv_a + inv_b;
-
-    // Positional correction, weighted by inverse mass.
-    a.pos -= normal * (penetration * inv_a / inv_sum);
-    b.pos += normal * (penetration * inv_b / inv_sum);
-
-    let relative = b.vel - a.vel;
-    let closing_speed = (-relative.dot(normal)).max(0.0);
-    if closing_speed > 0.0 {
-        let impulse = (1.0 + restitution.clamp(0.0, 1.0)) * closing_speed / inv_sum;
-        a.vel -= normal * (impulse * inv_a);
-        b.vel += normal * (impulse * inv_b);
+    /// Distance from the hull origin to its farthest vertex.
+    #[must_use]
+    pub fn bound(&self) -> f32 {
+        self.bound
     }
 
-    Some(CollisionImpact {
-        normal,
-        penetration,
-        closing_speed,
-        point: (a.pos + b.pos) * 0.5,
-    })
+    #[must_use]
+    pub fn parts(&self) -> &[Vec<Vec2>] {
+        &self.parts
+    }
+
+    /// The parts placed in the world at `pos`, rotated by `heading`.
+    fn world_parts(&self, pos: Vec2, heading: f32) -> impl Iterator<Item = Vec<Vec2>> + '_ {
+        let rotation = Vec2::from_angle(heading);
+        self.parts.iter().map(move |part| {
+            part.iter()
+                .map(|point| pos + rotation.rotate(*point))
+                .collect()
+        })
+    }
 }
 
 /// Closest point to `point` on the segment `from → to`.
@@ -90,18 +68,10 @@ pub fn closest_point_on_segment(from: Vec2, to: Vec2, point: Vec2) -> Vec2 {
     from + delta * t
 }
 
-/// Whether the segment `from → to` comes within `radius` of `center`.
-#[must_use]
-pub fn segment_hits_circle(from: Vec2, to: Vec2, center: Vec2, radius: f32) -> bool {
-    closest_point_on_segment(from, to, center).distance_squared(center) <= radius * radius
-}
-
 /// First entry of the segment `from → to` into a circle.
 ///
 /// Returns the parameter in `[0, 1]` and the world-space entry point. A segment
-/// that starts inside the circle returns `(0, from)`. This is the impact point
-/// used by the armour-region resolver: it is the hull entry point, not the
-/// closest point on the projectile path.
+/// that starts inside the circle returns `(0, from)`.
 #[must_use]
 pub fn segment_circle_entry(
     from: Vec2,
@@ -127,112 +97,444 @@ pub fn segment_circle_entry(
         return None;
     }
     let root = discriminant.sqrt();
-    let denominator = 2.0 * a;
-    let t = (-b - root) / denominator;
+    let t = (-b - root) / (2.0 * a);
     if !(0.0..=1.0).contains(&t) {
         return None;
     }
     Some((t, from + delta * t))
 }
 
+/// Parameter at which the segment `from → to` enters a convex CCW polygon
+/// grown by `inflate` along each edge normal (Cyrus–Beck clipping). A segment
+/// starting inside returns 0.
+fn segment_polygon_entry(from: Vec2, to: Vec2, polygon: &[Vec2], inflate: f32) -> Option<f32> {
+    let delta = to - from;
+    let mut enter = 0.0_f32;
+    let mut exit = 1.0_f32;
+    for index in 0..polygon.len() {
+        let a = polygon[index];
+        let b = polygon[(index + 1) % polygon.len()];
+        let edge = b - a;
+        // Outward normal of a counter-clockwise edge.
+        let normal = Vec2::new(edge.y, -edge.x).normalize_or_zero();
+        // Inside this edge's half-plane: normal · (p − a) ≤ inflate.
+        let room = inflate - normal.dot(from - a);
+        let rate = normal.dot(delta);
+        if rate.abs() <= f32::EPSILON {
+            if room < 0.0 {
+                return None;
+            }
+            continue;
+        }
+        let t = room / rate;
+        if rate < 0.0 {
+            enter = enter.max(t);
+        } else {
+            exit = exit.min(t);
+        }
+        if enter > exit {
+            return None;
+        }
+    }
+    Some(enter)
+}
+
+/// First entry of the segment `from → to` into a hull placed at `pos` with
+/// `heading`. `inflate` grows the hull by the projectile's radius. Returns the
+/// parameter in `[0, 1]` and the world-space entry point.
+#[must_use]
+pub fn segment_hull_entry(
+    from: Vec2,
+    to: Vec2,
+    pos: Vec2,
+    heading: f32,
+    hull: &HullShape,
+    inflate: f32,
+) -> Option<(f32, Vec2)> {
+    let reach = hull.bound + inflate.max(0.0);
+    if closest_point_on_segment(from, to, pos).distance_squared(pos) > reach * reach {
+        return None;
+    }
+    let to_local = Vec2::from_angle(-heading);
+    let local_from = to_local.rotate(from - pos);
+    let local_to = to_local.rotate(to - pos);
+    let t = hull
+        .parts
+        .iter()
+        .filter_map(|part| segment_polygon_entry(local_from, local_to, part, inflate.max(0.0)))
+        .fold(None, |best: Option<f32>, t| {
+            Some(best.map_or(t, |best| best.min(t)))
+        })?;
+    Some((t, from + (to - from) * t))
+}
+
+/// The point of a placed hull closest to `point`: `point` itself when it is
+/// inside, otherwise the nearest point on a part's border.
+#[must_use]
+pub fn hull_closest_point(point: Vec2, pos: Vec2, heading: f32, hull: &HullShape) -> Vec2 {
+    let local = Vec2::from_angle(-heading).rotate(point - pos);
+    let mut best = Vec2::ZERO;
+    let mut best_distance = f32::INFINITY;
+    for part in &hull.parts {
+        if convex_contains(part, local) {
+            return point;
+        }
+        for index in 0..part.len() {
+            let candidate =
+                closest_point_on_segment(part[index], part[(index + 1) % part.len()], local);
+            let distance = candidate.distance_squared(local);
+            if distance < best_distance {
+                best_distance = distance;
+                best = candidate;
+            }
+        }
+    }
+    if best_distance.is_infinite() {
+        return pos;
+    }
+    pos + Vec2::from_angle(heading).rotate(best)
+}
+
+/// Overlap of two placed hulls.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Contact {
+    /// Unit vector pointing from hull `a` towards hull `b`.
+    pub normal: Vec2,
+    /// How far the hulls overlap along `normal`.
+    pub depth: f32,
+    /// World-space point where they touch.
+    pub point: Vec2,
+}
+
+fn project(polygon: &[Vec2], axis: Vec2) -> (f32, f32) {
+    polygon
+        .iter()
+        .map(|point| point.dot(axis))
+        .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), value| {
+            (low.min(value), high.max(value))
+        })
+}
+
+fn convex_contains(polygon: &[Vec2], point: Vec2) -> bool {
+    (0..polygon.len()).all(|index| {
+        let a = polygon[index];
+        let b = polygon[(index + 1) % polygon.len()];
+        (b - a).perp_dot(point - a) >= -1e-4
+    })
+}
+
+#[allow(clippy::cast_precision_loss)] // vertex counts are tiny
+fn centroid(polygon: &[Vec2]) -> Vec2 {
+    polygon.iter().copied().sum::<Vec2>() / polygon.len().max(1) as f32
+}
+
+/// Separating-axis test for two convex polygons. The contact point is the
+/// average of the vertices of each polygon inside the other, or the midpoint
+/// between their deepest points when only edges cross.
+#[allow(clippy::cast_precision_loss)] // vertex counts are tiny
+fn polygon_contact(a: &[Vec2], b: &[Vec2]) -> Option<Contact> {
+    let mut best: Option<(f32, Vec2)> = None;
+    for polygon in [a, b] {
+        for index in 0..polygon.len() {
+            let edge = polygon[(index + 1) % polygon.len()] - polygon[index];
+            let axis = Vec2::new(edge.y, -edge.x).normalize_or_zero();
+            if axis == Vec2::ZERO {
+                continue;
+            }
+            let (a_low, a_high) = project(a, axis);
+            let (b_low, b_high) = project(b, axis);
+            let overlap = (a_high - b_low).min(b_high - a_low);
+            if overlap <= 0.0 {
+                return None;
+            }
+            if best.is_none_or(|(depth, _)| overlap < depth) {
+                best = Some((overlap, axis));
+            }
+        }
+    }
+    let (depth, mut normal) = best?;
+    if (centroid(b) - centroid(a)).dot(normal) < 0.0 {
+        normal = -normal;
+    }
+
+    let inside: Vec<Vec2> = b
+        .iter()
+        .copied()
+        .filter(|point| convex_contains(a, *point))
+        .chain(a.iter().copied().filter(|point| convex_contains(b, *point)))
+        .collect();
+    let point = if inside.is_empty() {
+        let deepest = |polygon: &[Vec2], direction: Vec2| {
+            polygon
+                .iter()
+                .copied()
+                .max_by(|p, q| p.dot(direction).total_cmp(&q.dot(direction)))
+                .unwrap_or_default()
+        };
+        (deepest(a, normal) + deepest(b, -normal)) * 0.5
+    } else {
+        inside.iter().copied().sum::<Vec2>() / inside.len() as f32
+    };
+    Some(Contact {
+        normal,
+        depth,
+        point,
+    })
+}
+
+/// The deepest overlap between two placed hulls, or `None` when they do not
+/// touch.
+#[must_use]
+pub fn hull_contact(
+    a_pos: Vec2,
+    a_heading: f32,
+    a: &HullShape,
+    b_pos: Vec2,
+    b_heading: f32,
+    b: &HullShape,
+) -> Option<Contact> {
+    if a_pos.distance(b_pos) >= a.bound + b.bound {
+        return None;
+    }
+    let b_parts: Vec<Vec<Vec2>> = b.world_parts(b_pos, b_heading).collect();
+    let mut best: Option<Contact> = None;
+    for a_part in a.world_parts(a_pos, a_heading) {
+        for b_part in &b_parts {
+            if let Some(contact) = polygon_contact(&a_part, b_part)
+                && best.is_none_or(|best| contact.depth > best.depth)
+            {
+                best = Some(contact);
+            }
+        }
+    }
+    best
+}
+
+/// The parts of a ship that collision response moves.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RigidBody {
+    pub pos: Vec2,
+    pub vel: Vec2,
+    pub angular_vel: f32,
+    pub mass: f32,
+    pub inertia: f32,
+}
+
+/// Separate two bodies along the contact normal (weighted by inverse mass) and
+/// apply a restitution impulse at the contact point, including its spin.
+/// `restitution` 0 is a dead stop, 1 is perfectly elastic. Returns the closing
+/// speed at the contact point, 0 if they were already moving apart.
+pub fn resolve_contact(
+    a: &mut RigidBody,
+    b: &mut RigidBody,
+    contact: &Contact,
+    restitution: f32,
+) -> f32 {
+    let inv_mass_a = 1.0 / a.mass.max(f32::EPSILON);
+    let inv_mass_b = 1.0 / b.mass.max(f32::EPSILON);
+    let inv_inertia_a = 1.0 / a.inertia.max(f32::EPSILON);
+    let inv_inertia_b = 1.0 / b.inertia.max(f32::EPSILON);
+    let normal = contact.normal;
+
+    let share = contact.depth / (inv_mass_a + inv_mass_b);
+    a.pos -= normal * share * inv_mass_a;
+    b.pos += normal * share * inv_mass_b;
+
+    let arm_a = contact.point - a.pos;
+    let arm_b = contact.point - b.pos;
+    let point_vel_a = a.vel + arm_a.perp() * a.angular_vel;
+    let point_vel_b = b.vel + arm_b.perp() * b.angular_vel;
+    let approach = (point_vel_b - point_vel_a).dot(normal);
+    if approach >= 0.0 {
+        return 0.0;
+    }
+
+    let turn_a = arm_a.perp_dot(normal);
+    let turn_b = arm_b.perp_dot(normal);
+    let resistance =
+        inv_mass_a + inv_mass_b + turn_a * turn_a * inv_inertia_a + turn_b * turn_b * inv_inertia_b;
+    let magnitude = -(1.0 + restitution.clamp(0.0, 1.0)) * approach / resistance;
+    let impulse = normal * magnitude;
+    a.vel -= impulse * inv_mass_a;
+    a.angular_vel -= arm_a.perp_dot(impulse) * inv_inertia_a;
+    b.vel += impulse * inv_mass_b;
+    b.angular_vel += arm_b.perp_dot(impulse) * inv_inertia_b;
+    -approach
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn sweeping_catches_fast_projectiles() {
-        let from = Vec2::new(-100.0, 0.0);
-        let to = Vec2::new(100.0, 0.0);
-        assert!(segment_hits_circle(from, to, Vec2::ZERO, 5.0));
-        assert!(!segment_hits_circle(from, to, Vec2::new(0.0, 50.0), 5.0));
+    fn square(half: f32) -> HullShape {
+        HullShape::new(vec![vec![
+            Vec2::new(-half, -half),
+            Vec2::new(half, -half),
+            Vec2::new(half, half),
+            Vec2::new(-half, half),
+        ]])
+    }
+
+    fn body(pos: Vec2, vel: Vec2, mass: f32) -> RigidBody {
+        RigidBody {
+            pos,
+            vel,
+            angular_vel: 0.0,
+            mass,
+            inertia: mass * 100.0,
+        }
     }
 
     #[test]
-    fn colliding_circles_separate_and_bounce() {
-        let mut a = CircleBody {
-            pos: Vec2::ZERO,
-            vel: Vec2::new(100.0, 0.0),
-            radius: 10.0,
-            mass: 10.0,
-        };
-        let mut b = CircleBody {
-            pos: Vec2::new(15.0, 0.0),
-            vel: Vec2::new(-100.0, 0.0),
-            radius: 10.0,
-            mass: 10.0,
-        };
-        let impact = collide_circles(&mut a, &mut b, 0.5).expect("overlapping");
-        assert!((a.pos.distance(b.pos) - 20.0).abs() < 1e-4);
-        assert!((impact.closing_speed - 200.0).abs() < 1e-4);
-        assert!(a.vel.x < 0.0, "a should be pushed back: {:?}", a.vel);
-        assert!(b.vel.x > 0.0, "b should be pushed back: {:?}", b.vel);
+    fn the_bound_reaches_the_farthest_vertex() {
+        assert!((square(3.0).bound() - 18.0_f32.sqrt()).abs() < 1e-5);
     }
 
     #[test]
-    fn separated_circles_do_not_collide() {
-        let mut a = CircleBody {
-            pos: Vec2::ZERO,
-            vel: Vec2::ZERO,
-            radius: 10.0,
-            mass: 10.0,
+    fn a_segment_enters_the_hull_at_its_edge() {
+        let (t, point) = segment_hull_entry(
+            Vec2::new(-20.0, 0.0),
+            Vec2::new(20.0, 0.0),
+            Vec2::ZERO,
+            0.0,
+            &square(5.0),
+            0.0,
+        )
+        .expect("crosses the hull");
+        assert!((t - 0.375).abs() < 1e-5, "t={t}");
+        assert!(point.distance(Vec2::new(-5.0, 0.0)) < 1e-4);
+    }
+
+    #[test]
+    fn the_hull_is_rotated_by_its_heading() {
+        // A long thin hull pointing along +X is missed by a shot passing above
+        // its middle, but hit once it is turned to point along +Y.
+        let needle = HullShape::new(vec![vec![
+            Vec2::new(-20.0, -2.0),
+            Vec2::new(20.0, -2.0),
+            Vec2::new(20.0, 2.0),
+            Vec2::new(-20.0, 2.0),
+        ]]);
+        let (from, to) = (Vec2::new(-30.0, 10.0), Vec2::new(30.0, 10.0));
+        assert!(segment_hull_entry(from, to, Vec2::ZERO, 0.0, &needle, 0.0).is_none());
+        assert!(
+            segment_hull_entry(
+                from,
+                to,
+                Vec2::ZERO,
+                std::f32::consts::FRAC_PI_2,
+                &needle,
+                0.0
+            )
+            .is_some()
+        );
+    }
+
+    #[test]
+    fn inflation_lets_a_round_projectile_graze_the_hull() {
+        let (from, to) = (Vec2::new(-20.0, 6.0), Vec2::new(20.0, 6.0));
+        assert!(segment_hull_entry(from, to, Vec2::ZERO, 0.0, &square(5.0), 0.0).is_none());
+        assert!(segment_hull_entry(from, to, Vec2::ZERO, 0.0, &square(5.0), 2.0).is_some());
+    }
+
+    #[test]
+    fn a_segment_starting_inside_hits_at_once() {
+        let start = Vec2::new(1.0, 1.0);
+        let (t, point) = segment_hull_entry(
+            start,
+            Vec2::new(30.0, 1.0),
+            Vec2::ZERO,
+            0.0,
+            &square(5.0),
+            0.0,
+        )
+        .unwrap();
+        assert_eq!(t, 0.0);
+        assert_eq!(point, start);
+    }
+
+    #[test]
+    fn the_closest_hull_point_is_on_the_rotated_border() {
+        let shape = square(5.0);
+        let outside = hull_closest_point(Vec2::new(20.0, 0.0), Vec2::ZERO, 0.0, &shape);
+        assert!(outside.distance(Vec2::new(5.0, 0.0)) < 1e-4);
+        let inside = Vec2::new(1.0, 2.0);
+        assert_eq!(hull_closest_point(inside, Vec2::ZERO, 0.0, &shape), inside);
+        let quarter = std::f32::consts::FRAC_PI_4;
+        let corner = hull_closest_point(Vec2::new(20.0, 0.0), Vec2::ZERO, quarter, &shape);
+        assert!((corner.x - 50.0_f32.sqrt()).abs() < 1e-3, "{corner:?}");
+    }
+
+    #[test]
+    fn overlapping_hulls_report_the_shallowest_axis() {
+        let contact = hull_contact(
+            Vec2::ZERO,
+            0.0,
+            &square(5.0),
+            Vec2::new(8.0, 1.0),
+            0.0,
+            &square(5.0),
+        )
+        .expect("overlap");
+        assert!((contact.normal - Vec2::X).length() < 1e-5);
+        assert!((contact.depth - 2.0).abs() < 1e-4);
+        assert!(contact.point.x > 2.9 && contact.point.x < 5.1);
+    }
+
+    #[test]
+    fn hulls_inside_each_others_bound_can_still_miss() {
+        let thin = HullShape::new(vec![vec![
+            Vec2::new(-10.0, -1.0),
+            Vec2::new(10.0, -1.0),
+            Vec2::new(10.0, 1.0),
+            Vec2::new(-10.0, 1.0),
+        ]]);
+        assert!(hull_contact(Vec2::ZERO, 0.0, &thin, Vec2::new(0.0, 5.0), 0.0, &thin).is_none());
+    }
+
+    #[test]
+    fn a_head_on_contact_separates_and_bounces_without_spin() {
+        let shape = square(5.0);
+        let mut a = body(Vec2::ZERO, Vec2::new(100.0, 0.0), 10.0);
+        let mut b = body(Vec2::new(8.0, 0.0), Vec2::new(-100.0, 0.0), 10.0);
+        let contact = hull_contact(a.pos, 0.0, &shape, b.pos, 0.0, &shape).unwrap();
+        let closing = resolve_contact(&mut a, &mut b, &contact, 0.5);
+        assert!((closing - 200.0).abs() < 1e-3);
+        assert!((b.pos.x - a.pos.x - 10.0).abs() < 1e-4, "separated");
+        assert!(a.vel.x < 0.0 && b.vel.x > 0.0, "bounced");
+        assert!(a.angular_vel.abs() < 1e-5 && b.angular_vel.abs() < 1e-5);
+    }
+
+    #[test]
+    fn an_off_centre_hit_spins_the_ship() {
+        let mut ship = body(Vec2::ZERO, Vec2::ZERO, 10.0);
+        let mut ram = body(Vec2::new(-20.0, 8.0), Vec2::new(100.0, 0.0), 10.0);
+        let contact = Contact {
+            normal: -Vec2::X,
+            depth: 0.5,
+            point: Vec2::new(-5.0, 8.0),
         };
-        let mut b = CircleBody {
-            pos: Vec2::new(21.0, 0.0),
-            vel: Vec2::ZERO,
-            radius: 10.0,
-            mass: 10.0,
-        };
-        assert!(collide_circles(&mut a, &mut b, 0.5).is_none());
+        resolve_contact(&mut ship, &mut ram, &contact, 0.5);
+        assert!(ship.vel.x > 0.0, "pushed forward");
+        assert!(
+            ship.angular_vel < 0.0,
+            "a push above the centre turns it clockwise"
+        );
     }
 
     #[test]
     fn a_heavy_ship_moves_less_than_a_light_one() {
-        let mut light = CircleBody {
-            pos: Vec2::ZERO,
-            vel: Vec2::new(100.0, 0.0),
-            radius: 10.0,
-            mass: 10.0,
-        };
-        let mut heavy = CircleBody {
-            pos: Vec2::new(15.0, 0.0),
-            vel: Vec2::new(-100.0, 0.0),
-            radius: 10.0,
-            mass: 90.0,
-        };
-        collide_circles(&mut light, &mut heavy, 0.5).unwrap();
-        assert!(
-            light.vel.x < heavy.vel.x,
-            "light {:?} heavy {:?}",
-            light.vel,
-            heavy.vel
-        );
+        let shape = square(5.0);
+        let mut light = body(Vec2::ZERO, Vec2::new(100.0, 0.0), 10.0);
+        let mut heavy = body(Vec2::new(8.0, 0.0), Vec2::new(-100.0, 0.0), 90.0);
+        let contact = hull_contact(light.pos, 0.0, &shape, heavy.pos, 0.0, &shape).unwrap();
+        resolve_contact(&mut light, &mut heavy, &contact, 0.5);
+        assert!(light.vel.x < heavy.vel.x);
+        assert!(light.vel.x.abs() > heavy.vel.x.abs());
     }
 
     #[test]
-    fn closest_point_is_clamped_to_the_segment() {
-        assert_eq!(
-            closest_point_on_segment(Vec2::ZERO, Vec2::X * 10.0, Vec2::new(5.0, 3.0)),
-            Vec2::new(5.0, 0.0)
-        );
-        assert_eq!(
-            closest_point_on_segment(Vec2::ZERO, Vec2::X * 10.0, Vec2::new(-5.0, 3.0)),
-            Vec2::ZERO
-        );
-        assert_eq!(
-            closest_point_on_segment(Vec2::ZERO, Vec2::X * 10.0, Vec2::new(15.0, 3.0)),
-            Vec2::X * 10.0
-        );
-    }
-
-    #[test]
-    fn zero_length_segments_still_hit() {
-        let point = Vec2::new(3.0, 4.0);
-        assert!(segment_hits_circle(point, point, Vec2::ZERO, 5.0));
-        assert!(!segment_hits_circle(point, point, Vec2::ZERO, 4.9));
-    }
-
-    #[test]
-    fn circle_entry_returns_the_first_hull_contact() {
+    fn circle_entry_returns_the_first_contact() {
         let (t, point) =
             segment_circle_entry(Vec2::new(-10.0, 0.0), Vec2::new(10.0, 0.0), Vec2::ZERO, 5.0)
                 .expect("segment crosses the circle");
@@ -247,5 +549,17 @@ mod tests {
             segment_circle_entry(start, Vec2::new(20.0, 0.0), Vec2::ZERO, 5.0).unwrap();
         assert_eq!(t, 0.0);
         assert_eq!(point, start);
+    }
+
+    #[test]
+    fn closest_point_is_clamped_to_the_segment() {
+        assert_eq!(
+            closest_point_on_segment(Vec2::ZERO, Vec2::X * 10.0, Vec2::new(5.0, 3.0)),
+            Vec2::new(5.0, 0.0)
+        );
+        assert_eq!(
+            closest_point_on_segment(Vec2::ZERO, Vec2::X * 10.0, Vec2::new(-5.0, 3.0)),
+            Vec2::ZERO
+        );
     }
 }

@@ -364,7 +364,7 @@ mod tests {
 
     const SHIP: &str = r#"(
         kind: "ship", id: "test.ship.kestrel", name: "Kestrel",
-        hull: 90.0, radius: 7.0, length: 14.0,
+        hull: 90.0, length: 14.0,
         handling: (linear_drag: 0.3, angular_drag: 0.5),
         mounts: [(id: "nose", offset: (8.0, 0.0), kind: weapon, size: small)],
     )"#;
@@ -560,7 +560,7 @@ mod tests {
             &root.join("test/ships/gunboat.ron"),
             r#"(
                 kind: "ship", id: "test.ship.gunboat", name: "Gunboat",
-                hull: 40.0, radius: 5.0, length: 12.0,
+                hull: 40.0, length: 12.0,
                 handling: (linear_drag: 0.3, angular_drag: 0.5),
                 mounts: [(id: "nose", size: small, kind: weapon, accepts: ["laser"])],
             )"#,
@@ -650,7 +650,7 @@ mod tests {
             &root.join("test/ships/kestrel.ron"),
             r#"(
                 kind: "ship", id: "test.ship.kestrel", name: "Kestrel",
-                hull: 90.0, radius: 10.0, length: 20.0,
+                hull: 90.0, length: 20.0,
                 handling: (linear_drag: 0.3, angular_drag: 0.5),
                 armor_regions: [(
                     id: "core", armor: 5.0, health: 50.0,

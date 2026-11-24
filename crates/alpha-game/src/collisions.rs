@@ -1,8 +1,10 @@
-//! Ship-vs-ship collision: separate, bounce, damage both hulls and a nearby
-//! module. High closing speeds are meant to hurt; the AI gets a matching
+//! Ship-vs-ship collision: hulls overlap where their armour regions do. The
+//! ships are separated, bounced with an impulse at the contact point (so an
+//! off-centre impact spins them), and both hulls and a nearby module take
+//! damage. High closing speeds are meant to hurt; the AI gets a matching
 //! avoidance nudge in `flight::apply_ai_input`.
 
-use alpha_sim::collision::{CircleBody, collide_circles};
+use alpha_sim::collision::{HullShape, RigidBody, hull_contact, resolve_contact};
 use alpha_sim::damage::DamageType;
 use bevy::ecs::system::ParamSet;
 use bevy::prelude::*;
@@ -44,36 +46,48 @@ pub fn ship_collisions(
 ) {
     // Snapshot every living ship. Sort by entity so the response is
     // deterministic regardless of query iteration order.
-    let mut bodies: Vec<(Entity, CircleBody)> = {
+    let mut bodies: Vec<(Entity, RigidBody, f32, HullShape)> = {
         let live = sets.p0();
         live.iter()
             .filter(|(_, _, health)| !health.is_destroyed())
             .map(|(entity, body, _)| {
                 (
                     entity,
-                    CircleBody {
+                    RigidBody {
                         pos: body.state.pos,
                         vel: body.state.vel,
-                        radius: body.radius,
+                        angular_vel: body.state.angular_vel,
                         mass: body.params.mass,
+                        inertia: body.params.inertia,
                     },
+                    body.state.heading,
+                    body.hull.clone(),
                 )
             })
             .collect()
     };
-    bodies.sort_by_key(|(entity, _)| entity.to_bits());
+    bodies.sort_by_key(|(entity, ..)| entity.to_bits());
 
+    let rules = rules
+        .as_ref()
+        .map_or_else(CombatRules::default, |rules| **rules);
+    let max_spin = rules.max_hit_spin.max(0.0);
     let mut impacts: Vec<(Entity, Entity, f32, Vec2)> = Vec::new();
     for i in 0..bodies.len() {
         for j in (i + 1)..bodies.len() {
-            let (entity_a, body_a) = bodies[i];
-            let (entity_b, body_b) = bodies[j];
-            let mut a = body_a;
-            let mut b = body_b;
-            if let Some(impact) = collide_circles(&mut a, &mut b, 0.55) {
-                bodies[i].1 = a;
-                bodies[j].1 = b;
-                impacts.push((entity_a, entity_b, impact.closing_speed, impact.point));
+            let (head, tail) = bodies.split_at_mut(j);
+            let (entity_a, a, heading_a, hull_a) = &mut head[i];
+            let (entity_b, b, heading_b, hull_b) = &mut tail[0];
+            if let Some(contact) =
+                hull_contact(a.pos, *heading_a, hull_a, b.pos, *heading_b, hull_b)
+            {
+                let spin = (a.angular_vel, b.angular_vel);
+                let closing = resolve_contact(a, b, &contact, 0.55);
+                // Hull inertia is tuned for responsive flight, which would let
+                // one impact spin a ship wildly; cap the spin it adds.
+                a.angular_vel = spin.0 + (a.angular_vel - spin.0).clamp(-max_spin, max_spin);
+                b.angular_vel = spin.1 + (b.angular_vel - spin.1).clamp(-max_spin, max_spin);
+                impacts.push((*entity_a, *entity_b, closing, contact.point));
             }
         }
     }
@@ -82,14 +96,12 @@ pub fn ship_collisions(
         return;
     }
 
-    let rules = rules
-        .as_ref()
-        .map_or_else(CombatRules::default, |rules| **rules);
     let mut p1 = sets.p1();
-    for (entity, body) in &bodies {
+    for (entity, body, _, _) in &bodies {
         if let Ok((_, mut live_body, _, _, _, _)) = p1.get_mut(*entity) {
             live_body.state.pos = body.pos;
             live_body.state.vel = body.vel;
+            live_body.state.angular_vel = body.angular_vel;
         }
     }
 
@@ -128,7 +140,7 @@ pub fn ship_collisions(
         let module_damage =
             result.structure_damage * rules.damage.profile(DamageType::Kinetic).module_damage * 0.5;
         if module_damage > 0.0
-            && let Some(index) = systems.nearest_module(local_impact, body.radius * 2.0)
+            && let Some(index) = systems.nearest_module(local_impact, body.radius() * 2.0)
         {
             let module_name = systems.modules[index].module.name.clone();
             let disabled_module = systems.modules[index].module.clone();
@@ -185,7 +197,7 @@ mod tests {
                     mass: 10.0,
                     ..Default::default()
                 },
-                radius: 10.0,
+                hull: crate::ship::tests::square_hull(10.0),
                 control: ControlInput::default(),
             },
             Health(ShipHealth::new(Structure::new(hull), Vec::new())),
@@ -227,5 +239,29 @@ mod tests {
         );
         assert!(a_body.state.vel.x < 0.0, "a should be bounced back");
         assert!(b_body.state.vel.x > 0.0, "b should be bounced back");
+    }
+
+    #[test]
+    fn a_glancing_collision_spins_both_ships_within_the_cap() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<FxRng>()
+            .init_resource::<NextState<AppState>>()
+            .add_systems(Update, ship_collisions);
+
+        // The hulls only overlap at one corner, above a's centre line.
+        let (a_body, a_health, a_systems) = test_ship(Vec2::ZERO, Vec2::new(100.0, 0.0), 100.0);
+        let (b_body, b_health, b_systems) =
+            test_ship(Vec2::new(18.0, 15.0), Vec2::new(-100.0, 0.0), 100.0);
+        let a = app.world_mut().spawn((a_body, a_health, a_systems)).id();
+        let b = app.world_mut().spawn((b_body, b_health, b_systems)).id();
+        app.update();
+
+        let max_spin = CombatRules::default().max_hit_spin;
+        for ship in [a, b] {
+            let spin = app.world().get::<ShipBody>(ship).unwrap().state.angular_vel;
+            assert!(spin.abs() > 0.01, "a glancing hit should spin the ship");
+            assert!(spin.abs() <= max_spin + 1e-4, "spin {spin} exceeds the cap");
+        }
     }
 }

@@ -6,7 +6,6 @@
     class: cruiser,
     hull: 4200.0,
     mass: 320.0,
-    radius: 92.0,
     length: 212.0,
     width: 116.0,
     armor_regions: [

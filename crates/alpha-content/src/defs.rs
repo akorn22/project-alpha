@@ -126,9 +126,6 @@ pub struct ShipDef {
     /// Base mass in tons; modules add to it (and future physics uses it).
     #[serde(default = "default_mass")]
     pub mass: f32,
-    /// Collision radius in world units.
-    #[serde(default = "default_radius")]
-    pub radius: f32,
     /// Length of the hull mesh in world units.
     #[serde(default = "default_length")]
     pub length: f32,
@@ -996,7 +993,6 @@ mod tests {
         name: "Kestrel",
         hull: 90.0,
         mass: 8.0,
-        radius: 7.0,
         handling: (linear_drag: 0.3, angular_drag: 0.5),
         mounts: [
             (id: "nose", offset: (8.0, 0.0), kind: weapon, size: small),

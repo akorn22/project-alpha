@@ -354,7 +354,7 @@ pub(super) fn update_target_panel(
     );
     let top_left = place_panel(
         ship,
-        body.radius / ortho.scale,
+        body.radius() / ortho.scale,
         size,
         Vec2::new(window.width(), window.height()),
     );

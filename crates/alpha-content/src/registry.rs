@@ -156,7 +156,6 @@ impl ContentDb {
             class: ship.class,
             hull: ship.hull,
             mass: ship.mass,
-            radius: ship.radius,
             length: ship.length,
             width,
             armor_regions: ship.armor_regions.clone(),
@@ -410,7 +409,6 @@ pub struct ShipBuild {
     pub class: ShipClass,
     pub hull: f32,
     pub mass: f32,
-    pub radius: f32,
     pub length: f32,
     pub width: f32,
     /// Regional armour after fitted plates have been applied.

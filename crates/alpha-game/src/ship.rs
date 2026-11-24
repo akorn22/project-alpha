@@ -17,6 +17,7 @@ use alpha_content::defs::{
 };
 use alpha_content::{ContentDb, ShipBuild};
 use alpha_sim::ai::AiParams;
+use alpha_sim::collision::HullShape;
 use alpha_sim::combat::{
     AmmoSpec, FiringSpec, FuelSpec, GuidanceSpec, ProjectileKind, ProjectileSpec, WeaponSpec,
     WeaponState,
@@ -92,12 +93,19 @@ pub struct ShipBody {
     /// State at the previous fixed tick; rendering interpolates between them.
     pub prev: ShipState,
     pub params: FlightParams,
-    pub radius: f32,
+    /// Collision shape: the hull's armour regions.
+    pub hull: HullShape,
     /// Control filled in by the player or AI systems, consumed by the step.
     pub control: ControlInput,
 }
 
 impl ShipBody {
+    /// Bounding radius of the hull, for broad checks such as AI spacing,
+    /// target picking and placing UI next to the ship.
+    pub fn radius(&self) -> f32 {
+        self.hull.bound()
+    }
+
     /// Apply a world-space impulse at a hull-local point. Uses the ship's mass
     /// and inertia, so off-centre hits spin as well as push.
     pub fn apply_impulse(&mut self, local_point: Vec2, impulse: Vec2) {
@@ -872,7 +880,8 @@ pub fn spawn_ship(
             return None;
         }
     };
-    let hull = meshes.add(hull_mesh(db.ship(&spawn.ship)?));
+    let hull_def = db.ship(&spawn.ship)?;
+    let mesh = meshes.add(hull_mesh(hull_def));
 
     let color = db.faction_color(spawn.faction.as_ref());
     let tint = if player {
@@ -920,7 +929,7 @@ pub fn spawn_ship(
             state,
             prev: state,
             params,
-            radius: build.radius,
+            hull: HullShape::new(hull_polygons(hull_def)),
             control: ControlInput::default(),
         },
         health,
@@ -936,7 +945,7 @@ pub fn spawn_ship(
         SelectedTarget::default(),
         Transform::from_xyz(state.pos.x, state.pos.y, 1.0)
             .with_rotation(Quat::from_rotation_z(state.heading)),
-        Mesh2d(hull),
+        Mesh2d(mesh),
         MeshMaterial2d(materials.add(tint)),
         DespawnOnExit(AppState::Combat),
     ));
@@ -973,6 +982,16 @@ pub(crate) mod tests {
     use super::*;
     use alpha_content::defs::{MountKind, MountSize};
     use alpha_content::id::ModuleId;
+
+    /// A square hull of half-size `half`, for tests.
+    pub(crate) fn square_hull(half: f32) -> HullShape {
+        HullShape::new(vec![vec![
+            Vec2::new(-half, -half),
+            Vec2::new(half, -half),
+            Vec2::new(half, half),
+            Vec2::new(-half, half),
+        ]])
+    }
 
     pub(crate) fn module(name: &str, offset: Vec2, health: f32) -> ModuleRuntime {
         ModuleRuntime {
@@ -1141,7 +1160,7 @@ pub(crate) mod tests {
                 inertia: 100.0,
                 ..Default::default()
             },
-            radius: 10.0,
+            hull: crate::ship::tests::square_hull(10.0),
             control: ControlInput::default(),
         };
         body.apply_impulse(Vec2::new(0.0, 10.0), Vec2::new(10.0, 0.0));

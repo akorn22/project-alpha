@@ -185,7 +185,7 @@ fn read_pilot_input(
             .iter()
             .filter(|(_, body, team)| {
                 **team == Team::Hostile
-                    && body.state.pos.distance(cursor) <= body.radius + pick_slack
+                    && body.state.pos.distance(cursor) <= body.radius() + pick_slack
             })
             .min_by(|(entity_a, body_a, _), (entity_b, body_b, _)| {
                 body_a
@@ -300,7 +300,7 @@ fn select_ai_targets(
             position: body.state.pos,
             velocity: body.state.vel,
             team: *team,
-            radius: body.radius,
+            radius: body.radius(),
         })
         .collect();
 

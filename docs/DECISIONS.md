@@ -584,3 +584,27 @@ modules and hit regions did not line up with what the player saw.
 **Consequences:** what is drawn, what armour covers and where modules sit are
 the same shape. Hits are still tested against the collision circle, so the
 larger radii make small ships easier to hit than before.
+
+## 0028 — Hulls collide as their armour regions; the collision radius is removed
+
+**Context:** after 0027 hulls were drawn as their armour regions, but shots and
+ship-vs-ship collisions still used a circle (`radius`), so shots hit empty
+space at the circle's edge and passed through visible corners, and collisions
+never spun a ship.
+
+**Decision:**
+
+* Shots (projectiles, hitscan and beams) hit where their swept path first
+  enters an armour region, grown by the projectile's radius. Rocket blasts fall
+  off with the distance to the nearest point of the hull.
+* Ships collide where their regions overlap (separating-axis test). The
+  response separates them and applies the restitution impulse at the contact
+  point, including the angular part, so glancing impacts spin.
+* The ship `radius` field is removed with no compatibility path, as in 0025.
+  A bounding radius is computed from the regions for cheap rejection, AI
+  spacing, target picking and placing UI. The `1.25 × radius` vertex rule goes
+  with it.
+
+**Consequences:** what is drawn is what gets hit and what collides, and the
+larger radii from 0027 no longer make small ships easier to hit. Collisions
+can now leave ships spinning.

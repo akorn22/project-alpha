@@ -6,7 +6,6 @@
     class: interceptor,
     hull: 540.0,
     mass: 24.0,
-    radius: 24.0,
     length: 56.0,
     width: 40.0,
     armor_regions: [

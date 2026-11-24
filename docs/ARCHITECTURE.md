@@ -40,7 +40,7 @@ ContentDb   (BTreeMap<ShipId, Sourced<ShipDef>>, …; stable ID order)
 arena::spawn_arena
         │  build_ship(&ShipSpawn)
         ▼
-ShipBuild   (effective hull, mass, radius, width, inertia, handling, fitted modules)
+ShipBuild   (effective hull, mass, width, inertia, handling, fitted modules)
         │
         ▼
 alpha-game::ship::spawn_ship
@@ -114,10 +114,13 @@ systems can hang off the same module list.
 
 ## Collisions and AI avoidance
 
-`collisions::ship_collisions` snapshots all live ships, resolves every overlapping
-pair through `alpha-sim::collision::collide_circles` (position correction +
-restitution impulse), then applies the accumulated damage to hulls and the
-modules nearest each contact point. It runs after `flight::step_ships` and before
+Ships collide as their hull shape (`alpha-sim::collision::HullShape`, the armour
+regions). `collisions::ship_collisions` snapshots all live ships, finds the
+deepest overlap of every pair with `hull_contact` (separating-axis test over the
+regions) and resolves it with `resolve_contact` (position correction plus a
+restitution impulse at the contact point, so off-centre impacts spin), then
+applies the accumulated damage to hulls and the modules nearest each contact
+point. Shots use `segment_hull_entry`, a swept test against the same regions. It runs after `flight::step_ships` and before
 firing. The pure collision helper is unit-tested in `alpha-sim`.
 
 `flight::select_ai_targets` also stores the nearest other ship in `AiAvoid`.
@@ -257,7 +260,7 @@ MODDING.md).
 | add a fitting constraint | `MountDef.accepts`, `ModuleDef.tags`, `registry::build_ship`, validation |
 | add a thruster role | content `EngineControl`, `alpha-sim::flight::ThrusterControl`, game conversion |
 | damage a new system type | content `ModuleKind`, `ship::ModuleRuntime`, `combat::step_bullets` |
-| change collision response | `alpha-sim::collision::collide_circles`, `collisions::ship_collisions` |
+| change collision response | `alpha-sim::collision::resolve_contact`, `collisions::ship_collisions` |
 | improve AI avoidance | `alpha-sim::ai::avoid`, `flight::apply_ai_input` |
 | add sprites | `ShipDef.sprite`, the planned mod asset source, `alpha-game::ship` |
 | add a flight assist | `alpha-sim::flight::stabilize_linear`, `alpha-game::flight::AutoStabilize` |

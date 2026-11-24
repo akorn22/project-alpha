@@ -6,7 +6,6 @@
     class: corvette,
     hull: 990.0,
     mass: 60.0,
-    radius: 33.0,
     length: 79.0,
     width: 56.0,
     armor_regions: [

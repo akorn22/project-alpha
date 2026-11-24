@@ -6,7 +6,6 @@
     class: fighter,
     hull: 430.0,
     mass: 20.0,
-    radius: 23.0,
     length: 52.0,
     width: 36.0,
     armor_regions: [

@@ -5,7 +5,9 @@
 //! except their owner, including allies. A hit is queued as a
 //! [`ProjectileImpact`] and applied in deterministic spawn order.
 
-use alpha_sim::collision::segment_circle_entry;
+use alpha_sim::collision::{
+    HullShape, hull_closest_point, segment_circle_entry, segment_hull_entry,
+};
 use alpha_sim::combat::{Projectile, ProjectileKind, ProjectileSpec, lead_point};
 use alpha_sim::damage::DamageType;
 use alpha_sim::math::{angle_difference, wrap_angle};
@@ -115,19 +117,49 @@ pub struct ProjectileImpact {
     pub impulse: Vec2,
 }
 
-fn earliest_ship_hit(
+type ShipQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static ShipBody,
+        &'static Team,
+        Option<&'static Health>,
+    ),
+>;
+
+/// A ship as a projectile target: entity, position, heading, hull, velocity
+/// and whether it is already destroyed.
+type HullTarget<'a> = (Entity, Vec2, f32, &'a HullShape, Vec2, bool);
+
+fn hull_targets<'a>(ships: &'a ShipQuery) -> impl Iterator<Item = HullTarget<'a>> + 'a {
+    ships.iter().map(|(entity, body, _, health)| {
+        (
+            entity,
+            body.state.pos,
+            body.state.heading,
+            &body.hull,
+            body.state.vel,
+            health.is_some_and(|health| health.is_destroyed()),
+        )
+    })
+}
+
+/// The first hull the segment enters, skipping its owner. `inflate` is the
+/// projectile's radius.
+fn earliest_ship_hit<'a>(
     from: Vec2,
     to: Vec2,
     owner: Entity,
-    extra_radius: f32,
-    ships: impl Iterator<Item = (Entity, Vec2, f32, Vec2, bool)>,
+    inflate: f32,
+    ships: impl Iterator<Item = HullTarget<'a>>,
 ) -> Option<(f32, Entity, Vec2, Vec2)> {
     let mut best: Option<(f32, Entity, Vec2, Vec2)> = None;
-    for (entity, position, radius, velocity, destroyed) in ships {
+    for (entity, position, heading, hull, velocity, destroyed) in ships {
         if entity == owner || destroyed {
             continue;
         }
-        let Some((t, point)) = segment_circle_entry(from, to, position, radius + extra_radius)
+        let Some((t, point)) = segment_hull_entry(from, to, position, heading, hull, inflate)
         else {
             continue;
         };
@@ -168,19 +200,25 @@ fn earliest_rocket_hit(
     best
 }
 
-fn line_is_clear(
-    entity: Entity,
-    team: Team,
-    from: Vec2,
-    to: Vec2,
-    contacts: &[(Entity, Vec2, Vec2, f32, Team)],
-) -> bool {
-    contacts
+/// No friendly hull other than the shooter's lies on the line before `to`.
+fn line_is_clear(entity: Entity, team: Team, from: Vec2, to: Vec2, ships: &ShipQuery) -> bool {
+    ships
         .iter()
-        .filter(|(other, _, _, _, other_team)| *other != entity && *other_team == team)
-        .all(|(_, other_pos, _, other_radius, _)| {
-            segment_circle_entry(from, to, *other_pos, *other_radius)
-                .is_none_or(|(t, _)| t >= 1.0 - 1e-4)
+        .filter(|(other, _, other_team, health)| {
+            *other != entity
+                && **other_team == team
+                && health.is_none_or(|health| !health.is_destroyed())
+        })
+        .all(|(_, body, _, _)| {
+            segment_hull_entry(
+                from,
+                to,
+                body.state.pos,
+                body.state.heading,
+                &body.hull,
+                0.0,
+            )
+            .is_none_or(|(t, _)| t >= 1.0 - 1e-4)
         })
 }
 
@@ -194,7 +232,7 @@ fn fire_control(
         &Team,
         &mut FireRequest,
     )>,
-    ships: Query<(Entity, &ShipBody, &Team, Option<&Health>)>,
+    ships: ShipQuery,
     rockets: Query<(Entity, &Bullet)>,
 ) {
     let rocket_contacts: Vec<(Entity, Vec2, Vec2, Team)> = rockets
@@ -209,10 +247,10 @@ fn fire_control(
             ))
         })
         .collect();
-    let contacts: Vec<(Entity, Vec2, Vec2, f32, Team)> = ships
+    let contacts: Vec<(Entity, Vec2, Vec2, Team)> = ships
         .iter()
         .filter(|(_, _, _, health)| health.is_none_or(|health| !health.is_destroyed()))
-        .map(|(entity, body, team, _)| (entity, body.state.pos, body.state.vel, body.radius, *team))
+        .map(|(entity, body, team, _)| (entity, body.state.pos, body.state.vel, *team))
         .collect();
 
     for (entity, body, systems, selected, team, mut request) in &mut requests {
@@ -224,10 +262,10 @@ fn fire_control(
         let nearest_hostile = || {
             contacts
                 .iter()
-                .filter(|(candidate, _, _, _, candidate_team)| {
+                .filter(|(candidate, _, _, candidate_team)| {
                     *candidate != entity && *candidate_team != *team
                 })
-                .min_by(|(a, pos_a, _, _, _), (b, pos_b, _, _, _)| {
+                .min_by(|(a, pos_a, _, _), (b, pos_b, _, _)| {
                     pos_a
                         .distance_squared(body.state.pos)
                         .total_cmp(&pos_b.distance_squared(body.state.pos))
@@ -282,7 +320,7 @@ fn fire_control(
                     .and_then(|selected_entity| {
                         contacts
                             .iter()
-                            .find(|(candidate, _, _, _, candidate_team)| {
+                            .find(|(candidate, _, _, candidate_team)| {
                                 *candidate == selected_entity && *candidate_team != *team
                             })
                             .copied()
@@ -292,8 +330,8 @@ fn fire_control(
                 alpha_content::defs::AutofirePriority::PointDefenceThenTarget
                 | alpha_content::defs::AutofirePriority::PointDefence => None,
             };
-            if let Some((target_entity, position, velocity, _, _)) = target
-                && line_is_clear(entity, *team, body.state.pos, position, &contacts)
+            if let Some((target_entity, position, velocity, _)) = target
+                && line_is_clear(entity, *team, body.state.pos, position, &ships)
             {
                 request.autofire_targets[index] = Some(AutofireTarget {
                     entity: target_entity,
@@ -513,7 +551,7 @@ fn resolve_hitscans(
     mut impacts: MessageWriter<ProjectileImpact>,
     rules: Option<Res<CombatRules>>,
     hitscans: Query<(Entity, &Hitscan)>,
-    ships: Query<(Entity, &ShipBody, &Team, Option<&Health>)>,
+    ships: ShipQuery,
     mut rockets: ParamSet<(Query<(Entity, &Bullet)>, Query<(Entity, &mut Bullet)>)>,
 ) {
     let rules = rules
@@ -535,21 +573,8 @@ fn resolve_hitscans(
 
     for (entity, hitscan) in &hitscans {
         let to = hitscan.from + hitscan.direction * hitscan.range;
-        let best_ship = earliest_ship_hit(
-            hitscan.from,
-            to,
-            hitscan.owner,
-            0.0,
-            ships.iter().map(|(entity, body, _, health)| {
-                (
-                    entity,
-                    body.state.pos,
-                    body.radius,
-                    body.state.vel,
-                    health.is_some_and(|health| health.is_destroyed()),
-                )
-            }),
-        );
+        let best_ship =
+            earliest_ship_hit(hitscan.from, to, hitscan.owner, 0.0, hull_targets(&ships));
         let best_rocket = hitscan
             .projectile
             .anti_projectile
@@ -624,7 +649,8 @@ fn spawn_beam_flash(commands: &mut Commands, from: Vec2, to: Vec2) {
     ));
 }
 
-type ShipContact = (Entity, Vec2, Vec2, f32, Team, bool);
+/// Entity, position, velocity, team and whether it is destroyed.
+type ShipContact = (Entity, Vec2, Vec2, Team, bool);
 
 fn guide_bullet(bullet: &mut Bullet, contacts: &[ShipContact]) {
     let Some(guidance) = bullet.projectile.projectile.guidance else {
@@ -636,8 +662,8 @@ fn guide_bullet(bullet: &mut Bullet, contacts: &[ShipContact]) {
 
     if bullet.target.is_none() && !bullet.seeker_failed {
         let acquirable = |contact: &ShipContact| {
-            contact.4 != bullet.team
-                && !contact.5
+            contact.3 != bullet.team
+                && !contact.4
                 && bullet.projectile.pos.distance(contact.1) <= guidance.seek_range
         };
         let selected = bullet.selected_target.and_then(|entity| {
@@ -681,7 +707,7 @@ fn guide_bullet(bullet: &mut Bullet, contacts: &[ShipContact]) {
         return;
     };
     let distance = bullet.projectile.pos.distance(contact.1);
-    if contact.5 || contact.4 == bullet.team || distance > guidance.seek_range {
+    if contact.4 || contact.3 == bullet.team || distance > guidance.seek_range {
         bullet.target = None;
         bullet.seeker_failed = true;
         return;
@@ -708,7 +734,7 @@ fn step_bullets(
         Query<(Entity, &mut Bullet, &mut Transform)>,
     )>,
     mut impacts: MessageWriter<ProjectileImpact>,
-    ships: Query<(Entity, &ShipBody, &Team, Option<&Health>)>,
+    ships: ShipQuery,
 ) {
     let rules = rules
         .as_ref()
@@ -720,7 +746,6 @@ fn step_bullets(
                 entity,
                 body.state.pos,
                 body.state.vel,
-                body.radius,
                 *team,
                 health.is_some_and(|health| health.is_destroyed()),
             )
@@ -764,9 +789,7 @@ fn step_bullets(
             to,
             bullet.owner,
             bullet.projectile.projectile.radius,
-            contacts
-                .iter()
-                .map(|contact| (contact.0, contact.1, contact.3, contact.2, contact.5)),
+            hull_targets(&ships),
         );
 
         if bullet.projectile.projectile.anti_projectile {
@@ -830,8 +853,11 @@ fn step_bullets(
                 if health.is_some_and(|health| health.is_destroyed()) {
                     continue;
                 }
-                let delta = point - body.state.pos;
-                let distance = delta.length();
+                // Damage falls off with the distance to the nearest point of
+                // the hull, which is also where the blast pushes.
+                let blast_point =
+                    hull_closest_point(point, body.state.pos, body.state.heading, &body.hull);
+                let distance = blast_point.distance(point);
                 if distance > blast_radius {
                     continue;
                 }
@@ -839,16 +865,7 @@ fn step_bullets(
                 if scale <= 0.0 {
                     continue;
                 }
-                let radial = if distance > 1e-4 {
-                    (-delta) / distance
-                } else {
-                    Vec2::ZERO
-                };
-                let blast_point = if distance > 1e-4 {
-                    body.state.pos + delta / distance * body.radius
-                } else {
-                    body.state.pos
-                };
+                let radial = (body.state.pos - point).normalize_or_zero();
                 let blast_impulse = radial
                     * bullet.projectile.projectile.mass
                     * bullet.projectile.vel.length()
@@ -922,7 +939,7 @@ fn apply_impacts(
         }
 
         if result.structure_damage > 0.0
-            && let Some(index) = systems.nearest_module(local_impact, body.radius * 2.0)
+            && let Some(index) = systems.nearest_module(local_impact, body.radius() * 2.0)
         {
             let module_name = systems.modules[index].module.name.clone();
             let mount = systems.modules[index].mount.clone();
@@ -1100,10 +1117,11 @@ mod outcome_tests {
         let owner = app.world_mut().spawn_empty().id();
         let ally = app.world_mut().spawn_empty().id();
         let enemy = app.world_mut().spawn_empty().id();
+        let hull = crate::ship::tests::square_hull(4.0);
         let ships = vec![
-            (owner, Vec2::ZERO, 5.0, Vec2::ZERO, false),
-            (ally, Vec2::new(10.0, 0.0), 5.0, Vec2::ZERO, false),
-            (enemy, Vec2::new(20.0, 0.0), 5.0, Vec2::ZERO, false),
+            (owner, Vec2::ZERO, 0.0, &hull, Vec2::ZERO, false),
+            (ally, Vec2::new(10.0, 0.0), 0.0, &hull, Vec2::ZERO, false),
+            (enemy, Vec2::new(20.0, 0.0), 0.0, &hull, Vec2::ZERO, false),
         ];
         let hit = earliest_ship_hit(
             Vec2::new(-10.0, 0.0),
@@ -1144,12 +1162,13 @@ mod outcome_tests {
     fn projectile_sweep_benchmark() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins);
+        let hull = crate::ship::tests::square_hull(8.0);
         let mut ships = Vec::new();
         for index in 0_u16..40 {
             let entity = app.world_mut().spawn_empty().id();
             let x = f32::from(index % 8) * 100.0;
             let y = f32::from(index / 8) * 100.0;
-            ships.push((entity, Vec2::new(x, y), 8.0, Vec2::ZERO, false));
+            ships.push((entity, Vec2::new(x, y), 0.3, &hull, Vec2::ZERO, false));
         }
         let start = std::time::Instant::now();
         let mut hits = 0;
@@ -1184,7 +1203,7 @@ mod outcome_tests {
                     },
                     prev: alpha_sim::flight::ShipState::default(),
                     params: alpha_sim::flight::FlightParams::default(),
-                    radius: 10.0,
+                    hull: crate::ship::tests::square_hull(10.0),
                     control: alpha_sim::flight::ControlInput::default(),
                 },
                 Team::Hostile,
@@ -1198,7 +1217,7 @@ mod outcome_tests {
                     state: alpha_sim::flight::ShipState::default(),
                     prev: alpha_sim::flight::ShipState::default(),
                     params: alpha_sim::flight::FlightParams::default(),
-                    radius: 10.0,
+                    hull: crate::ship::tests::square_hull(10.0),
                     control: alpha_sim::flight::ControlInput::default(),
                 },
                 Team::Player,
@@ -1236,7 +1255,7 @@ mod outcome_tests {
             },
             prev: alpha_sim::flight::ShipState::default(),
             params: alpha_sim::flight::FlightParams::default(),
-            radius: 10.0,
+            hull: crate::ship::tests::square_hull(10.0),
             control: alpha_sim::flight::ControlInput::default(),
         };
 
@@ -1312,7 +1331,7 @@ mod outcome_tests {
                 state: alpha_sim::flight::ShipState::default(),
                 prev: alpha_sim::flight::ShipState::default(),
                 params: alpha_sim::flight::FlightParams::default(),
-                radius: 10.0,
+                hull: crate::ship::tests::square_hull(10.0),
                 control: alpha_sim::flight::ControlInput::default(),
             },
             Team::Player,
@@ -1393,7 +1412,7 @@ mod outcome_tests {
                     state: alpha_sim::flight::ShipState::default(),
                     prev: alpha_sim::flight::ShipState::default(),
                     params: alpha_sim::flight::FlightParams::default(),
-                    radius: 10.0,
+                    hull: crate::ship::tests::square_hull(10.0),
                     control: alpha_sim::flight::ControlInput::default(),
                 },
                 Team::Player,

@@ -681,11 +681,7 @@ fn check_ship(problems: &mut Vec<ContentError>, ship: &Sourced<ShipDef>) {
             format!("hull must be > 0, got {}", ship.hull),
         ));
     }
-    for (field, value) in [
-        ("mass", ship.mass),
-        ("radius", ship.radius),
-        ("length", ship.length),
-    ] {
+    for (field, value) in [("mass", ship.mass), ("length", ship.length)] {
         if !positive(value) {
             problems.push(invalid(
                 ship,
@@ -777,20 +773,6 @@ fn check_ship(problems: &mut Vec<ContentError>, ship: &Sourced<ShipDef>) {
                     region.id
                 ),
             ));
-        }
-        let bound = ship.radius.max(0.0) * 1.25;
-        for point in &region.polygon {
-            if point.length() > bound + 1e-3 {
-                problems.push(invalid(
-                    ship,
-                    key.clone(),
-                    format!(
-                        "armour region `{}` has a vertex outside 1.25 × radius",
-                        region.id
-                    ),
-                ));
-                break;
-            }
         }
     }
     for (index, a) in ship.armor_regions.iter().enumerate() {

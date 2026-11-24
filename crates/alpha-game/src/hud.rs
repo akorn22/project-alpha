@@ -673,7 +673,7 @@ mod tests {
                 state: alpha_sim::flight::ShipState::default(),
                 prev: alpha_sim::flight::ShipState::default(),
                 params: alpha_sim::flight::FlightParams::default(),
-                radius: 10.0,
+                hull: crate::ship::tests::square_hull(10.0),
                 control: alpha_sim::flight::ControlInput::default(),
             },
             Health(ShipHealth::new(Structure::new(100.0), Vec::new())),

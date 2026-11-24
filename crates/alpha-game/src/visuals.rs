@@ -261,12 +261,12 @@ fn draw_selected_target(
     };
     gizmos.circle_2d(
         body.state.pos,
-        body.radius * 2.0,
+        body.radius() * 2.0,
         Color::srgba(0.74, 0.79, 0.84, 0.5),
     );
     gizmos.cross_2d(
         body.state.pos,
-        body.radius * 0.8,
+        body.radius() * 0.8,
         Color::srgba(0.74, 0.79, 0.84, 0.35),
     );
 }
@@ -302,7 +302,7 @@ fn draw_tactical_contacts(
         let (ring, cross) = if tactical.active {
             (64.0, 18.0)
         } else {
-            ((10.0 * pixels).max(body.radius * 1.6), 4.0 * pixels)
+            ((10.0 * pixels).max(body.radius() * 1.6), 4.0 * pixels)
         };
         gizmos.circle_2d(body.state.pos, ring, color);
         gizmos.cross_2d(body.state.pos, cross, color);
@@ -372,7 +372,7 @@ fn draw_weapon_ranges(
             })
         };
         gizmos.linestrip_2d(arc(range), color.with_alpha(0.3));
-        let near = body.radius + fan;
+        let near = body.radius() + fan;
         if half_arc < std::f32::consts::PI - 1e-3 {
             let edges = [facing - half_arc, facing + half_arc]
                 .map(|edge| body.state.pos + Vec2::from_angle(edge) * near);
@@ -405,7 +405,7 @@ fn draw_player_marker(
     } else {
         gizmos.circle_2d(
             body.state.pos,
-            (body.radius * 1.7).max(11.0 * camera_scale(&camera)),
+            (body.radius() * 1.7).max(11.0 * camera_scale(&camera)),
             Color::srgba(0.8, 0.95, 1.0, 0.6),
         );
     }
