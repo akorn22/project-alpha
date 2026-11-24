@@ -19,7 +19,7 @@ use super::refit::{FleetRefit, RefitShip, loadout_module};
 use super::ui::{HangarUi, RefitLayer};
 use crate::content::GameContent;
 use crate::flight::cursor_world;
-use crate::ship::{ShipAssets, group_color};
+use crate::ship::{group_color, hull_mesh, hull_polygons};
 use crate::state::AppState;
 
 /// The ship is displayed nose-up, so it fits between the left and right panels.
@@ -167,7 +167,7 @@ fn fit_scale(content: Option<&GameContent>, refit: &FleetRefit) -> f32 {
 fn sync_scene(
     mut commands: Commands,
     content: Option<Res<GameContent>>,
-    assets: Res<ShipAssets>,
+    mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
     refit: Res<FleetRefit>,
     mut view: ResMut<HangarView>,
@@ -209,7 +209,7 @@ fn sync_scene(
         &mut commands,
         root,
         content.db(),
-        &assets,
+        &mut meshes,
         &mut materials,
         refit.selected,
         hull,
@@ -223,7 +223,7 @@ fn spawn_ship_display(
     commands: &mut Commands,
     root: Entity,
     db: &ContentDb,
-    assets: &ShipAssets,
+    meshes: &mut Assets<Mesh>,
     materials: &mut Assets<ColorMaterial>,
     ship_index: usize,
     hull: &ShipDef,
@@ -243,13 +243,9 @@ fn spawn_ship_display(
             .with_children(|display| {
                 display.spawn((
                     Name::new("hull"),
-                    Mesh2d(assets.hull.clone()),
+                    Mesh2d(meshes.add(hull_mesh(hull))),
                     MeshMaterial2d(materials.add(rgb(color, 0.34))),
-                    Transform::from_xyz(0.0, 0.0, 1.0).with_scale(Vec3::new(
-                        hull.length,
-                        hull.length,
-                        1.0,
-                    )),
+                    Transform::from_xyz(0.0, 0.0, 1.0),
                     Pickable::IGNORE,
                 ));
                 // A bright spine and cockpit block read as deck detail without
@@ -591,12 +587,6 @@ fn draw_scene(
         return;
     };
     let color = content.db().faction_color(ship.spawn.faction.as_ref());
-    let half_width = hull.length * 0.32;
-    let points = [
-        Vec2::new(hull.length * 0.5, 0.0),
-        Vec2::new(-hull.length * 0.5, half_width),
-        Vec2::new(-hull.length * 0.5, -half_width),
-    ];
     let rotate = Vec2::from_angle(SHIP_ROTATION);
     let rotate_point = |point: Vec2| {
         Vec2::new(
@@ -604,11 +594,13 @@ fn draw_scene(
             point.x * rotate.y + point.y * rotate.x,
         )
     };
-    let outline = points.map(rotate_point);
-    gizmos.linestrip_2d(
-        outline.iter().copied().chain(std::iter::once(outline[0])),
-        rgb(color, 0.9),
-    );
+    for polygon in hull_polygons(hull) {
+        let outline: Vec<Vec2> = polygon.iter().map(|point| rotate_point(*point)).collect();
+        gizmos.linestrip_2d(
+            outline.iter().copied().chain(outline.first().copied()),
+            rgb(color, 0.9),
+        );
+    }
 
     if matches!(ui.layer, RefitLayer::All | RefitLayer::Armour) {
         draw_armor_regions(hull, &refit, &rotate_point, &mut gizmos);

@@ -565,3 +565,22 @@ a damaged ship no way back.
 **Consequences:** focused fire on one ship's systems matters more than spread
 damage, since the crew can only fix one thing at a time. The result screen and
 HUD report offline systems instead of lost ones.
+
+## 0027 — Hulls are drawn as their armour regions
+
+**Context:** every hull was drawn as the same triangle scaled by `length`
+(0007), while the armour regions and mounts described a different shape, so
+modules and hit regions did not line up with what the player saw.
+
+**Decision:**
+
+* A hull's drawn shape is the union of its armour regions, filled in the
+  faction colour; a hull without regions falls back to the triangle.
+* Every mount must lie inside an armour region or on its border (validated).
+* The base hulls were re-authored so their regions enclose all mounts. The
+  existing rule that region vertices stay within `1.25 × radius` raised their
+  collision radii (Kestrel 24, Vulture 23, Mauler 33, Bastion 92).
+
+**Consequences:** what is drawn, what armour covers and where modules sit are
+the same shape. Hits are still tested against the collision circle, so the
+larger radii make small ships easier to hit than before.

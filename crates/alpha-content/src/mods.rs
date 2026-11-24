@@ -641,4 +641,44 @@ mod tests {
             report.errors
         );
     }
+
+    #[test]
+    fn a_mount_outside_the_armour_regions_is_reported() {
+        let root = scratch_dir("mount-outside-hull");
+        write_test_mod(&root, "test", "");
+        write(
+            &root.join("test/ships/kestrel.ron"),
+            r#"(
+                kind: "ship", id: "test.ship.kestrel", name: "Kestrel",
+                hull: 90.0, radius: 10.0, length: 20.0,
+                handling: (linear_drag: 0.3, angular_drag: 0.5),
+                armor_regions: [(
+                    id: "core", armor: 5.0, health: 50.0,
+                    polygon: [(-10.0, -6.0), (10.0, -6.0), (10.0, 6.0), (-10.0, 6.0)],
+                )],
+                mounts: [
+                    (id: "nose", offset: (10.0, 0.0), kind: weapon, size: small),
+                    (id: "wing", offset: (0.0, 9.0), kind: weapon, size: small),
+                ],
+            )"#,
+        );
+        let report = load_mods(&root);
+        let outside: Vec<&str> = report
+            .errors
+            .iter()
+            .filter_map(|error| match error {
+                ContentError::Invalid { message, .. }
+                    if message.contains("outside every armour region") =>
+                {
+                    Some(message.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(outside.len(), 1, "{:#?}", report.errors);
+        assert!(
+            outside[0].contains("`wing`"),
+            "the mount on the border is fine"
+        );
+    }
 }

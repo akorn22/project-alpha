@@ -14,7 +14,7 @@ use crate::combat::SimRng;
 use crate::content::GameContent;
 use crate::hangar::FleetRefit;
 use crate::menu::SelectedScenario;
-use crate::ship::{ShipAssets, Team, spawn_ship};
+use crate::ship::{Team, spawn_ship};
 use crate::state::{AppState, Paused};
 
 pub struct ArenaPlugin;
@@ -62,7 +62,7 @@ fn seed_from(id: &str) -> u64 {
 fn spawn_arena(
     mut commands: Commands,
     content: Res<GameContent>,
-    assets: Res<ShipAssets>,
+    mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
     mut rng: ResMut<SimRng>,
     mut paused: ResMut<Paused>,
@@ -109,7 +109,14 @@ fn spawn_arena(
     // Only use a refit that was built for this scenario. A stale refit (for
     // example after changing the selected scenario) falls back to the data.
     let refit = refit.as_deref().filter(|refit| refit.covers(scenario));
-    spawn_scenario(&mut commands, db, &assets, &mut materials, scenario, refit);
+    spawn_scenario(
+        &mut commands,
+        db,
+        &mut meshes,
+        &mut materials,
+        scenario,
+        refit,
+    );
 }
 
 /// The refit overrides a scenario spawn only when it covers the same slot and
@@ -134,7 +141,7 @@ fn spawn_seed(scenario_id: &str, spawn_index: usize) -> u64 {
 fn spawn_scenario(
     commands: &mut Commands,
     db: &alpha_content::ContentDb,
-    assets: &ShipAssets,
+    meshes: &mut Assets<Mesh>,
     materials: &mut Assets<ColorMaterial>,
     scenario: &ScenarioDef,
     refit: Option<&FleetRefit>,
@@ -143,7 +150,7 @@ fn spawn_scenario(
     if let Some(player) = spawn_ship(
         commands,
         db,
-        assets,
+        meshes,
         materials,
         player_spawn,
         Team::Player,
@@ -159,7 +166,7 @@ fn spawn_scenario(
         if spawn_ship(
             commands,
             db,
-            assets,
+            meshes,
             materials,
             spawn,
             Team::Player,
@@ -177,7 +184,7 @@ fn spawn_scenario(
         if spawn_ship(
             commands,
             db,
-            assets,
+            meshes,
             materials,
             spawn,
             Team::Hostile,

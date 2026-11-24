@@ -479,8 +479,8 @@ fn module_color(module: &crate::ship::ModuleRuntime) -> Color {
     }
 }
 
-/// One ship, nose up, fitted into a box: hull outline, armour regions that
-/// fade with health, damaged modules brighter and offline ones in the accent,
+/// One ship, nose up, fitted into a box: armour regions (the hull) that fade
+/// with health, damaged modules brighter and offline ones in the accent,
 /// the shield as a ring whose length is its charge, and a circle on the module
 /// the crew is repairing.
 #[allow(
@@ -498,26 +498,32 @@ fn draw_schematic(
     health: &Health,
     systems: &ShipSystems,
 ) {
+    // The armour regions are the hull; a hull without any is a triangle.
     let length = info.length.max(1.0);
-    let hull = [
-        Vec2::new(length * 0.5, 0.0),
-        Vec2::new(-length * 0.5, length * 0.32),
-        Vec2::new(-length * 0.5, -length * 0.32),
-    ];
-    let extent = hull
+    let fallback = health.armor.is_empty().then(|| {
+        [
+            Vec2::new(length * 0.5, 0.0),
+            Vec2::new(-length * 0.5, length * 0.32),
+            Vec2::new(-length * 0.5, -length * 0.32),
+        ]
+    });
+    let extent = fallback
         .iter()
+        .flatten()
         .chain(health.armor.iter().flat_map(|region| region.polygon.iter()))
         .chain(systems.modules.iter().map(|module| &module.mount.offset))
         .fold(Vec2::ONE, |extent, point| extent.max(point.abs()));
     let fit = (size.x * 0.4 / extent.y).min(size.y * 0.4 / extent.x);
     let map = |point: Vec2| center + Vec2::new(-point.y, point.x) * fit;
 
-    gizmos.linestrip_2d(
-        hull.iter()
-            .chain(std::iter::once(&hull[0]))
-            .map(|point| map(*point)),
-        MUTED_DIM.with_alpha(0.35),
-    );
+    if let Some(hull) = fallback {
+        gizmos.linestrip_2d(
+            hull.iter()
+                .chain(std::iter::once(&hull[0]))
+                .map(|point| map(*point)),
+            MUTED_DIM.with_alpha(0.35),
+        );
+    }
 
     for region in &health.armor {
         if region.polygon.len() < 3 {

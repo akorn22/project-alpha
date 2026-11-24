@@ -13,7 +13,7 @@
 
 use alpha_content::defs::{
     AiOrder, AutofirePriority, DamageType as ContentDamageType, EngineControl, ModuleDef,
-    ModuleKind, MountDef, ShipSpawn,
+    ModuleKind, MountDef, ShipDef, ShipSpawn,
 };
 use alpha_content::{ContentDb, ShipBuild};
 use alpha_sim::ai::AiParams;
@@ -27,6 +27,8 @@ use alpha_sim::flight::{ControlInput, FlightParams, ShipState, Thruster, Thruste
 use alpha_sim::math::lerp_angle;
 use alpha_sim::rng::Rng;
 use alpha_sim::shield::{DEFAULT_CHARGEUP_TIME, ShieldState};
+use bevy::asset::RenderAssetUsages;
+use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
 use crate::state::AppState;
@@ -35,26 +37,52 @@ pub struct ShipPlugin;
 
 impl Plugin for ShipPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, setup_ship_assets).add_systems(
+        app.add_systems(
             RunFixedMainLoop,
             interpolate_ships.in_set(RunFixedMainLoopSystems::AfterFixedMainLoop),
         );
     }
 }
 
-/// A unit triangle pointing along +X, scaled by the hull length.
-#[derive(Resource)]
-pub struct ShipAssets {
-    pub hull: Handle<Mesh>,
+/// The hull's shape in hull-local units (+X forward): its armour regions, or
+/// for a hull without regions a triangle of its length and width.
+pub fn hull_polygons(hull: &ShipDef) -> Vec<Vec<Vec2>> {
+    if hull.armor_regions.is_empty() {
+        let half_width = hull.width.unwrap_or(hull.length * 0.64) * 0.5;
+        let back = -hull.length * 0.5;
+        return vec![vec![
+            Vec2::new(hull.length * 0.5, 0.0),
+            Vec2::new(back, half_width),
+            Vec2::new(back, -half_width),
+        ]];
+    }
+    hull.armor_regions
+        .iter()
+        .map(|region| region.polygon.clone())
+        .collect()
 }
 
-fn setup_ship_assets(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
-    let hull = meshes.add(Triangle2d::new(
-        Vec2::new(0.5, 0.0),
-        Vec2::new(-0.5, 0.32),
-        Vec2::new(-0.5, -0.32),
-    ));
-    commands.insert_resource(ShipAssets { hull });
+/// A filled mesh of [`hull_polygons`]. Every polygon is convex (validated for
+/// armour regions), so each is a triangle fan from its first vertex.
+pub fn hull_mesh(hull: &ShipDef) -> Mesh {
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+    for polygon in hull_polygons(hull) {
+        let base = u32::try_from(positions.len()).unwrap_or(u32::MAX);
+        positions.extend(polygon.iter().map(|point| [point.x, point.y, 0.0]));
+        for corner in 1..u32::try_from(polygon.len()).unwrap_or(0).saturating_sub(1) {
+            indices.extend([base, base + corner, base + corner + 1]);
+        }
+    }
+    let count = positions.len();
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 0.0, 1.0]; count])
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0, 0.0]; count])
+    .with_inserted_indices(Indices::U32(indices))
 }
 
 /// The simulated part of a ship.
@@ -829,7 +857,7 @@ fn ai_params_for_build(build: &ShipBuild) -> AiParams {
 pub fn spawn_ship(
     commands: &mut Commands,
     db: &ContentDb,
-    assets: &ShipAssets,
+    meshes: &mut Assets<Mesh>,
     materials: &mut Assets<ColorMaterial>,
     spawn: &ShipSpawn,
     team: Team,
@@ -844,6 +872,7 @@ pub fn spawn_ship(
             return None;
         }
     };
+    let hull = meshes.add(hull_mesh(db.ship(&spawn.ship)?));
 
     let color = db.faction_color(spawn.faction.as_ref());
     let tint = if player {
@@ -906,9 +935,8 @@ pub fn spawn_ship(
         FireRequest::default(),
         SelectedTarget::default(),
         Transform::from_xyz(state.pos.x, state.pos.y, 1.0)
-            .with_rotation(Quat::from_rotation_z(state.heading))
-            .with_scale(Vec3::new(build.length, build.length, 1.0)),
-        Mesh2d(assets.hull.clone()),
+            .with_rotation(Quat::from_rotation_z(state.heading)),
+        Mesh2d(hull),
         MeshMaterial2d(materials.add(tint)),
         DespawnOnExit(AppState::Combat),
     ));
@@ -1001,6 +1029,43 @@ pub(crate) mod tests {
         );
         assert!(params.standoff < params.engage_range);
         assert!(params.projectile_speed > 0.0);
+    }
+
+    #[test]
+    fn the_hull_mesh_is_the_armour_regions() {
+        use alpha_content::load_mods;
+        use bevy::mesh::VertexAttributeValues;
+        use std::path::Path;
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/mods");
+        let report = load_mods(&root);
+        let kestrel = report
+            .db
+            .ship(&"base.ship.kestrel".parse().unwrap())
+            .expect("kestrel");
+        let mesh = hull_mesh(kestrel);
+
+        let triangles: usize = kestrel
+            .armor_regions
+            .iter()
+            .map(|region| region.polygon.len() - 2)
+            .sum();
+        assert_eq!(mesh.indices().map(Indices::len), Some(triangles * 3));
+        let Some(VertexAttributeValues::Float32x3(positions)) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("hull mesh has positions");
+        };
+        let corners: Vec<Vec2> = kestrel
+            .armor_regions
+            .iter()
+            .flat_map(|region| region.polygon.iter().copied())
+            .collect();
+        assert!(
+            positions
+                .iter()
+                .all(|[x, y, _]| corners.contains(&Vec2::new(*x, *y)))
+        );
     }
 
     #[test]

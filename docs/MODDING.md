@@ -128,16 +128,20 @@ strings.
     class: interceptor,          // interceptor | fighter | corvette | frigate | cruiser
     hull: 120.0,                 // hull points before armour modules
     mass: 24.0,                  // hull mass; modules add their own
-    radius: 16.0,                // collision circle
-    length: 56.0,                // visual triangle length
-    width: 36.0,                 // hull rectangle width (inertia estimate)
+    radius: 24.0,                // collision circle
+    length: 56.0,                // hull length (camera framing, inertia)
+    width: 40.0,                 // hull width (inertia estimate)
+    // The armour regions are also the hull's drawn shape: every mount must sit
+    // inside one or on its border.
     armor_regions: [
-        (id: "nose", polygon: [(4.0, -10.0), (20.0, 0.0), (4.0, 10.0)],
+        (id: "nose", polygon: [(4.0, -16.0), (22.0, -16.0), (30.0, 0.0),
+                               (22.0, 16.0), (4.0, 16.0)],
          armor: 6.0, health: 50.0),
-        (id: "core", polygon: [(-10.0, -12.0), (4.0, -12.0),
-                               (4.0, 12.0), (-10.0, 12.0)],
+        (id: "core", polygon: [(-12.0, -20.0), (4.0, -20.0),
+                               (4.0, 20.0), (-12.0, 20.0)],
          armor: 8.0, health: 70.0),
-        (id: "rear", polygon: [(-20.0, 0.0), (-10.0, -10.0), (-10.0, 10.0)],
+        (id: "rear", polygon: [(-26.0, -8.0), (-12.0, -14.0),
+                               (-12.0, 14.0), (-26.0, 8.0)],
          armor: 5.0, health: 40.0),
     ],
     handling: (
@@ -175,6 +179,13 @@ strings.
 )
 ```
 
+**Hull shape.** The armour regions are drawn as the hull, so together they
+should trace the whole ship. Each region is a convex polygon listed
+counter-clockwise (3–8 vertices); regions may touch but not overlap, and every
+vertex must lie within `1.25 × radius` of the centre. Every mount must lie
+inside a region or on its border; the validator reports any that does not. A
+hull with no regions is drawn as a triangle of `length` × `width`.
+
 Coordinates: +X is forward, +Y is up (Bevy 2D convention). `offset` is relative
 to the hull centre, in world units. For weapons, `angle` is added to the hull
 heading when firing. For engines, `angle` is the direction of the thrust force
@@ -202,8 +213,9 @@ you deliberately want an unstable hull. Every tick the ship sums all forces (`F 
 There is no hard speed cap. Drag balances thrust, giving each ship a terminal
 speed; boost raises main thrust temporarily.
 
-**Scale conventions.** Hulls are 50–80 units long; `radius` is roughly
-`0.3 × length`, and `width` defaults to `0.64 × length` if omitted. Main drives
+**Scale conventions.** Small hulls are 50–80 units long; `radius` is at least
+the farthest region vertex divided by 1.25 (about `0.43 × length`), and `width`
+defaults to `0.64 × length` if omitted. Main drives
 are in the thousands of force units (base `main_drive` is 1900), turn thrusters
 around 28, strafe around 650. Don't tune these in isolation: mass and inertia
 scale everything, and `inertia_multiplier` is the per-hull feel knob.

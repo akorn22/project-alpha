@@ -123,7 +123,7 @@ Fleet roles and real target selection come with the fleet milestone.
 
 ### Presentation
 
-Vector hulls (triangles scaled by hull length), tinted by faction, with a
+Vector hulls (the ship's armour regions, filled), tinted by faction, with a
 parallax starfield, a drawn arena boundary, hit/death debris and a text HUD.
 Hand-drawn sprites are the intended art direction; the vector hulls are
 placeholders until the art pipeline lands (see [ART.md](ART.md)).

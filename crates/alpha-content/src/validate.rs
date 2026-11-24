@@ -53,6 +53,17 @@ fn polygon_is_convex_ccw(polygon: &[Vec2]) -> bool {
     saw_positive && polygon_area(polygon) > 0.0
 }
 
+/// True when `point` lies inside a convex counter-clockwise polygon or within
+/// `tolerance` of its border.
+fn convex_contains(polygon: &[Vec2], point: Vec2, tolerance: f32) -> bool {
+    (0..polygon.len()).all(|index| {
+        let a = polygon[index];
+        let b = polygon[(index + 1) % polygon.len()];
+        let edge = b - a;
+        edge.perp_dot(point - a) >= -tolerance * edge.length()
+    })
+}
+
 fn projection(polygon: &[Vec2], axis: Vec2) -> (f32, f32) {
     let mut min = f32::INFINITY;
     let mut max = f32::NEG_INFINITY;
@@ -811,6 +822,21 @@ fn check_ship(problems: &mut Vec<ContentError>, ship: &Sourced<ShipDef>) {
                 ship,
                 key.clone(),
                 format!("mount `{}` has a non-finite offset", mount.id),
+            ));
+        } else if !ship.armor_regions.is_empty()
+            && !ship
+                .armor_regions
+                .iter()
+                .any(|region| convex_contains(&region.polygon, mount.offset, 0.01))
+        {
+            // The armour regions are the drawn hull, so every module sits on it.
+            problems.push(invalid(
+                ship,
+                key.clone(),
+                format!(
+                    "mount `{}` at ({}, {}) is outside every armour region",
+                    mount.id, mount.offset.x, mount.offset.y
+                ),
             ));
         }
         if !mount.angle.is_finite() {
