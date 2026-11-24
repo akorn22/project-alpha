@@ -209,7 +209,15 @@ fn ui_handler(
         &UiGlobalTransform,
         Option<&InheritedVisibility>,
     )>,
+    window: Query<&Window, With<PrimaryWindow>>,
 ) -> BrpResult {
+    // Physical pixels to logical window pixels, the coordinates `alpha/mouse`
+    // takes. Not the node's own inverse scale, which also undoes `UiScale`.
+    let to_window = 1.0
+        / window
+            .single()
+            .map_or(1.0, Window::scale_factor)
+            .max(f32::EPSILON);
     let filter = params
         .as_ref()
         .and_then(|params| params.get("contains"))
@@ -231,9 +239,8 @@ fn ui_handler(
         {
             continue;
         }
-        let scale = computed.inverse_scale_factor;
-        let center = transform.translation * scale;
-        let size = computed.size * scale;
+        let center = transform.translation * to_window;
+        let size = computed.size * to_window;
         nodes.push(json!({
             "text": content,
             "x": center.x,

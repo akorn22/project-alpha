@@ -18,9 +18,7 @@ use alpha_content::id::ModuleId;
 use alpha_content::{ContentDb, ShipBuild};
 use bevy::prelude::*;
 use bevy::text::FontSize;
-use bevy::ui::RepeatedGridTrack;
 use bevy::ui_widgets::ScrollArea;
-use std::fmt::Write as _;
 
 use super::refit::{
     FleetRefit, RefitShip, ShipStats, loadout_differs, loadout_module, visible_modules,
@@ -48,6 +46,8 @@ impl Plugin for HangarUiPlugin {
                     update_module_rows,
                     update_buttons,
                     update_panels,
+                    sync_stats,
+                    update_socket_tooltip,
                 )
                     .chain()
                     .run_if(in_state(AppState::Hangar)),
@@ -70,6 +70,13 @@ pub(super) enum RefitLayer {
     Weapons,
     Engines,
     Systems,
+}
+
+impl HangarUi {
+    /// The mount whose component drawer is open, if any.
+    pub(super) fn editing_mount(&self) -> Option<usize> {
+        self.selection.as_ref().map(|selection| selection.mount)
+    }
 }
 
 impl RefitLayer {
@@ -116,6 +123,11 @@ pub(super) struct HangarUi {
     confirmation_spawned: Option<ResetScope>,
     groups_open: bool,
     groups_dirty: bool,
+    stats_key: Option<StatsKey>,
+    /// The drawer's full comparison table is expanded.
+    details_open: bool,
+    /// Last module clicked in the drawer and when, for double-click equip.
+    last_option_click: Option<(ModuleId, f64)>,
 }
 
 #[derive(Clone, Debug)]
@@ -126,7 +138,8 @@ struct SlotSelection {
     equipped: Option<ModuleId>,
 }
 
-type OverlayKey = (usize, usize, Option<ModuleId>, Option<ModuleId>);
+/// Ship, mount, candidate, equipped, and whether the full details are open.
+type OverlayKey = (usize, usize, Option<ModuleId>, Option<ModuleId>, bool);
 
 #[derive(Component)]
 struct FleetRow {
@@ -135,8 +148,8 @@ struct FleetRow {
 
 #[derive(Component)]
 enum FleetRowText {
-    Title(usize),
     Name(usize),
+    Hull(usize),
     Indicator(usize),
 }
 
@@ -150,6 +163,9 @@ struct LayerButton(RefitLayer);
 
 #[derive(Component)]
 struct SelectionOverlay;
+
+#[derive(Component)]
+struct DetailsToggle;
 
 #[derive(Component)]
 struct ConfirmationOverlay;
@@ -208,11 +224,27 @@ enum ResetScope {
 }
 
 #[derive(Component)]
+struct SidePanel;
+
+/// Follows the cursor over a socket or armour region.
+#[derive(Component)]
+struct SocketTooltip;
+
+#[derive(Component)]
+enum SocketTooltipText {
+    Title,
+    Detail,
+}
+
+#[derive(Component)]
+struct StatsRoot;
+
+#[derive(Component)]
 enum PanelText {
     InfoTitle,
     InfoSub,
     InfoBody,
-    Stats,
+    Mounts,
 }
 
 // --------------------------------------------------------------------------
@@ -263,7 +295,12 @@ fn spawn_hangar_ui(commands: &mut Commands, refit: &FleetRefit) {
                 top: px(0.0),
                 width: percent(100.0),
                 height: percent(100.0),
-                padding: UiRect::all(px(16.0)),
+                padding: UiRect {
+                    left: px(16.0),
+                    right: px(16.0),
+                    top: px(16.0),
+                    bottom: px(ACTION_BAR_HEIGHT + 28.0),
+                },
                 flex_direction: FlexDirection::Row,
                 justify_content: JustifyContent::SpaceBetween,
                 align_items: AlignItems::FlexStart,
@@ -275,33 +312,61 @@ fn spawn_hangar_ui(commands: &mut Commands, refit: &FleetRefit) {
         ))
         .with_children(|root| {
             spawn_fleet_panel(root, refit);
-            spawn_layer_selector(root);
-            spawn_info_panel(root);
+            spawn_side_panel(root);
+            spawn_action_bar(root);
+            root.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    padding: UiRect::axes(px(9.0), px(6.0)),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: px(2.0),
+                    display: Display::None,
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.02, 0.035, 0.06, 0.95)),
+                Outline::new(px(1.0), px(0.0), Color::srgba(0.3, 0.5, 0.7, 0.7)),
+                GlobalZIndex(30),
+                Pickable::IGNORE,
+                SocketTooltip,
+            ))
+            .with_children(|tooltip| {
+                tooltip.spawn((label("", 12.0, VALUE), SocketTooltipText::Title));
+                tooltip.spawn((label("", 10.5, DIM), SocketTooltipText::Detail));
+            });
         });
 }
 
-fn spawn_layer_selector(parent: &mut ChildSpawnerCommands) {
+const ACTION_BAR_HEIGHT: f32 = 44.0;
+
+/// Bottom bar: leave on the left, layer tabs in the middle, fleet-wide
+/// actions and FINISH on the right.
+fn spawn_action_bar(parent: &mut ChildSpawnerCommands) {
     parent
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
-                left: percent(50.0),
-                bottom: px(18.0),
-                margin: UiRect::left(px(-236.0)),
-                width: px(472.0),
+                left: px(16.0),
+                right: px(16.0),
+                bottom: px(16.0),
+                height: px(ACTION_BAR_HEIGHT),
                 padding: UiRect::axes(px(8.0), px(6.0)),
                 flex_direction: FlexDirection::Row,
                 align_items: AlignItems::Center,
-                column_gap: px(4.0),
+                column_gap: px(6.0),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.03, 0.05, 0.082, 0.88)),
+            BackgroundColor(Color::srgba(0.03, 0.05, 0.082, 0.92)),
             Outline::new(px(1.0), px(0.0), Color::srgba(0.2, 0.35, 0.5, 0.55)),
             GlobalZIndex(4),
             Pickable::IGNORE,
         ))
         .with_children(|bar| {
-            bar.spawn(label("LAYER", 10.0, Color::srgb(0.55, 0.82, 1.0)));
+            spawn_action(bar, "BACK", HangarAction::Back, false);
+            bar.spawn(Node {
+                flex_grow: 1.0,
+                ..default()
+            });
+            bar.spawn(label("SHOW", 10.0, Color::srgb(0.45, 0.58, 0.7)));
             for layer in [
                 RefitLayer::All,
                 RefitLayer::Armour,
@@ -311,8 +376,8 @@ fn spawn_layer_selector(parent: &mut ChildSpawnerCommands) {
             ] {
                 bar.spawn((
                     Node {
-                        flex_grow: 1.0,
-                        padding: UiRect::axes(px(7.0), px(5.0)),
+                        min_width: px(74.0),
+                        padding: UiRect::axes(px(10.0), px(7.0)),
                         align_items: AlignItems::Center,
                         justify_content: JustifyContent::Center,
                         ..default()
@@ -323,9 +388,17 @@ fn spawn_layer_selector(parent: &mut ChildSpawnerCommands) {
                     LayerButton(layer),
                 ))
                 .with_children(|button| {
-                    button.spawn(label(layer.label(), 9.5, Color::srgb(0.65, 0.78, 0.9)));
+                    button.spawn(label(layer.label(), 10.5, Color::srgb(0.7, 0.82, 0.92)));
                 });
             }
+            bar.spawn(Node {
+                flex_grow: 1.0,
+                ..default()
+            });
+            spawn_action(bar, "RESET SHIP", HangarAction::ResetShip, false);
+            spawn_action(bar, "RESET ALL", HangarAction::ResetAll, false);
+            spawn_action(bar, "FIRE GROUPS", HangarAction::OpenGroups, false);
+            spawn_action(bar, "FINISH", HangarAction::Finish, true);
         });
 }
 
@@ -383,10 +456,10 @@ fn spawn_fleet_panel(parent: &mut ChildSpawnerCommands, refit: &FleetRefit) {
     parent
         .spawn((
             Node {
-                width: px(274.0),
+                width: px(250.0),
                 max_height: percent(100.0),
                 flex_direction: FlexDirection::Column,
-                row_gap: px(7.0),
+                row_gap: px(6.0),
                 ..panel().0
             },
             panel().1,
@@ -399,13 +472,6 @@ fn spawn_fleet_panel(parent: &mut ChildSpawnerCommands, refit: &FleetRefit) {
             for index in 0..refit.ships.len() {
                 spawn_fleet_row(panel, index);
             }
-
-            panel.spawn(Node {
-                flex_grow: 1.0,
-                min_height: px(8.0),
-                ..default()
-            });
-            spawn_action_row(panel);
         });
 }
 
@@ -427,8 +493,8 @@ fn spawn_fleet_row(parent: &mut ChildSpawnerCommands, index: usize) {
         ))
         .with_children(|row| {
             row.spawn((
-                label("", 13.5, Color::srgb(0.85, 0.91, 0.98)),
-                FleetRowText::Title(index),
+                label("", 14.0, Color::srgb(0.85, 0.91, 0.98)),
+                FleetRowText::Name(index),
             ));
             row.spawn(Node {
                 width: percent(100.0),
@@ -440,13 +506,12 @@ fn spawn_fleet_row(parent: &mut ChildSpawnerCommands, index: usize) {
             .with_children(|bottom| {
                 bottom.spawn((
                     label("", 10.5, Color::srgb(0.55, 0.66, 0.76)),
-                    FleetRowText::Name(index),
+                    FleetRowText::Hull(index),
                 ));
                 bottom.spawn(Node {
                     flex_grow: 1.0,
                     ..default()
                 });
-                // Reserved for later status markers (empty mounts, damage, …).
                 bottom.spawn((
                     Node {
                         min_width: px(46.0),
@@ -457,33 +522,6 @@ fn spawn_fleet_row(parent: &mut ChildSpawnerCommands, index: usize) {
                     FleetRowText::Indicator(index),
                 ));
             });
-        });
-}
-
-fn spawn_action_row(parent: &mut ChildSpawnerCommands) {
-    parent
-        .spawn(Node {
-            display: Display::Grid,
-            width: percent(100.0),
-            grid_template_columns: RepeatedGridTrack::flex(2, 1.0),
-            column_gap: px(5.0),
-            row_gap: px(5.0),
-            ..default()
-        })
-        .with_children(|grid| {
-            spawn_action(grid, "FINISH", HangarAction::Finish, true);
-            spawn_action(grid, "BACK", HangarAction::Back, false);
-            spawn_action(grid, "RESET SHIP", HangarAction::ResetShip, false);
-            spawn_action(grid, "RESET ALL", HangarAction::ResetAll, false);
-        });
-    parent
-        .spawn((Node {
-            width: percent(100.0),
-            margin: UiRect::top(px(5.0)),
-            ..default()
-        },))
-        .with_children(|row| {
-            spawn_action(row, "FIRE GROUPS", HangarAction::OpenGroups, false);
         });
 }
 
@@ -537,63 +575,518 @@ fn button_outline(primary: bool, hovered: bool) -> Color {
     }
 }
 
-fn spawn_info_panel(parent: &mut ChildSpawnerCommands) {
+/// The selected ship's header and statistics cards. Hidden while the
+/// component drawer is open, which takes its place.
+fn spawn_side_panel(parent: &mut ChildSpawnerCommands) {
     parent
         .spawn((
             Node {
-                width: px(336.0),
+                width: px(SIDE_PANEL_WIDTH),
                 max_height: percent(100.0),
                 flex_direction: FlexDirection::Column,
-                row_gap: px(7.0),
+                row_gap: px(6.0),
                 ..panel().0
             },
             panel().1,
             panel().2,
+            SidePanel,
         ))
         .with_children(|panel| {
-            panel.spawn(title("INFORMATION"));
             panel.spawn((
-                label("", 17.0, Color::srgb(0.85, 0.93, 1.0)),
+                label("", 20.0, Color::srgb(0.9, 0.95, 1.0)),
                 PanelText::InfoTitle,
             ));
             panel.spawn((
-                label("", 10.5, Color::srgb(0.55, 0.7, 0.84)),
+                label("", 11.0, Color::srgb(0.55, 0.7, 0.84)),
                 PanelText::InfoSub,
             ));
-            panel
-                .spawn((
-                    Node {
-                        width: percent(100.0),
-                        min_height: px(76.0),
-                        padding: UiRect::all(px(8.0)),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(0.015, 0.03, 0.05, 0.55)),
-                    Outline::new(px(1.0), px(0.0), Color::srgba(0.15, 0.26, 0.38, 0.5)),
-                ))
-                .with_children(|info| {
-                    info.spawn((
-                        Node {
-                            width: percent(100.0),
-                            ..default()
-                        },
-                        label("", 10.0, Color::srgb(0.48, 0.6, 0.71)),
-                        PanelText::InfoBody,
-                    ));
-                });
-
+            panel.spawn((
+                label("", 10.5, Color::srgb(0.5, 0.62, 0.72)),
+                PanelText::InfoBody,
+            ));
+            panel.spawn((
+                label("", 10.5, Color::srgb(0.62, 0.74, 0.86)),
+                PanelText::Mounts,
+            ));
             panel.spawn(divider());
-            panel.spawn(title("STATISTICS"));
             panel.spawn((
                 Node {
                     width: percent(100.0),
                     flex_grow: 1.0,
+                    min_height: px(0.0),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: px(8.0),
+                    overflow: Overflow::scroll_y(),
                     ..default()
                 },
-                label("", 10.5, Color::srgb(0.74, 0.82, 0.9)),
-                PanelText::Stats,
+                ScrollArea,
+                ScrollPosition::default(),
+                StatsRoot,
             ));
         });
+}
+
+const SIDE_PANEL_WIDTH: f32 = 360.0;
+const GOOD: Color = Color::srgb(0.45, 0.9, 0.6);
+const BAD: Color = Color::srgb(0.95, 0.5, 0.42);
+const DIM: Color = Color::srgb(0.5, 0.62, 0.72);
+const VALUE: Color = Color::srgb(0.88, 0.94, 1.0);
+const ACCENT: Color = Color::srgb(0.55, 0.82, 1.0);
+
+/// A change against the scenario default: text and whether it is good.
+type Change = Option<(String, bool)>;
+
+/// The change from `base` to `current`, if it is visible at `precision`
+/// decimals. `higher_is_better` decides its colour.
+fn change(current: f32, base: Option<f32>, precision: usize, higher_is_better: bool) -> Change {
+    let delta = current - base?;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+    let threshold = 0.5 * 10_f32.powi(-(precision as i32));
+    (delta.abs() >= threshold).then(|| {
+        (
+            format!("{delta:+.precision$}"),
+            (delta > 0.0) == higher_is_better,
+        )
+    })
+}
+
+fn card(
+    parent: &mut ChildSpawnerCommands,
+    heading: &str,
+    body: impl FnOnce(&mut ChildSpawnerCommands),
+) {
+    parent
+        .spawn((
+            Node {
+                width: percent(100.0),
+                flex_direction: FlexDirection::Column,
+                padding: UiRect::all(px(9.0)),
+                row_gap: px(4.0),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.05, 0.085, 0.13, 0.85)),
+            Outline::new(px(1.0), px(0.0), Color::srgba(0.16, 0.28, 0.4, 0.6)),
+            Pickable::IGNORE,
+        ))
+        .with_children(|card| {
+            card.spawn(label(heading, 10.5, ACCENT));
+            body(card);
+        });
+}
+
+/// `label ........ value  change`
+fn stat_row(parent: &mut ChildSpawnerCommands, name: &str, value: String, delta: Change) {
+    parent
+        .spawn((
+            Node {
+                width: percent(100.0),
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Center,
+                column_gap: px(8.0),
+                ..default()
+            },
+            Pickable::IGNORE,
+        ))
+        .with_children(|row| {
+            row.spawn((
+                label(name, 11.5, DIM),
+                Node {
+                    flex_grow: 1.0,
+                    ..default()
+                },
+            ));
+            row.spawn(label(value, 12.0, VALUE));
+            let (text, color) = delta.map_or((String::new(), DIM), |(text, good)| {
+                (text, if good { GOOD } else { BAD })
+            });
+            row.spawn((
+                label(text, 10.5, color),
+                Node {
+                    width: px(58.0),
+                    ..default()
+                },
+                TextLayout::justify(Justify::Right),
+            ));
+        });
+}
+
+/// A thin bar, `fraction` full.
+fn bar(parent: &mut ChildSpawnerCommands, fraction: f32, color: Color) {
+    parent
+        .spawn((
+            Node {
+                width: percent(100.0),
+                height: px(4.0),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.3, 0.4, 0.5, 0.25)),
+            Pickable::IGNORE,
+        ))
+        .with_children(|track| {
+            track.spawn((
+                Node {
+                    width: percent(fraction.clamp(0.0, 1.0) * 100.0),
+                    height: percent(100.0),
+                    ..default()
+                },
+                BackgroundColor(color),
+                Pickable::IGNORE,
+            ));
+        });
+}
+
+/// What the statistics cards were last built for.
+type StatsKey = (
+    usize,
+    Vec<MountFitting>,
+    Vec<alpha_content::defs::GroupSettingDef>,
+);
+
+fn sync_stats(
+    mut commands: Commands,
+    content: Res<GameContent>,
+    refit: Res<FleetRefit>,
+    mut ui: ResMut<HangarUi>,
+    roots: Query<Entity, With<StatsRoot>>,
+) {
+    let Some(ship) = refit.selected_ship() else {
+        return;
+    };
+    let key = (
+        refit.selected,
+        ship.spawn.loadout.clone(),
+        ship.spawn.group_settings.clone(),
+    );
+    let Ok(root) = roots.single() else {
+        return;
+    };
+    if ui.stats_key.as_ref() == Some(&key) {
+        return;
+    }
+    ui.stats_key = Some(key);
+    commands.entity(root).despawn_children();
+    let db = content.db();
+    commands
+        .entity(root)
+        .with_children(|cards| spawn_stat_cards(cards, db, &refit, ship));
+}
+
+#[allow(clippy::too_many_lines)]
+fn spawn_stat_cards(
+    parent: &mut ChildSpawnerCommands,
+    db: &ContentDb,
+    refit: &FleetRefit,
+    ship: &RefitShip,
+) {
+    let Ok(build) = db.build_ship(&ship.spawn) else {
+        parent.spawn(label("This loadout does not build.", 11.5, BAD));
+        return;
+    };
+    let current = ShipStats::from_build(&build);
+    let mut default_spawn = ship.spawn.clone();
+    default_spawn.loadout.clone_from(&ship.default_loadout);
+    let default_build = db.build_ship(&default_spawn).ok();
+    let base = default_build.as_ref().map(ShipStats::from_build);
+    let base_of = |value: fn(&ShipStats) -> f32| base.as_ref().map(value);
+
+    card(parent, "HULL & ARMOUR", |card| {
+        stat_row(
+            card,
+            "Structure",
+            format!("{:.0}", current.hull),
+            change(current.hull, base_of(|stats| stats.hull), 0, true),
+        );
+        stat_row(
+            card,
+            "Mass",
+            format!("{:.1} t", current.mass),
+            change(current.mass, base_of(|stats| stats.mass), 1, false),
+        );
+        let strongest = build
+            .armor_regions
+            .iter()
+            .map(|region| region.armor)
+            .fold(30.0_f32, f32::max);
+        for region in &build.armor_regions {
+            let before = default_build.as_ref().and_then(|build| {
+                build
+                    .armor_regions
+                    .iter()
+                    .find(|other| other.id == region.id)
+                    .map(|other| other.armor)
+            });
+            stat_row(
+                card,
+                &capitalise(&region.id),
+                format!("{:.0} armour  |  {:.0} hp", region.armor, region.health),
+                change(region.armor, before, 0, true),
+            );
+            bar(
+                card,
+                region.armor / strongest,
+                Color::srgba(0.55, 0.72, 0.88, 0.8),
+            );
+        }
+    });
+
+    card(parent, "FLIGHT", |card| {
+        stat_row(
+            card,
+            "Acceleration",
+            format!("{:.1} u/s/s", current.accel()),
+            change(current.accel(), base_of(ShipStats::accel), 1, true),
+        );
+        stat_row(
+            card,
+            "Top speed",
+            format!("{:.0} u/s", finite_or_zero(current.top_speed())),
+            change(
+                finite_or_zero(current.top_speed()),
+                base_of(|stats| finite_or_zero(stats.top_speed())),
+                0,
+                true,
+            ),
+        );
+        stat_row(
+            card,
+            "Turn rate",
+            format!("{:.2} rad/s", current.turn_rate()),
+            change(current.turn_rate(), base_of(ShipStats::turn_rate), 2, true),
+        );
+    });
+
+    card(parent, "WEAPONS", |card| {
+        stat_row(
+            card,
+            "Damage per second",
+            format!("{:.1}", current.dps),
+            change(current.dps, base_of(|stats| stats.dps), 1, true),
+        );
+        for group in 1..=5_u8 {
+            let weapons: Vec<&WeaponDef> = build
+                .fitted
+                .iter()
+                .filter(|fitted| fitted.group == group)
+                .filter_map(|fitted| fitted.weapon.as_ref())
+                .collect();
+            if weapons.is_empty() {
+                continue;
+            }
+            let mut names: Vec<(String, usize)> = Vec::new();
+            for weapon in &weapons {
+                match names.iter_mut().find(|(name, _)| *name == weapon.name) {
+                    Some((_, count)) => *count += 1,
+                    None => names.push((weapon.name.clone(), 1)),
+                }
+            }
+            let list = names
+                .iter()
+                .map(|(name, count)| {
+                    if *count > 1 {
+                        format!("{count}x {name}")
+                    } else {
+                        name.clone()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let mut details = vec![if refit.group_autofire(db, group) {
+                format!(
+                    "auto | {}",
+                    priority_label(effective_priority(db, ship, group))
+                )
+            } else {
+                "manual".to_owned()
+            }];
+            let rounds: u32 = weapons
+                .iter()
+                .filter_map(|weapon| weapon.ammo.as_ref())
+                .map(|ammo| ammo.capacity)
+                .sum();
+            if rounds > 0 {
+                details.push(format!("{rounds} rounds"));
+            }
+            let energy: f32 = weapons
+                .iter()
+                .map(|weapon| weapon_energy_per_shot(weapon))
+                .sum();
+            if energy > 0.0 {
+                details.push(format!("{energy:.1} energy / volley"));
+            }
+            card.spawn((
+                Node {
+                    width: percent(100.0),
+                    flex_direction: FlexDirection::Column,
+                    margin: UiRect::top(px(3.0)),
+                    row_gap: px(1.0),
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ))
+            .with_children(|entry| {
+                entry.spawn(label(format!("Group {group}"), 10.5, ACCENT));
+                entry.spawn(label(list, 11.5, VALUE));
+                entry.spawn(label(details.join("  |  "), 10.0, DIM));
+            });
+        }
+    });
+
+    card(parent, "POWER", |card| {
+        stat_row(
+            card,
+            "Reactor",
+            format!("+{:.1} /s", current.reactor_output),
+            change(
+                current.reactor_output,
+                base_of(|stats| stats.reactor_output),
+                1,
+                true,
+            ),
+        );
+        stat_row(
+            card,
+            "Draw at full use",
+            format!("{:.1} /s", current.sustained_draw),
+            change(
+                current.sustained_draw,
+                base_of(|stats| stats.sustained_draw),
+                1,
+                false,
+            ),
+        );
+        let load = if current.reactor_output > 0.0 {
+            current.sustained_draw / current.reactor_output
+        } else {
+            1.0
+        };
+        bar(
+            card,
+            load,
+            if load <= 1.0 {
+                Color::srgba(0.45, 0.8, 0.6, 0.8)
+            } else {
+                Color::srgba(0.95, 0.6, 0.4, 0.85)
+            },
+        );
+        stat_row(
+            card,
+            "Battery",
+            format!("{:.0}", current.battery_capacity),
+            change(
+                current.battery_capacity,
+                base_of(|stats| stats.battery_capacity),
+                0,
+                true,
+            ),
+        );
+        let (status, good) = match current.time_to_empty {
+            Some(seconds) => (format!("empties in {seconds:.0} s"), false),
+            None => ("stable".to_owned(), true),
+        };
+        card.spawn(label(status, 10.5, if good { GOOD } else { BAD }));
+    });
+
+    if build.shield > 0.0 {
+        card(parent, "SHIELD", |card| {
+            stat_row(
+                card,
+                "Capacity",
+                format!("{:.0}", current.shield),
+                change(current.shield, base_of(|stats| stats.shield), 0, true),
+            );
+            stat_row(
+                card,
+                "Regeneration",
+                format!("{:.1} /s", current.shield_regen),
+                change(
+                    current.shield_regen,
+                    base_of(|stats| stats.shield_regen),
+                    1,
+                    true,
+                ),
+            );
+            stat_row(
+                card,
+                "Energy",
+                format!(
+                    "{:.1} up  |  {:.1} regen",
+                    build.shield_upkeep, build.shield_regen_cost
+                ),
+                None,
+            );
+            stat_row(
+                card,
+                "Recharge delay",
+                format!("{:.1} s", build.shield_recharge_delay),
+                None,
+            );
+        });
+    }
+}
+
+/// What the hovered socket or armour region is and what is fitted in it,
+/// next to the cursor.
+#[allow(clippy::type_complexity)]
+fn update_socket_tooltip(
+    content: Res<GameContent>,
+    refit: Res<FleetRefit>,
+    ui: Res<HangarUi>,
+    ui_scale: Res<UiScale>,
+    window: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    mut tooltip: Query<&mut Node, With<SocketTooltip>>,
+    mut texts: Query<(&SocketTooltipText, &mut Text)>,
+) {
+    let Ok(mut node) = tooltip.single_mut() else {
+        return;
+    };
+    let db = content.db();
+    let hovered = ui.hovered_slot.and_then(|index| {
+        let ship = refit.selected_ship()?;
+        let mount = db.ship(&ship.spawn.ship)?.mounts.get(index)?;
+        let cursor = window.single().ok()?.cursor_position()?;
+        Some((ship, mount, cursor))
+    });
+    let Some((ship, mount, cursor)) = hovered else {
+        if node.display != Display::None {
+            node.display = Display::None;
+        }
+        return;
+    };
+    let ui_units = cursor / ui_scale.0.max(f32::EPSILON);
+    node.display = Display::Flex;
+    node.left = px(ui_units.x + 16.0);
+    node.top = px(ui_units.y + 16.0);
+
+    let title = match (mount.kind, mount.armor_region.as_deref()) {
+        (alpha_content::defs::MountKind::Armor, Some(region)) => {
+            format!("{} armour", capitalise(region))
+        }
+        _ => capitalise(&mount.id),
+    };
+    let detail = loadout_module(&ship.spawn, &mount.id)
+        .and_then(|id| db.module(id))
+        .map_or_else(
+            || format!("Empty  |  {} {}", mount.size.label(), mount.kind.label()),
+            |module| format!("{}  |  {}", module.name, module_summary(db, module)),
+        );
+    for (kind, mut text) in &mut texts {
+        let value = match kind {
+            SocketTooltipText::Title => &title,
+            SocketTooltipText::Detail => &detail,
+        };
+        if text.0 != *value {
+            text.0.clone_from(value);
+        }
+    }
+}
+
+/// `left_wing` → `Left wing`.
+fn capitalise(id: &str) -> String {
+    let text = id.replace('_', " ");
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
 }
 
 // --------------------------------------------------------------------------
@@ -602,9 +1095,20 @@ fn spawn_info_panel(parent: &mut ChildSpawnerCommands) {
 
 fn hangar_keys(
     keys: Res<ButtonInput<KeyCode>>,
+    content: Option<Res<GameContent>>,
+    mut refit: ResMut<FleetRefit>,
     mut ui: ResMut<HangarUi>,
     mut next: ResMut<NextState<AppState>>,
 ) {
+    if keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]) && ui.selection.is_some() {
+        apply_selection_action(
+            &SelectionAction::Equip,
+            content.as_deref(),
+            &mut refit,
+            &mut ui,
+        );
+        return;
+    }
     if keys.just_pressed(KeyCode::Escape) {
         if ui.groups_open {
             ui.groups_open = false;
@@ -644,6 +1148,7 @@ fn sync_overlay(
             selection.mount,
             selection.candidate.clone(),
             selection.equipped.clone(),
+            ui.details_open,
         )
     });
     if ui.overlay == key {
@@ -659,7 +1164,13 @@ fn sync_overlay(
     let (Some(selection), Some(content)) = (selection, content) else {
         return;
     };
-    spawn_selection_overlay(&mut commands, content.db(), &refit, &selection);
+    spawn_selection_overlay(
+        &mut commands,
+        content.db(),
+        &refit,
+        &selection,
+        ui.details_open,
+    );
 }
 
 fn sync_confirmation(
@@ -1036,11 +1547,39 @@ fn spawn_group_setting_row(
         });
 }
 
+/// Attribute rows shown in the drawer before "show all details", by label.
+const KEY_ROWS: &[&str] = &[
+    "Region",
+    "DPS",
+    "Damage",
+    "Damage type",
+    "Range",
+    "Tracking",
+    "Magazine",
+    "Energy / shot",
+    "Energy / s",
+    "Thrust",
+    "Control",
+    "Energy / thrust",
+    "Armour",
+    "Armour hp",
+    "Structure",
+    "Shield",
+    "Regen",
+    "Upkeep",
+    "Power",
+    "Battery",
+    "Mass",
+];
+
+/// The component drawer: docked on the right so the ship and the edited
+/// socket stay visible.
 fn spawn_selection_overlay(
     commands: &mut Commands,
     db: &ContentDb,
     refit: &FleetRefit,
     selection: &SlotSelection,
+    details_open: bool,
 ) {
     let Some(ship) = refit.ships.get(selection.ship) else {
         return;
@@ -1061,100 +1600,254 @@ fn spawn_selection_overlay(
         .as_ref()
         .and_then(|id| db.module(id))
         .map(|module| &module.def);
-    let options = visible_modules(db, &ship.spawn.ship, mount, false);
+    let mut options = visible_modules(db, &ship.spawn.ship, mount, false);
+    // The equipped module first, so it is always in view.
+    if let Some(index) = options
+        .iter()
+        .position(|id| Some(id) == selection.equipped.as_ref())
+    {
+        let equipped = options.remove(index);
+        options.insert(0, equipped);
+    }
     let rows = comparison_rows(db, ship, mount, candidate, equipped);
+    let split = rows
+        .iter()
+        .position(|row| row.section && row.label == "PROJECTED SHIP")
+        .unwrap_or(rows.len());
+    let (attributes, projected) = rows.split_at(split);
+    let changes: Vec<&CompareRow> = projected
+        .iter()
+        .filter(|row| !row.section && row.delta.is_some())
+        .collect();
 
     commands
         .spawn((
-            Name::new("component picker"),
+            Name::new("component drawer"),
             Node {
                 position_type: PositionType::Absolute,
-                left: px(0.0),
-                top: px(0.0),
-                width: percent(100.0),
-                height: percent(100.0),
-                padding: UiRect::all(px(22.0)),
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
+                right: px(16.0),
+                top: px(16.0),
+                bottom: px(ACTION_BAR_HEIGHT + 28.0),
+                width: px(DRAWER_WIDTH),
+                padding: UiRect::all(px(12.0)),
+                flex_direction: FlexDirection::Column,
+                row_gap: px(8.0),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.004, 0.008, 0.016, 0.62)),
+            BackgroundColor(Color::srgba(0.03, 0.05, 0.082, 0.96)),
+            Outline::new(px(1.0), px(0.0), Color::srgba(0.28, 0.48, 0.68, 0.7)),
             GlobalZIndex(10),
             SelectionOverlay,
             DespawnOnExit(AppState::Hangar),
         ))
-        .with_children(|overlay| {
-            overlay
-                .spawn((
-                    Node {
-                        width: px(900.0),
-                        max_width: percent(96.0),
-                        height: px(566.0),
-                        max_height: percent(96.0),
-                        padding: UiRect::all(px(14.0)),
-                        flex_direction: FlexDirection::Row,
-                        column_gap: px(14.0),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(0.035, 0.055, 0.085, 0.98)),
-                    Outline::new(px(1.0), px(0.0), Color::srgba(0.28, 0.48, 0.68, 0.7)),
-                ))
-                .with_children(|dialog| {
-                    spawn_option_list(dialog, db, selection, &options, mount);
-                    spawn_comparison(dialog, candidate, equipped, &rows);
-                });
+        .with_children(|drawer| {
+            spawn_drawer_header(drawer, mount);
+
+            spawn_option_list(drawer, db, selection, &options);
+            drawer.spawn(divider());
+
+            spawn_drawer_table(
+                drawer,
+                candidate,
+                equipped,
+                attributes,
+                &changes,
+                details_open,
+            );
+            spawn_drawer_footer(drawer, selection);
         });
 }
+
+/// Key attributes of the candidate against the equipped module, the ship
+/// statistics that change, and the full table behind a toggle.
+fn spawn_drawer_table(
+    parent: &mut ChildSpawnerCommands,
+    candidate: Option<&ModuleDef>,
+    equipped: Option<&ModuleDef>,
+    attributes: &[CompareRow],
+    changes: &[&CompareRow],
+    details_open: bool,
+) {
+    parent
+        .spawn((
+            Node {
+                width: percent(100.0),
+                flex_grow: 1.0,
+                min_height: px(0.0),
+                flex_direction: FlexDirection::Column,
+                overflow: Overflow::scroll_y(),
+                row_gap: px(1.0),
+                ..default()
+            },
+            ScrollArea,
+            ScrollPosition::default(),
+        ))
+        .with_children(|table| {
+            if candidate.is_some() || equipped.is_some() {
+                let heading = match (candidate, equipped) {
+                    (Some(candidate), Some(equipped)) if candidate.id == equipped.id => {
+                        format!("{}  (equipped)", candidate.name)
+                    }
+                    _ => format!(
+                        "{}  vs  {}",
+                        candidate.map_or("Empty", |module| module.name.as_str()),
+                        equipped.map_or("empty", |module| module.name.as_str())
+                    ),
+                };
+                table.spawn(label(heading, 11.0, ACCENT));
+                spawn_compare_header(table);
+                for row in attributes
+                    .iter()
+                    .filter(|row| !row.section && KEY_ROWS.contains(&row.label))
+                {
+                    spawn_compare_row(table, row);
+                }
+            }
+
+            spawn_compare_row(
+                table,
+                &CompareRow {
+                    label: "EFFECT ON SHIP",
+                    candidate: String::new(),
+                    equipped: String::new(),
+                    delta: None,
+                    section: true,
+                },
+            );
+            if changes.is_empty() {
+                table.spawn(label("No change to the ship.", 10.5, DIM));
+            }
+            for row in changes {
+                spawn_compare_row(table, row);
+            }
+
+            table
+                .spawn((
+                    Node {
+                        margin: UiRect::top(px(8.0)),
+                        padding: UiRect::axes(px(8.0), px(5.0)),
+                        align_self: AlignSelf::FlexStart,
+                        ..default()
+                    },
+                    BackgroundColor(button_background(false, false)),
+                    Outline::new(px(1.0), px(0.0), button_outline(false, false)),
+                    ButtonVisual { primary: false },
+                    DetailsToggle,
+                ))
+                .with_children(|button| {
+                    button.spawn(label(
+                        if details_open {
+                            "HIDE DETAILS"
+                        } else {
+                            "SHOW ALL DETAILS"
+                        },
+                        10.0,
+                        Color::srgb(0.62, 0.72, 0.82),
+                    ));
+                });
+            if details_open {
+                for row in attributes.iter().filter(|row| !row.section) {
+                    spawn_compare_row(table, row);
+                }
+            }
+        });
+}
+
+/// The mount's name and kind, and the close button.
+fn spawn_drawer_header(parent: &mut ChildSpawnerCommands, mount: &MountDef) {
+    parent
+        .spawn(Node {
+            width: percent(100.0),
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::FlexStart,
+            ..default()
+        })
+        .with_children(|header| {
+            header
+                .spawn(Node {
+                    flex_grow: 1.0,
+                    flex_direction: FlexDirection::Column,
+                    row_gap: px(2.0),
+                    ..default()
+                })
+                .with_children(|titles| {
+                    titles.spawn(label(capitalise(&mount.id), 18.0, VALUE));
+                    titles.spawn(label(
+                        format!(
+                            "{} {} mount  |  {}",
+                            mount.size.label(),
+                            mount.kind.label(),
+                            mount.mount_type.label()
+                        ),
+                        10.5,
+                        DIM,
+                    ));
+                });
+            spawn_selection_button(header, "CLOSE", SelectionAction::Close, false);
+        });
+}
+
+/// EQUIP (or EQUIPPED when nothing would change), REMOVE and a hint.
+fn spawn_drawer_footer(parent: &mut ChildSpawnerCommands, selection: &SlotSelection) {
+    parent
+        .spawn(Node {
+            width: percent(100.0),
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::Center,
+            column_gap: px(7.0),
+            ..default()
+        })
+        .with_children(|footer| {
+            let changes_module = selection.candidate != selection.equipped;
+            spawn_selection_button(
+                footer,
+                if changes_module { "EQUIP" } else { "EQUIPPED" },
+                SelectionAction::Equip,
+                changes_module,
+            );
+            if selection.equipped.is_some() {
+                spawn_selection_button(footer, "REMOVE", SelectionAction::Remove, false);
+            }
+            footer.spawn(Node {
+                flex_grow: 1.0,
+                ..default()
+            });
+            footer.spawn(label("double-click or Enter to equip", 9.5, DIM));
+        });
+}
+
+const DRAWER_WIDTH: f32 = 440.0;
+/// Two clicks on the same module within this time equip it.
+const DOUBLE_CLICK_SECONDS: f64 = 0.4;
 
 fn spawn_option_list(
     parent: &mut ChildSpawnerCommands,
     db: &ContentDb,
     selection: &SlotSelection,
     options: &[ModuleId],
-    mount: &MountDef,
 ) {
     parent
-        .spawn(Node {
-            width: px(286.0),
-            height: percent(100.0),
-            flex_direction: FlexDirection::Column,
-            row_gap: px(6.0),
-            ..default()
-        })
-        .with_children(|column| {
-            column.spawn(title("FIT COMPONENTS"));
-            column.spawn(label(
-                format!("{} {}", mount.kind.label(), mount.size.label()),
-                10.0,
-                Color::srgb(0.45, 0.58, 0.7),
-            ));
-            column
-                .spawn((
-                    Node {
-                        width: percent(100.0),
-                        flex_grow: 1.0,
-                        min_height: px(0.0),
-                        flex_direction: FlexDirection::Column,
-                        overflow: Overflow::scroll_y(),
-                        padding: UiRect::all(px(1.0)),
-                        row_gap: px(2.0),
-                        ..default()
-                    },
-                    ScrollArea,
-                    ScrollPosition::default(),
-                ))
-                .with_children(|list| {
-                    if options.is_empty() {
-                        list.spawn(label(
-                            "Nothing fits this socket.",
-                            10.5,
-                            Color::srgb(0.5, 0.58, 0.66),
-                        ));
-                    }
-                    for id in options {
-                        spawn_module_option(list, db, id, selection);
-                    }
-                });
+        .spawn((
+            Node {
+                width: percent(100.0),
+                max_height: percent(42.0),
+                flex_shrink: 0.0,
+                flex_direction: FlexDirection::Column,
+                overflow: Overflow::scroll_y(),
+                padding: UiRect::all(px(1.0)),
+                row_gap: px(2.0),
+                ..default()
+            },
+            ScrollArea,
+            ScrollPosition::default(),
+        ))
+        .with_children(|list| {
+            if options.is_empty() {
+                list.spawn(label("Nothing fits this mount.", 11.0, DIM));
+            }
+            for id in options {
+                spawn_module_option(list, db, id, selection);
+            }
         });
 }
 
@@ -1167,172 +1860,44 @@ fn spawn_module_option(
     let Some(module) = db.module(id) else {
         return;
     };
-    let is_candidate = selection.candidate.as_ref() == Some(id);
     let is_equipped = selection.equipped.as_ref() == Some(id);
-    let background = if is_candidate {
-        Color::srgba(0.15, 0.28, 0.42, 0.95)
-    } else if is_equipped {
-        Color::srgba(0.08, 0.22, 0.16, 0.8)
-    } else {
-        Color::NONE
-    };
-    let outline = if is_candidate {
-        Color::srgba(0.4, 0.8, 1.0, 0.9)
-    } else if is_equipped {
-        Color::srgba(0.35, 0.8, 0.55, 0.6)
-    } else {
-        Color::NONE
-    };
-
     parent
         .spawn((
             Node {
                 width: percent(100.0),
-                padding: UiRect::axes(px(7.0), px(5.0)),
-                flex_direction: FlexDirection::Column,
-                row_gap: px(2.0),
+                padding: UiRect::axes(px(8.0), px(6.0)),
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Center,
+                column_gap: px(8.0),
                 ..default()
             },
-            BackgroundColor(background),
-            Outline::new(px(1.0), px(0.0), outline),
+            BackgroundColor(Color::NONE),
+            Outline::new(px(1.0), px(0.0), Color::NONE),
             ModuleOption { id: id.clone() },
         ))
         .with_children(|row| {
-            row.spawn(label(
-                module.name.clone(),
-                11.5,
-                if is_candidate {
-                    Color::srgb(0.98, 0.99, 1.0)
-                } else {
-                    Color::srgb(0.78, 0.86, 0.94)
-                },
-            ));
-            row.spawn(label(
-                format!(
-                    "{} {}  |  {}",
-                    module.size.label(),
-                    module.effect.mount_kind().label(),
-                    module_summary(db, module)
-                ),
-                9.0,
-                Color::srgb(0.5, 0.62, 0.72),
-            ));
-        });
-}
-
-fn spawn_comparison(
-    parent: &mut ChildSpawnerCommands,
-    candidate: Option<&ModuleDef>,
-    equipped: Option<&ModuleDef>,
-    rows: &[CompareRow],
-) {
-    parent
-        .spawn(Node {
-            flex_grow: 1.0,
-            height: percent(100.0),
-            flex_direction: FlexDirection::Column,
-            row_gap: px(6.0),
-            ..default()
-        })
-        .with_children(|column| {
-            column
-                .spawn(Node {
-                    width: percent(100.0),
-                    flex_direction: FlexDirection::Row,
-                    column_gap: px(14.0),
+            row.spawn((
+                Node {
+                    flex_grow: 1.0,
+                    flex_direction: FlexDirection::Column,
+                    row_gap: px(2.0),
                     ..default()
-                })
-                .with_children(|headers| {
-                    spawn_module_heading(headers, "SELECTED", candidate, true);
-                    spawn_module_heading(headers, "EQUIPPED", equipped, false);
-                });
-
-            column
-                .spawn((
-                    Node {
-                        width: percent(100.0),
-                        flex_grow: 1.0,
-                        min_height: px(0.0),
-                        flex_direction: FlexDirection::Column,
-                        overflow: Overflow::scroll_y(),
-                        row_gap: px(1.0),
-                        ..default()
-                    },
-                    ScrollArea,
-                    ScrollPosition::default(),
-                ))
-                .with_children(|table| {
-                    spawn_compare_header(table);
-                    for row in rows {
-                        spawn_compare_row(table, row);
-                    }
-                });
-
-            column
-                .spawn(Node {
-                    width: percent(100.0),
-                    flex_direction: FlexDirection::Row,
-                    align_items: AlignItems::Center,
-                    column_gap: px(7.0),
-                    ..default()
-                })
-                .with_children(|footer| {
-                    spawn_selection_button(footer, "EQUIP", SelectionAction::Equip, true);
-                    spawn_selection_button(footer, "REMOVE", SelectionAction::Remove, false);
-                    footer.spawn(Node {
-                        flex_grow: 1.0,
-                        ..default()
-                    });
-                    spawn_selection_button(footer, "CLOSE", SelectionAction::Close, false);
-                });
-        });
-}
-
-fn spawn_module_heading(
-    parent: &mut ChildSpawnerCommands,
-    caption: &str,
-    module: Option<&ModuleDef>,
-    selected: bool,
-) {
-    parent
-        .spawn(Node {
-            flex_grow: 1.0,
-            flex_basis: px(0.0),
-            flex_direction: FlexDirection::Column,
-            row_gap: px(1.0),
-            ..default()
-        })
-        .with_children(|column| {
-            column.spawn(label(
-                caption,
-                9.0,
-                if selected {
-                    Color::srgb(0.55, 0.82, 1.0)
-                } else {
-                    Color::srgb(0.45, 0.56, 0.66)
                 },
-            ));
-            column.spawn(label(
-                module.map_or_else(|| "None".to_owned(), |module| module.name.clone()),
-                15.0,
-                if selected {
-                    Color::srgb(0.9, 0.96, 1.0)
-                } else {
-                    Color::srgb(0.7, 0.78, 0.86)
-                },
-            ));
-            let meta = module.map_or_else(String::new, |module| {
-                format!(
-                    "{} {}  |  mass {:.1}  |  health {:.0}",
-                    module.size.label(),
-                    module.effect.mount_kind().label(),
-                    module.mass,
-                    module.health
-                )
+                Pickable::IGNORE,
+            ))
+            .with_children(|text| {
+                text.spawn(label(module.name.clone(), 12.5, VALUE));
+                text.spawn(label(module_summary(db, module), 10.0, DIM));
             });
-            column.spawn(label(meta, 9.0, Color::srgb(0.48, 0.6, 0.7)));
+            if is_equipped {
+                row.spawn(label("EQUIPPED", 9.5, GOOD));
+            }
         });
 }
+
+const COLUMN_LABEL: f32 = 140.0;
+const COLUMN_VALUE: f32 = 92.0;
+const COLUMN_CHANGE: f32 = 70.0;
 
 fn spawn_compare_header(parent: &mut ChildSpawnerCommands) {
     parent
@@ -1349,7 +1914,7 @@ fn spawn_compare_header(parent: &mut ChildSpawnerCommands) {
             spawn_cell(
                 row,
                 "ATTRIBUTE",
-                134.0,
+                COLUMN_LABEL,
                 9.0,
                 Color::srgb(0.45, 0.56, 0.66),
                 false,
@@ -1357,7 +1922,7 @@ fn spawn_compare_header(parent: &mut ChildSpawnerCommands) {
             spawn_cell(
                 row,
                 "SELECTED",
-                104.0,
+                COLUMN_VALUE,
                 9.0,
                 Color::srgb(0.55, 0.82, 1.0),
                 true,
@@ -1365,12 +1930,19 @@ fn spawn_compare_header(parent: &mut ChildSpawnerCommands) {
             spawn_cell(
                 row,
                 "EQUIPPED",
-                104.0,
+                COLUMN_VALUE,
                 9.0,
                 Color::srgb(0.6, 0.7, 0.8),
                 true,
             );
-            spawn_cell(row, "CHANGE", 96.0, 9.0, Color::srgb(0.5, 0.62, 0.72), true);
+            spawn_cell(
+                row,
+                "CHANGE",
+                COLUMN_CHANGE,
+                9.0,
+                Color::srgb(0.5, 0.62, 0.72),
+                true,
+            );
             row.spawn(Node {
                 flex_grow: 1.0,
                 ..default()
@@ -1401,7 +1973,7 @@ fn spawn_compare_row(parent: &mut ChildSpawnerCommands, row: &CompareRow) {
     parent
         .spawn(Node {
             width: percent(100.0),
-            height: px(17.0),
+            height: px(19.0),
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Center,
             column_gap: px(6.0),
@@ -1412,24 +1984,24 @@ fn spawn_compare_row(parent: &mut ChildSpawnerCommands, row: &CompareRow) {
             spawn_cell(
                 line,
                 row.label,
-                134.0,
-                10.0,
+                COLUMN_LABEL,
+                11.0,
                 Color::srgb(0.55, 0.65, 0.76),
                 false,
             );
             spawn_cell(
                 line,
                 &row.candidate,
-                104.0,
-                10.0,
+                COLUMN_VALUE,
+                11.0,
                 Color::srgb(0.9, 0.96, 1.0),
                 true,
             );
             spawn_cell(
                 line,
                 &row.equipped,
-                104.0,
-                10.0,
+                COLUMN_VALUE,
+                11.0,
                 Color::srgb(0.68, 0.76, 0.84),
                 true,
             );
@@ -1446,7 +2018,7 @@ fn spawn_compare_row(parent: &mut ChildSpawnerCommands, row: &CompareRow) {
                     )
                 },
             );
-            spawn_cell(line, &delta, 96.0, 10.0, color, true);
+            spawn_cell(line, &delta, COLUMN_CHANGE, 11.0, color, true);
             line.spawn(Node {
                 flex_grow: 1.0,
                 ..default()
@@ -1551,14 +2123,18 @@ fn on_hangar_click(
     actions: Query<&HangarAction>,
     selection_actions: Query<&SelectionAction>,
     confirm_actions: Query<&ConfirmAction>,
-    group_cells: Query<&GroupCell>,
-    group_autofire: Query<&GroupAutofire>,
-    group_priorities: Query<&GroupPriority>,
+    (group_cells, group_autofire, group_priorities): (
+        Query<&GroupCell>,
+        Query<&GroupAutofire>,
+        Query<&GroupPriority>,
+    ),
     layer_buttons: Query<&LayerButton>,
     fleet_rows: Query<&FleetRow>,
     module_options: Query<&ModuleOption>,
+    details_toggles: Query<(), With<DetailsToggle>>,
     slots: Query<&Slot>,
     view: Res<HangarView>,
+    time: Res<Time<Real>>,
 ) {
     if *state.get() != AppState::Hangar || click.button != PointerButton::Primary {
         return;
@@ -1639,10 +2215,29 @@ fn on_hangar_click(
         return;
     }
 
+    if details_toggles.get(target).is_ok() {
+        ui.details_open = !ui.details_open;
+        return;
+    }
+
     if let Ok(option) = module_options.get(target)
         && let Some(selection) = ui.selection.as_mut()
     {
         selection.candidate = Some(option.id.clone());
+        let now = time.elapsed_secs_f64();
+        let double = ui
+            .last_option_click
+            .as_ref()
+            .is_some_and(|(id, at)| *id == option.id && now - at < DOUBLE_CLICK_SECONDS);
+        ui.last_option_click = Some((option.id.clone(), now));
+        if double {
+            apply_selection_action(
+                &SelectionAction::Equip,
+                content.as_deref(),
+                &mut refit,
+                &mut ui,
+            );
+        }
         return;
     }
 
@@ -1827,43 +2422,45 @@ fn update_fleet_rows(
     }
 
     for (text, mut body, mut color) in &mut texts {
-        let (index, kind) = match text {
-            FleetRowText::Title(index) => (*index, 0),
-            FleetRowText::Name(index) => (*index, 1),
-            FleetRowText::Indicator(index) => (*index, 2),
+        let index = match text {
+            FleetRowText::Name(index)
+            | FleetRowText::Hull(index)
+            | FleetRowText::Indicator(index) => *index,
         };
         let Some(ship) = refit.ships.get(index) else {
             continue;
         };
-        let hull_name = db
-            .ship(&ship.spawn.ship)
-            .map_or_else(|| "Unknown hull".to_owned(), |hull| hull.name.clone());
-        match kind {
-            0 => {
-                body.0 = hull_name;
-                color.0 = if index == refit.selected {
-                    Color::srgb(0.92, 0.97, 1.0)
-                } else if ship.role == super::refit::RefitRole::Player {
-                    Color::srgb(0.78, 0.9, 1.0)
+        let selected = index == refit.selected;
+        let value = match text {
+            FleetRowText::Name(_) => {
+                color.0 = if selected {
+                    Color::srgb(0.95, 0.98, 1.0)
                 } else {
-                    Color::srgb(0.76, 0.84, 0.92)
+                    Color::srgb(0.78, 0.86, 0.94)
                 };
+                ship.name.clone()
             }
-            1 => {
-                body.0.clone_from(&ship.name);
-                color.0 = if index == refit.selected {
+            FleetRowText::Hull(_) => {
+                color.0 = if selected {
                     Color::srgb(0.68, 0.82, 0.94)
                 } else {
-                    Color::srgb(0.55, 0.66, 0.76)
+                    Color::srgb(0.5, 0.62, 0.72)
                 };
+                db.ship(&ship.spawn.ship).map_or_else(
+                    || "Unknown hull".to_owned(),
+                    |hull| format!("{}  |  {}", hull.name, hull.class.label()),
+                )
             }
-            _ => {
-                body.0 = if loadout_differs(ship) {
+            FleetRowText::Indicator(_) => {
+                if loadout_differs(ship) {
                     "MODIFIED".to_owned()
                 } else {
                     String::new()
-                };
+                }
             }
+        };
+        if body.0 != value {
+            body.0 = value;
         }
     }
 }
@@ -1929,44 +2526,48 @@ fn update_buttons(
 fn update_panels(
     content: Res<GameContent>,
     refit: Res<FleetRefit>,
-    mut panels: Query<(&PanelText, &mut Text, &mut TextColor)>,
+    ui: Res<HangarUi>,
+    mut side: Query<&mut Node, With<SidePanel>>,
+    mut panels: Query<(&PanelText, &mut Text)>,
 ) {
     let db = content.db();
     let ship = refit.selected_ship();
     let hull = ship.and_then(|ship| db.ship(&ship.spawn.ship));
 
-    for (panel, mut text, mut color) in &mut panels {
-        color.0 = Color::srgb(0.74, 0.82, 0.9);
-        match panel {
-            PanelText::InfoTitle => {
-                text.0 =
-                    hull.map_or_else(|| "No ship selected".to_owned(), |hull| hull.name.clone());
+    if let Ok(mut node) = side.single_mut() {
+        let display = if ui.selection.is_some() {
+            Display::None
+        } else {
+            Display::Flex
+        };
+        if node.display != display {
+            node.display = display;
+        }
+    }
+
+    for (panel, mut text) in &mut panels {
+        let value = match (panel, ship, hull) {
+            (PanelText::InfoTitle, Some(ship), _) => ship.name.clone(),
+            (PanelText::InfoSub, _, Some(hull)) => {
+                format!("{}  |  {}", hull.name, hull.class.label())
             }
-            PanelText::InfoSub => {
-                text.0 = match (ship, hull) {
-                    (Some(ship), Some(hull)) => {
-                        format!("{}  -  {}", ship.name, hull.class.label())
-                    }
-                    _ => String::new(),
-                };
-                color.0 = Color::srgb(0.55, 0.7, 0.84);
+            (PanelText::InfoBody, _, Some(hull)) => hull.description.clone(),
+            (PanelText::Mounts, Some(ship), Some(hull)) => {
+                let total = hull.mounts.len();
+                let fitted = hull
+                    .mounts
+                    .iter()
+                    .filter(|mount| loadout_module(&ship.spawn, &mount.id).is_some())
+                    .count();
+                match total - fitted {
+                    0 => format!("All {total} mounts fitted"),
+                    empty => format!("{fitted} of {total} mounts fitted  |  {empty} empty"),
+                }
             }
-            PanelText::InfoBody => {
-                text.0 = hull.map_or_else(String::new, |hull| {
-                    if hull.description.is_empty() {
-                        "No records available.".to_owned()
-                    } else {
-                        hull.description.clone()
-                    }
-                });
-                color.0 = Color::srgb(0.48, 0.6, 0.71);
-            }
-            PanelText::Stats => {
-                text.0 = match (ship, hull) {
-                    (Some(ship), Some(hull)) => stats_text(db, ship, hull),
-                    _ => "No ship selected.".to_owned(),
-                };
-            }
+            _ => String::new(),
+        };
+        if text.0 != value {
+            text.0 = value;
         }
     }
 }
@@ -3085,193 +3686,6 @@ fn tags_of(module: Option<&ModuleDef>) -> Option<String> {
 // --------------------------------------------------------------------------
 // Text builders
 // --------------------------------------------------------------------------
-
-#[allow(clippy::too_many_lines)]
-fn stats_text(db: &ContentDb, ship: &RefitShip, hull: &ShipDef) -> String {
-    let Ok(current_build) = db.build_ship(&ship.spawn) else {
-        return "This loadout does not build.".to_owned();
-    };
-    let current = ShipStats::from_build(&current_build);
-
-    let mut baseline_spawn = ship.spawn.clone();
-    baseline_spawn.loadout.clone_from(&ship.default_loadout);
-    let baseline = db
-        .build_ship(&baseline_spawn)
-        .ok()
-        .map(|build| ShipStats::from_build(&build));
-
-    let hull_max = hull.hull.max(current.hull);
-    let total_mounts = hull.mounts.len();
-    let fitted = ship.spawn.loadout.len().min(total_mounts);
-    let empty = total_mounts.saturating_sub(fitted);
-    let mut out = String::new();
-    let _ = writeln!(
-        out,
-        "HULL      {:>6.0} / {:<6.0} {}",
-        current.hull,
-        hull_max,
-        delta_value(current.hull, baseline.map(|stats| stats.hull), 1)
-    );
-    let _ = writeln!(
-        out,
-        "MASS      {:>6.1} t      {}",
-        current.mass,
-        delta_value(current.mass, baseline.map(|stats| stats.mass), 1)
-    );
-    let _ = writeln!(
-        out,
-        "SHIELD    {:>6.0} (+{:.1}/s) {}",
-        current.shield,
-        current.shield_regen,
-        delta_value(current.shield, baseline.map(|stats| stats.shield), 1)
-    );
-    if current_build.shield > 0.0 {
-        let _ = writeln!(
-            out,
-            "SHIELD SYS  upkeep {:.1}/s  regen {:.1}/s  delay {:.1}s",
-            current_build.shield_upkeep,
-            current_build.shield_regen_cost,
-            current_build.shield_recharge_delay
-        );
-    }
-    let _ = writeln!(
-        out,
-        "ACCEL     {:>6.1} u/s2   {}",
-        current.accel(),
-        delta_value(current.accel(), baseline.map(|stats| stats.accel()), 1)
-    );
-    let _ = writeln!(
-        out,
-        "TOP SPEED {:>6.0} u/s    {}",
-        finite_or_zero(current.top_speed()),
-        delta_value(
-            finite_or_zero(current.top_speed()),
-            baseline.map(|stats| finite_or_zero(stats.top_speed())),
-            1
-        )
-    );
-    let _ = writeln!(
-        out,
-        "TURN RATE {:>6.2} rad/s  {}",
-        current.turn_rate(),
-        delta_value(
-            current.turn_rate(),
-            baseline.map(|stats| stats.turn_rate()),
-            2
-        )
-    );
-    let _ = writeln!(
-        out,
-        "DPS       {:>6.1}        {}",
-        current.dps,
-        delta_value(current.dps, baseline.map(|stats| stats.dps), 1)
-    );
-    let _ = writeln!(
-        out,
-        "REACTOR   {:>6.1}/s    BATTERY {:>5.0}   {}",
-        current.reactor_output,
-        current.battery_capacity,
-        match current.time_to_empty {
-            Some(seconds) => format!("empty in {seconds:.1}s"),
-            None => "stable".to_owned(),
-        }
-    );
-    let _ = writeln!(
-        out,
-        "DRAW      {:>6.1}/s    ALPHA   {:>5.1}",
-        current.sustained_draw, current.alpha_draw
-    );
-    let _ = writeln!(
-        out,
-        "SYSTEMS   {:>6}        {} weapon(s)",
-        current.modules, current.weapons
-    );
-    let _ = writeln!(
-        out,
-        "MOUNTS    {fitted:>3}/{total_mounts:<3}       {empty} empty"
-    );
-    if !current_build.armor_regions.is_empty() {
-        out.push_str("ARMOUR\n");
-        for region in &current_build.armor_regions {
-            let _ = writeln!(
-                out,
-                "  {:<8} {:>4.0} armour  {:>5.0} hp",
-                region.id, region.armor, region.health
-            );
-        }
-    }
-    let mut group_lines = [
-        String::new(),
-        String::new(),
-        String::new(),
-        String::new(),
-        String::new(),
-    ];
-    let mut group_counts = [0_u32; 5];
-    let mut group_energy = [0.0_f32; 5];
-    let mut group_ammo = [0_u32; 5];
-    let mut group_names: [Vec<&str>; 5] = std::array::from_fn(|_| Vec::new());
-    for fitted in &current_build.fitted {
-        let Some(weapon) = &fitted.weapon else {
-            continue;
-        };
-        let index = usize::from(fitted.group.saturating_sub(1).min(4));
-        group_counts[index] += 1;
-        group_energy[index] += weapon_energy_per_shot(weapon);
-        group_ammo[index] =
-            group_ammo[index].saturating_add(weapon.ammo.as_ref().map_or(0, |ammo| ammo.capacity));
-        group_names[index].push(weapon.name.as_str());
-    }
-    for index in 0..5 {
-        let group = u8::try_from(index).unwrap_or(0) + 1;
-        if group_counts[index] == 0 {
-            continue;
-        }
-        let names = group_names[index].join(", ");
-        let _ = writeln!(
-            group_lines[index],
-            "G{group} {:<1} {}x {}  {}  ammo {}  E{:.1}",
-            if autofire_label(ship, group) == "on" {
-                "*"
-            } else {
-                " "
-            },
-            group_counts[index],
-            short_names(&names, 24),
-            priority_label(effective_priority(db, ship, group)),
-            if group_ammo[index] == 0 {
-                "-".to_owned()
-            } else {
-                group_ammo[index].to_string()
-            },
-            group_energy[index]
-        );
-        out.push_str(&group_lines[index]);
-    }
-    out
-}
-
-fn short_names(names: &str, max_chars: usize) -> String {
-    if names.chars().count() <= max_chars {
-        return names.to_owned();
-    }
-    let mut short: String = names.chars().take(max_chars.saturating_sub(1)).collect();
-    short.push('…');
-    short
-}
-
-fn delta_value(current: f32, baseline: Option<f32>, precision: usize) -> String {
-    let Some(baseline) = baseline else {
-        return String::new();
-    };
-    let delta = current - baseline;
-    let threshold = if precision >= 2 { 0.0005 } else { 0.05 };
-    if delta.abs() < threshold {
-        " (base)".to_owned()
-    } else {
-        format!(" ({delta:+.precision$})")
-    }
-}
 
 fn module_summary(db: &ContentDb, module: &ModuleDef) -> String {
     match &module.effect {

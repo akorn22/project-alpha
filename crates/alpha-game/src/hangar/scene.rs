@@ -26,8 +26,8 @@ use crate::state::AppState;
 
 /// The ship is displayed nose-up, so it fits between the left and right panels.
 const SHIP_ROTATION: f32 = std::f32::consts::FRAC_PI_2;
-/// Apparent hull length in pixels at the default zoom.
-const SHIP_LENGTH_PIXELS: f32 = 520.0;
+/// Share of the window height the hull length fills at the default zoom.
+const SHIP_SCREEN_SHARE: f32 = 0.6;
 const MIN_SCALE: f32 = 0.025;
 const MAX_SCALE: f32 = 0.75;
 const PAN_LIMIT: f32 = 1800.0;
@@ -130,7 +130,13 @@ struct SlotBody {
     kind: MountKind,
     base: Color,
     filled: bool,
+    /// Socket size in hull units, before the minimum on-screen size.
+    extents: Vec2,
 }
+
+/// Sockets never get smaller than this on screen (in UI units), so the small
+/// mounts of a big hull stay visible and clickable.
+const MIN_SOCKET_PIXELS: f32 = 14.0;
 
 #[derive(Component)]
 struct SlotBorder {
@@ -148,13 +154,14 @@ fn setup_scene(
     mut commands: Commands,
     content: Option<Res<GameContent>>,
     refit: Res<FleetRefit>,
+    window: Query<&Window, With<PrimaryWindow>>,
     mut view: ResMut<HangarView>,
     mut scene: ResMut<HangarScene>,
 ) {
     scene.key = None;
     *view = HangarView {
         center: Vec2::ZERO,
-        scale: fit_scale(content.as_deref(), &refit),
+        scale: fit_scale(content.as_deref(), &refit, window.single().ok()),
         drag_travel: 0.0,
     };
 
@@ -184,17 +191,22 @@ fn setup_scene(
         .observe(on_scroll);
 }
 
-fn fit_scale(content: Option<&GameContent>, refit: &FleetRefit) -> f32 {
-    let Some(content) = content else {
-        return HangarView::default().scale;
-    };
-    let Some(ship) = refit.selected_ship() else {
-        return HangarView::default().scale;
-    };
-    content.db().ship(&ship.spawn.ship).map_or_else(
-        || HangarView::default().scale,
-        |hull| (hull.length / SHIP_LENGTH_PIXELS).clamp(MIN_SCALE, MAX_SCALE),
-    )
+fn fit_scale(content: Option<&GameContent>, refit: &FleetRefit, window: Option<&Window>) -> f32 {
+    content
+        .and_then(|content| {
+            let ship = refit.selected_ship()?;
+            content.db().ship(&ship.spawn.ship)
+        })
+        .map_or(HangarView::default().scale, |hull| {
+            framed_scale(hull.length, window)
+        })
+}
+
+/// Camera scale (world units per pixel) that fits a hull of `length` into
+/// [`SHIP_SCREEN_SHARE`] of the window height.
+fn framed_scale(length: f32, window: Option<&Window>) -> f32 {
+    let height = window.map_or(720.0, Window::height).max(1.0);
+    (length / (height * SHIP_SCREEN_SHARE)).clamp(MIN_SCALE, MAX_SCALE)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -208,6 +220,7 @@ fn sync_scene(
     mut scene: ResMut<HangarScene>,
     roots: Query<Entity, With<HangarSceneRoot>>,
     displays: Query<Entity, With<ShipDisplay>>,
+    window: Query<&Window, With<PrimaryWindow>>,
 ) {
     let (Some(content), Ok(root)) = (content, roots.single()) else {
         return;
@@ -236,7 +249,7 @@ fn sync_scene(
     }
     if ship_changed {
         view.center = Vec2::ZERO;
-        view.scale = (hull.length / SHIP_LENGTH_PIXELS).clamp(MIN_SCALE, MAX_SCALE);
+        view.scale = framed_scale(hull.length, window.single().ok());
     }
 
     spawn_ship_display(
@@ -264,7 +277,6 @@ fn spawn_ship_display(
     ship: &RefitShip,
 ) {
     let color = db.faction_color(ship.spawn.faction.as_ref());
-    let width = hull.width.unwrap_or(hull.length * 0.64);
 
     commands.entity(root).with_children(|parent| {
         parent
@@ -282,22 +294,6 @@ fn spawn_ship_display(
                     Transform::from_xyz(0.0, 0.0, 1.0),
                     Pickable::IGNORE,
                 ));
-                // A bright spine and cockpit block read as deck detail without
-                // pretending to be the final hull art.
-                display.spawn((
-                    Sprite::from_color(
-                        rgb(color, 0.5),
-                        Vec2::new(hull.length * 0.72, width * 0.08),
-                    ),
-                    Transform::from_xyz(-hull.length * 0.04, 0.0, 2.0),
-                    Pickable::IGNORE,
-                ));
-                display.spawn((
-                    Sprite::from_color(rgb(color, 0.85), Vec2::new(width * 0.16, width * 0.2)),
-                    Transform::from_xyz(hull.length * 0.24, 0.0, 2.0),
-                    Pickable::IGNORE,
-                ));
-
                 for (mount_index, mount) in hull.mounts.iter().enumerate() {
                     let module = loadout_module(&ship.spawn, &mount.id)
                         .and_then(|id| db.module(id))
@@ -393,6 +389,7 @@ fn spawn_slot(
                 kind: mount.kind,
                 base,
                 filled,
+                extents,
             },
             Sprite::from_color(body_color, extents),
             Transform::from_xyz(mount.offset.x, mount.offset.y, 3.0)
@@ -420,12 +417,31 @@ fn spawn_border(
     let thickness = (extents.x.min(extents.y) * 0.13).max(0.55);
     let half_x = (extents.x - thickness) * 0.5;
     let half_y = (extents.y - thickness) * 0.5;
-    let bars = [
+    let mut bars = vec![
         (Vec2::new(extents.x, thickness), Vec2::new(0.0, half_y)),
         (Vec2::new(extents.x, thickness), Vec2::new(0.0, -half_y)),
         (Vec2::new(thickness, extents.y), Vec2::new(half_x, 0.0)),
         (Vec2::new(thickness, extents.y), Vec2::new(-half_x, 0.0)),
     ];
+    if !filled {
+        // An empty socket gets a dashed outline: each side as three dashes.
+        bars = bars
+            .into_iter()
+            .flat_map(|(size, offset)| {
+                let along_x = size.x > size.y;
+                let length = if along_x { size.x } else { size.y };
+                let dash = length / 5.0;
+                [-2.0_f32, 0.0, 2.0].map(move |step| {
+                    let shift = step * dash;
+                    if along_x {
+                        (Vec2::new(dash, size.y), offset + Vec2::new(shift, 0.0))
+                    } else {
+                        (Vec2::new(size.x, dash), offset + Vec2::new(0.0, shift))
+                    }
+                })
+            })
+            .collect();
+    }
     for (size, offset) in bars {
         parent.spawn((
             Sprite::from_color(color, size),
@@ -577,15 +593,29 @@ fn on_slot_out(
 
 fn update_slot_visuals(
     refit: Res<FleetRefit>,
+    view: Res<HangarView>,
+    ui_scale: Res<UiScale>,
     mut ui: ResMut<HangarUi>,
     mut bodies: Query<
-        (&SlotBody, &mut Sprite, &mut Visibility, &mut Pickable),
+        (
+            &SlotBody,
+            &mut Sprite,
+            &mut Visibility,
+            &mut Pickable,
+            &mut Transform,
+        ),
         Without<SlotBorder>,
     >,
     mut borders: Query<(&SlotBorder, &mut Sprite), Without<SlotBody>>,
 ) {
-    for (body, mut sprite, mut visibility, mut pickable) in &mut bodies {
-        let selected = refit.selected == body.ship && refit.selected_mount == body.mount;
+    for (body, mut sprite, mut visibility, mut pickable, mut transform) in &mut bodies {
+        let grow = (MIN_SOCKET_PIXELS * ui_scale.0 * view.scale
+            / body.extents.min_element().max(0.01))
+        .max(1.0);
+        if (transform.scale.x - grow).abs() > 1e-3 {
+            transform.scale = Vec3::new(grow, grow, 1.0);
+        }
+        let selected = refit.selected == body.ship && ui.editing_mount() == Some(body.mount);
         let hovered = refit.selected == body.ship && ui.hovered_slot == Some(body.mount);
         // Armour is fitted by clicking its region, so armour mounts have no
         // socket.
@@ -630,7 +660,7 @@ fn update_slot_visuals(
     }
 
     for (border, mut sprite) in &mut borders {
-        let selected = refit.selected == border.ship && refit.selected_mount == border.mount;
+        let selected = refit.selected == border.ship && ui.editing_mount() == Some(border.mount);
         let hovered = refit.selected == border.ship && ui.hovered_slot == Some(border.mount);
         sprite.color = if selected {
             Color::srgb(0.95, 0.98, 1.0)
@@ -660,7 +690,7 @@ fn update_region_slots(
     let active = ui.layer == RefitLayer::Armour;
     for (region, material, mut visibility, mut pickable) in &mut regions {
         let current = refit.selected == region.ship;
-        let fill = if current && refit.selected_mount == region.mount {
+        let fill = if current && ui.editing_mount() == Some(region.mount) {
             Color::srgba(1.0, 0.82, 0.42, 0.16)
         } else if current && ui.hovered_slot == Some(region.mount) {
             Color::srgba(0.85, 0.92, 1.0, 0.12)
@@ -719,10 +749,16 @@ fn draw_scene(
 
     if matches!(ui.layer, RefitLayer::All | RefitLayer::Armour) {
         let build = content.db().build_ship(&ship.spawn).ok();
-        draw_armor_regions(hull, build.as_ref(), &refit, &rotate_point, &mut gizmos);
+        draw_armor_regions(
+            hull,
+            build.as_ref(),
+            ui.editing_mount(),
+            &rotate_point,
+            &mut gizmos,
+        );
     }
     if matches!(ui.layer, RefitLayer::All | RefitLayer::Weapons)
-        && let Some(mount) = hull.mounts.get(refit.selected_mount)
+        && let Some(mount) = ui.editing_mount().and_then(|index| hull.mounts.get(index))
         && mount.kind == MountKind::Weapon
     {
         draw_weapon_arc(hull, mount, &rotate_point, &mut gizmos);
@@ -767,13 +803,12 @@ fn draw_group_badges(
 fn draw_armor_regions(
     hull: &ShipDef,
     build: Option<&ShipBuild>,
-    refit: &FleetRefit,
+    editing: Option<usize>,
     rotate_point: &impl Fn(Vec2) -> Vec2,
     gizmos: &mut Gizmos,
 ) {
-    let selected_region = hull
-        .mounts
-        .get(refit.selected_mount)
+    let selected_region = editing
+        .and_then(|index| hull.mounts.get(index))
         .filter(|mount| mount.kind == MountKind::Armor)
         .and_then(|mount| mount.armor_region.as_deref());
     for region in &hull.armor_regions {

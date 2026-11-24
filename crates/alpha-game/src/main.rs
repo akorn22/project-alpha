@@ -33,6 +33,7 @@ mod hud;
 mod menu;
 mod ship;
 mod state;
+mod ui_scale;
 mod visuals;
 
 use bevy::asset::AssetMetaCheck;
@@ -74,6 +75,7 @@ fn main() -> AppExit {
         menu::MenuPlugin,
         visuals::VisualsPlugin,
         state::StatePlugin,
+        ui_scale::UiScalePlugin,
     ));
 
     #[cfg(feature = "dev-bridge")]

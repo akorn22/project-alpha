@@ -48,8 +48,8 @@ pub(super) enum TargetText {
 #[derive(Component)]
 pub(super) struct TargetHullFill;
 
-/// Where the target panel's schematic is centred this frame, in logical
-/// window pixels. Set when the panel is placed, read when drawing, so the
+/// Where the target panel's schematic is centred this frame, in UI units
+/// (window pixels divided by [`UiScale`]). Set when the panel is placed, read when drawing, so the
 /// schematic moves with the panel without waiting for the next UI layout.
 #[derive(Resource, Default)]
 pub(super) struct TargetAnchor(Option<Vec2>);
@@ -316,6 +316,7 @@ pub(super) fn update_target_panel(
     camera: Query<(&Transform, &Projection), With<Camera2d>>,
     player: Query<(&ShipBody, &SelectedTarget), With<PlayerShip>>,
     targets: Query<(&ShipBody, &Transform, &ShipInfo, &Health, &ShipSystems), Without<PlayerShip>>,
+    ui_scale: Res<UiScale>,
     mut panel: Query<(&mut Node, &ComputedNode), (With<TargetPanel>, Without<TargetHullFill>)>,
     mut fill: Query<&mut Node, (With<TargetHullFill>, Without<TargetPanel>)>,
     mut texts: Query<(&TargetText, &mut Text, &mut TextColor)>,
@@ -341,6 +342,8 @@ pub(super) fn update_target_panel(
         panel.display = Display::Flex;
     }
 
+    // Placement works in UI units, so it matches the panel's own sizes.
+    let ui = ui_scale.0.max(f32::EPSILON);
     let measured = computed.size() * computed.inverse_scale_factor;
     let size = Vec2::new(
         TARGET_SCHEMATIC + TARGET_TEXT_WIDTH + TARGET_GAP + TARGET_PAD * 2.0,
@@ -351,12 +354,12 @@ pub(super) fn update_target_panel(
         window,
         camera,
         ortho.scale,
-    );
+    ) / ui;
     let top_left = place_panel(
         ship,
-        body.radius() / ortho.scale,
+        body.radius() / ortho.scale / ui,
         size,
-        Vec2::new(window.width(), window.height()),
+        Vec2::new(window.width(), window.height()) / ui,
     );
     panel.left = px(top_left.x);
     panel.top = px(top_left.y);
@@ -453,11 +456,13 @@ fn slot_in_world(
     camera: &Transform,
     scale: f32,
 ) -> Option<(Vec2, Vec2)> {
-    let size = node.size() * node.inverse_scale_factor;
+    // Physical pixels to window pixels; UI scaling is already in them.
+    let to_window = 1.0 / window.scale_factor().max(f32::EPSILON);
+    let size = node.size() * to_window;
     if size.min_element() < 8.0 {
         return None;
     }
-    let screen = ui.translation * node.inverse_scale_factor;
+    let screen = ui.translation * to_window;
     Some((screen_to_world(screen, window, camera, scale), size * scale))
 }
 
@@ -590,6 +595,7 @@ fn draw_schematic(
 pub(super) fn draw_schematics(
     tactical: Res<Tactical>,
     anchor: Res<TargetAnchor>,
+    ui_scale: Res<UiScale>,
     window: Query<&Window, With<PrimaryWindow>>,
     camera: Query<(&Transform, &Projection), With<Camera2d>>,
     own_slot: Query<(&ComputedNode, &UiGlobalTransform), With<OwnSchematic>>,
@@ -617,8 +623,8 @@ pub(super) fn draw_schematics(
     if let Some((info, health, systems)) = selected.entity.and_then(|entity| ships.get(entity).ok())
         && let Some(screen) = anchor.0
     {
-        let center = screen_to_world(screen, window, camera, pixel);
-        let size = Vec2::splat(TARGET_SCHEMATIC * pixel);
+        let center = screen_to_world(screen * ui_scale.0, window, camera, pixel);
+        let size = Vec2::splat(TARGET_SCHEMATIC * ui_scale.0 * pixel);
         draw_schematic(&mut gizmos, center, size, pixel, info, health, systems);
     }
 }
