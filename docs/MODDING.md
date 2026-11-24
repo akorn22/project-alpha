@@ -324,6 +324,7 @@ uses team (player vs hostile) and colour.
     arena: (3200.0, 2000.0),     // full rectangle, centred on the origin
     player: (
         ship: "base.ship.kestrel",
+        name: "Wayfarer",         // optional individual ship name
         faction: "base.faction.freeholds",
         position: (0.0, 0.0),
         heading: 0.0,
@@ -375,6 +376,10 @@ uses team (player vs hostile) and colour.
 `difficulty` is picker metadata only for now; it does not change enemy stats or
 AI. The picker also derives a player summary from the player hull and loadout,
 and shows ally/hostile counts and arena size.
+
+`name` is optional on any spawn. It is the individual ship name shown under the
+hull name in the refit fleet list; without it the screen derives `Player` or
+`Wingman N`.
 
 The player flies the `player` ship directly. `allies` are AI ships on the
 player's team; they engage the nearest hostile by default and obey the global

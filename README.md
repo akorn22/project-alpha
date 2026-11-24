@@ -48,20 +48,20 @@ Without Nix you need Rust 1.99.1 (see `rust-toolchain.toml`) and Bevy's
 
 In the **fleet refit** screen (between scenario select and combat), the scenario
 fixes each hull; you change the modules fitted to the player ship and every AI
-wingman. Click a ship in the fleet list, click a mount on the hull diagram (or
-use `Left`/`Right`), then choose a module.
+wingman. The selected ship is shown in the background and can be panned by
+dragging and zoomed with the mouse wheel. Click a ship in the fleet list, click a
+mount socket on the ship, then pick a component and equip or remove it.
 
 | Refit input | Action |
 |---|---|
-| `Tab` | switch focus between the fleet list and the module list |
-| `Up` / `Down` (or `W`/`S`) | move within the focused list |
-| `Left` / `Right` (or `A`/`D`) | previous / next mount on the selected hull |
-| click fleet row / mount | select that ship / mount with the mouse |
-| `Enter` / click module | fit the highlighted module if it fits |
-| `Delete` / `Backspace` | clear the selected mount |
-| `F` | show every module, or only the ones that fit |
-| `R` / `Shift`+`R` | reset the selected ship / the whole fleet to scenario defaults |
-| `L` / `Esc` | launch / back to scenario select |
+| drag the background | pan the ship display |
+| mouse wheel | zoom the ship display |
+| click fleet row | select that ship |
+| click mount socket | open its component picker |
+| picker list | choose a component to compare with the equipped one |
+| `EQUIP` / `REMOVE` | apply the chosen component / empty the socket |
+| `Esc` | close the picker, or return to scenario select |
+| `L` | launch |
 
 In the tactical view: **left-click** an enemy to focus it, **right-click** to
 set a rally point, `H` hold, `G` engage nearest, `Y` retreat, `Tab`/`Esc` close.

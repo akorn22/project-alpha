@@ -146,9 +146,10 @@ The data model supports the important parts today:
   thrusters, shields are resolved but not simulated. Modules have health and
   can be disabled by fire; disabled engines/weapons stop working.
 
-The hangar milestone adds UI on top of this: a fleet list with hull previews,
-a top-down mount diagram, a module browser that shows which modules fit (and why
-the others do not), live stat comparison against the scenario default, and
+The hangar milestone adds UI on top of this: a fleet list of hull and ship
+names, a pannable/zoomable ship display with clickable mount sockets, a socket
+picker that lists only what fits and compares it side by side with the equipped
+module, a live ship-stat overview compared against the scenario default, and
 per-ship reset. The scenario owns the hull choice; the player owns the modules.
 The same model covers the player and every AI wingman in the scenario. Named,
 per-hull refits (presets) wait for the meta/overworld layer, and the shield/

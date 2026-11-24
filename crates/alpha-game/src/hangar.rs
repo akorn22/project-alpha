@@ -1,11 +1,10 @@
 //! Fleet refit: the screen between choosing a scenario and flying it.
 //!
 //! The scenario fixes every player-side hull. What the player can change here is
-//! the modules fitted to each hull — player and AI wingmen alike. The screen is
-//! deliberately hybrid: the fleet list and the module browser are keyboard
-//! driven, while ships and mounts are picked with the mouse from the hull
-//! diagram. That keeps the list interaction consistent with the rest of the
-//! shell and still gives fitting a spatial, readable layout.
+//! the modules fitted to each hull — player and AI wingmen alike. The selected
+//! ship sits in the background and can be zoomed and panned; the fleet list and
+//! the ship statistics float above it. Clicking a mount socket opens a picker
+//! with the components that fit, compared side by side with the equipped one.
 //!
 //! Data flow:
 //!
@@ -25,6 +24,7 @@
 //! meta-layer feature (see docs/ROADMAP.md, M7).
 
 mod refit;
+mod scene;
 mod ui;
 
 use bevy::prelude::*;
@@ -36,6 +36,6 @@ pub struct HangarPlugin;
 impl Plugin for HangarPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<FleetRefit>()
-            .add_plugins(ui::HangarUiPlugin);
+            .add_plugins((scene::HangarScenePlugin, ui::HangarUiPlugin));
     }
 }

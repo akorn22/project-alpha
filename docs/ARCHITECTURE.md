@@ -68,7 +68,7 @@ Update
   global keys (Z/Tab/Esc/R/F5), tactical orders (only while Tab view is open),
   HUD + overlays, camera follow or tactical framing, engine blocks/plumes and
   exhaust particles, debris, starfield, reticle; the refit screen has its own
-  input, fleet-list, mount-diagram and module-browser systems in `Hangar`
+  world-space ship display, camera and floating-panel systems in `Hangar`
 
 RunFixedMainLoop
   BeforeFixedMainLoop: mouse/keyboard → PilotInput resource
@@ -155,13 +155,13 @@ scenario, so choosing another scenario rebuilds it from that scenario's data.
 the matching slot, leaving position, heading, faction and AI order to the
 scenario. Retry keeps the refit; changing scenario discards it.
 
-The refit UI is deliberately hybrid: the fleet list and module browser are
-keyboard-driven, while fleet rows and mount chips are picked with `bevy_picking`
-(`PointerClick`/`PointerOver` observers). The hull diagram is a UI layout (a
-hull rectangle plus absolutely positioned mount chips), not a second camera.
-Each mount chip and module row is a normal UI node with a marker component; the
-observers turn clicks into `FleetRefit` edits, and the update systems redraw
-from that single resource.
+The refit screen is mouse-driven. `hangar::scene` draws the selected hull and
+its mount sockets in world space, with the regular 2D camera repurposed for
+zoom and pan; `hangar::ui` draws the fleet list, statistics and component picker
+as floating UI nodes above it. Sockets are picked with `bevy_picking`
+(`PointerClick`/`PointerOver` observers), and the picker lists only modules that
+fit the clicked socket. Every interaction goes through `FleetRefit`, and the
+drawing systems redraw from that single resource.
 
 `RunStats` is reset by the arena and snapshotted while the player exists
 (time, hull, lost systems); the result screen reads the last snapshot even after
@@ -265,7 +265,7 @@ MODDING.md).
 | add a new gameplay rule | `alpha-sim` (pure), then a system in `alpha-game` |
 | add a component/system | the relevant `alpha-game` module, gated by `playing` |
 | add a HUD element | `alpha-game::hud` (marker component + spawn in `setup_hud`) |
-| change the refit screen | `alpha-game::hangar::refit` (data) or `hangar::ui` (layout/input) |
+| change the refit screen | `alpha-game::hangar::refit` (data), `hangar::scene` (ship/camera) or `hangar::ui` (panels/input) |
 | change how a refit reaches combat | `FleetRefit::covers` and `arena::effective_spawn` |
 | add a scenario/enemy | `assets/mods/*/scenarios`, `alpha-sim::ai` for behaviour |
 | add a new definition type | `defs::Definition` variant, registry map, validator, loader test |

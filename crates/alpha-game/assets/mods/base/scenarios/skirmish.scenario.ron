@@ -8,6 +8,7 @@
     arena: (6000.0, 3600.0),
     player: (
         ship: "base.ship.kestrel",
+        name: "Wayfarer",
         faction: "base.faction.freeholds",
         position: (0.0, 0.0),
         heading: 0.0,
@@ -29,6 +30,7 @@
     allies: [
         (
             ship: "base.ship.vulture",
+            name: "Pale Wing",
             faction: "base.faction.freeholds",
             position: (-800.0, 550.0),
             heading: 0.0,
@@ -48,6 +50,7 @@
         ),
         (
             ship: "base.ship.vulture",
+            name: "Dusk Wing",
             faction: "base.faction.freeholds",
             position: (-800.0, -550.0),
             heading: 0.0,
@@ -67,6 +70,7 @@
         ),
         (
             ship: "base.ship.kestrel",
+            name: "Long Shot",
             faction: "base.faction.freeholds",
             position: (-1600.0, 0.0),
             heading: 0.0,
@@ -88,6 +92,7 @@
         ),
         (
             ship: "base.ship.mauler",
+            name: "Iron Vigil",
             faction: "base.faction.freeholds",
             position: (-1500.0, 1050.0),
             heading: 0.0,

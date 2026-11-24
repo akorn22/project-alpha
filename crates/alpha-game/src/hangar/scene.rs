@@ -1,0 +1,638 @@
+//! The world-space part of the hangar: a ship display that can be zoomed and
+//! panned, with clickable mount sockets.
+//!
+//! The hangar deliberately draws the same kind of vector hull as combat, just
+//! much larger and with the sockets exposed. The UI panels are ordinary Bevy UI
+//! nodes and therefore float above this scene. Everything here despawns with
+//! [`AppState::Hangar`].
+
+use alpha_content::ContentDb;
+use alpha_content::defs::{
+    ModuleDef, ModuleKind, MountDef, MountFitting, MountKind, MountSize, ShipDef,
+};
+use alpha_content::id::ShipId;
+use bevy::input::mouse::MouseScrollUnit;
+use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
+
+use super::refit::{FleetRefit, RefitShip, loadout_module};
+use super::ui::HangarUi;
+use crate::content::GameContent;
+use crate::flight::cursor_world;
+use crate::ship::ShipAssets;
+use crate::state::AppState;
+
+/// The ship is displayed nose-up, so it fits between the left and right panels.
+const SHIP_ROTATION: f32 = std::f32::consts::FRAC_PI_2;
+/// Apparent hull length in pixels at the default zoom.
+const SHIP_LENGTH_PIXELS: f32 = 520.0;
+const MIN_SCALE: f32 = 0.025;
+const MAX_SCALE: f32 = 0.75;
+const PAN_LIMIT: f32 = 1800.0;
+const GRID_STEP: f32 = 20.0;
+const GRID_HALF_EXTENT: f32 = 900.0;
+const GRID_LINES: u16 = 90;
+
+pub(super) struct HangarScenePlugin;
+
+impl Plugin for HangarScenePlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<HangarView>()
+            .init_resource::<HangarScene>()
+            .add_systems(OnEnter(AppState::Hangar), setup_scene)
+            .add_systems(
+                Update,
+                (sync_scene, apply_camera, update_slot_visuals, draw_scene)
+                    .chain()
+                    .run_if(in_state(AppState::Hangar)),
+            )
+            .add_observer(on_slot_over)
+            .add_observer(on_slot_out);
+    }
+}
+
+#[derive(Resource)]
+pub(super) struct HangarView {
+    pub(super) center: Vec2,
+    pub(super) scale: f32,
+}
+
+impl Default for HangarView {
+    fn default() -> Self {
+        Self {
+            center: Vec2::ZERO,
+            scale: 0.11,
+        }
+    }
+}
+
+#[derive(Resource, Default)]
+struct HangarScene {
+    key: Option<SceneKey>,
+}
+
+#[derive(Clone, PartialEq)]
+struct SceneKey {
+    index: usize,
+    hull: ShipId,
+    loadout: Vec<MountFitting>,
+}
+
+#[derive(Component)]
+struct HangarSceneRoot;
+
+#[derive(Component)]
+struct ShipDisplay;
+
+/// A clickable mount socket on the displayed ship.
+#[derive(Component, Debug, Clone, Copy)]
+pub(super) struct Slot {
+    pub(super) ship: usize,
+    pub(super) mount: usize,
+}
+
+#[derive(Component)]
+struct SlotBody {
+    ship: usize,
+    mount: usize,
+    base: Color,
+    filled: bool,
+}
+
+#[derive(Component)]
+struct SlotBorder {
+    ship: usize,
+    mount: usize,
+    base: Color,
+    filled: bool,
+}
+
+// --------------------------------------------------------------------------
+// Setup and scene rebuilding
+// --------------------------------------------------------------------------
+
+fn setup_scene(
+    mut commands: Commands,
+    content: Option<Res<GameContent>>,
+    refit: Res<FleetRefit>,
+    mut view: ResMut<HangarView>,
+    mut scene: ResMut<HangarScene>,
+) {
+    scene.key = None;
+    *view = HangarView {
+        center: Vec2::ZERO,
+        scale: fit_scale(content.as_deref(), &refit),
+    };
+
+    let root = commands
+        .spawn((
+            Name::new("hangar scene"),
+            Transform::default(),
+            Visibility::default(),
+            HangarSceneRoot,
+            DespawnOnExit(AppState::Hangar),
+        ))
+        .id();
+    commands.entity(root).with_children(|parent| {
+        // A transparent, screen-sized pick target: dragging or scrolling over
+        // empty space pans and zooms. It is behind everything else.
+        parent.spawn((
+            Name::new("hangar backdrop"),
+            Sprite::from_color(Color::NONE, Vec2::splat(20_000.0)),
+            Transform::from_xyz(0.0, 0.0, -1000.0),
+            Pickable::default(),
+        ));
+    });
+    commands
+        .entity(root)
+        .observe(on_pan_drag)
+        .observe(on_scroll);
+}
+
+fn fit_scale(content: Option<&GameContent>, refit: &FleetRefit) -> f32 {
+    let Some(content) = content else {
+        return HangarView::default().scale;
+    };
+    let Some(ship) = refit.selected_ship() else {
+        return HangarView::default().scale;
+    };
+    content.db().ship(&ship.spawn.ship).map_or_else(
+        || HangarView::default().scale,
+        |hull| (hull.length / SHIP_LENGTH_PIXELS).clamp(MIN_SCALE, MAX_SCALE),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sync_scene(
+    mut commands: Commands,
+    content: Option<Res<GameContent>>,
+    assets: Res<ShipAssets>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+    refit: Res<FleetRefit>,
+    mut view: ResMut<HangarView>,
+    mut scene: ResMut<HangarScene>,
+    roots: Query<Entity, With<HangarSceneRoot>>,
+    displays: Query<Entity, With<ShipDisplay>>,
+) {
+    let (Some(content), Ok(root)) = (content, roots.single()) else {
+        return;
+    };
+    let Some(ship) = refit.selected_ship() else {
+        return;
+    };
+    let Some(hull) = content.db().ship(&ship.spawn.ship) else {
+        return;
+    };
+    let key = SceneKey {
+        index: refit.selected,
+        hull: ship.spawn.ship.clone(),
+        loadout: ship.spawn.loadout.clone(),
+    };
+    if scene.key.as_ref() == Some(&key) {
+        return;
+    }
+
+    let ship_changed = scene
+        .key
+        .as_ref()
+        .is_none_or(|old| old.index != key.index || old.hull != key.hull);
+    if let Ok(old) = displays.single() {
+        commands.entity(old).despawn();
+    }
+    if ship_changed {
+        view.center = Vec2::ZERO;
+        view.scale = (hull.length / SHIP_LENGTH_PIXELS).clamp(MIN_SCALE, MAX_SCALE);
+    }
+
+    spawn_ship_display(
+        &mut commands,
+        root,
+        content.db(),
+        &assets,
+        &mut materials,
+        refit.selected,
+        hull,
+        ship,
+    );
+    scene.key = Some(key);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_ship_display(
+    commands: &mut Commands,
+    root: Entity,
+    db: &ContentDb,
+    assets: &ShipAssets,
+    materials: &mut Assets<ColorMaterial>,
+    ship_index: usize,
+    hull: &ShipDef,
+    ship: &RefitShip,
+) {
+    let color = db.faction_color(ship.spawn.faction.as_ref());
+    let width = hull.width.unwrap_or(hull.length * 0.64);
+
+    commands.entity(root).with_children(|parent| {
+        parent
+            .spawn((
+                Name::new("ship display"),
+                ShipDisplay,
+                Transform::from_rotation(Quat::from_rotation_z(SHIP_ROTATION)),
+                Visibility::default(),
+            ))
+            .with_children(|display| {
+                display.spawn((
+                    Name::new("hull"),
+                    Mesh2d(assets.hull.clone()),
+                    MeshMaterial2d(materials.add(rgb(color, 0.34))),
+                    Transform::from_xyz(0.0, 0.0, 1.0).with_scale(Vec3::new(
+                        hull.length,
+                        hull.length,
+                        1.0,
+                    )),
+                    Pickable::IGNORE,
+                ));
+                // A bright spine and cockpit block read as deck detail without
+                // pretending to be the final hull art.
+                display.spawn((
+                    Sprite::from_color(
+                        rgb(color, 0.5),
+                        Vec2::new(hull.length * 0.72, width * 0.08),
+                    ),
+                    Transform::from_xyz(-hull.length * 0.04, 0.0, 2.0),
+                    Pickable::IGNORE,
+                ));
+                display.spawn((
+                    Sprite::from_color(rgb(color, 0.85), Vec2::new(width * 0.16, width * 0.2)),
+                    Transform::from_xyz(hull.length * 0.24, 0.0, 2.0),
+                    Pickable::IGNORE,
+                ));
+
+                for (mount_index, mount) in hull.mounts.iter().enumerate() {
+                    let module = loadout_module(&ship.spawn, &mount.id)
+                        .and_then(|id| db.module(id))
+                        .map(|module| &module.def);
+                    spawn_slot(display, ship_index, mount_index, mount, module);
+                }
+            });
+    });
+}
+
+fn spawn_slot(
+    parent: &mut ChildSpawnerCommands,
+    ship: usize,
+    mount_index: usize,
+    mount: &MountDef,
+    module: Option<&ModuleDef>,
+) {
+    let extents = slot_extents(mount);
+    let base = mount_color(mount.kind);
+    let filled = module.is_some();
+    let body_color = if filled {
+        scale_color(base, 0.28)
+    } else {
+        Color::srgba(0.02, 0.04, 0.07, 0.35)
+    };
+    let border_color = if filled {
+        scale_color(base, 0.85)
+    } else {
+        Color::srgba(0.48, 0.62, 0.78, 0.55)
+    };
+
+    parent
+        .spawn((
+            Name::new("mount socket"),
+            Slot {
+                ship,
+                mount: mount_index,
+            },
+            SlotBody {
+                ship,
+                mount: mount_index,
+                base,
+                filled,
+            },
+            Sprite::from_color(body_color, extents),
+            Transform::from_xyz(mount.offset.x, mount.offset.y, 3.0)
+                .with_rotation(Quat::from_rotation_z(mount.angle)),
+            Pickable::default(),
+        ))
+        .with_children(|slot| {
+            spawn_border(slot, extents, border_color, ship, mount_index, base, filled);
+            if let Some(module) = module {
+                spawn_module_shape(slot, extents, base, module);
+            }
+        });
+}
+
+fn spawn_border(
+    parent: &mut ChildSpawnerCommands,
+    extents: Vec2,
+    color: Color,
+    ship: usize,
+    mount: usize,
+    base: Color,
+    filled: bool,
+) {
+    let thickness = (extents.x.min(extents.y) * 0.13).max(0.55);
+    let half_x = (extents.x - thickness) * 0.5;
+    let half_y = (extents.y - thickness) * 0.5;
+    let bars = [
+        (Vec2::new(extents.x, thickness), Vec2::new(0.0, half_y)),
+        (Vec2::new(extents.x, thickness), Vec2::new(0.0, -half_y)),
+        (Vec2::new(thickness, extents.y), Vec2::new(half_x, 0.0)),
+        (Vec2::new(thickness, extents.y), Vec2::new(-half_x, 0.0)),
+    ];
+    for (size, offset) in bars {
+        parent.spawn((
+            Sprite::from_color(color, size),
+            Transform::from_xyz(offset.x, offset.y, 1.0),
+            SlotBorder {
+                ship,
+                mount,
+                base,
+                filled,
+            },
+            Pickable::IGNORE,
+        ));
+    }
+}
+
+/// A small, kind-specific silhouette. These are placeholders for the distinct
+/// weapon and hull models that combat will eventually use.
+fn spawn_module_shape(
+    parent: &mut ChildSpawnerCommands,
+    extents: Vec2,
+    base: Color,
+    module: &ModuleDef,
+) {
+    let bright = scale_color(base, 0.95);
+    let (size, offset) = match module.effect {
+        ModuleKind::Weapon { .. } => (
+            Vec2::new(extents.x * 0.95, extents.y * 0.28),
+            Vec2::new(extents.x * 0.45, 0.0),
+        ),
+        ModuleKind::Engine { .. } => (
+            Vec2::new(extents.x * 0.42, extents.y * 0.62),
+            Vec2::new(-extents.x * 0.12, 0.0),
+        ),
+        ModuleKind::Armor { .. } => (Vec2::new(extents.x * 0.78, extents.y * 0.78), Vec2::ZERO),
+        ModuleKind::Shield { .. } => (Vec2::new(extents.x * 0.58, extents.y * 0.58), Vec2::ZERO),
+        ModuleKind::Reactor { .. } => (Vec2::new(extents.x * 0.32, extents.y * 0.32), Vec2::ZERO),
+        ModuleKind::Utility => (Vec2::new(extents.x * 0.22, extents.y * 0.22), Vec2::ZERO),
+    };
+    parent.spawn((
+        Sprite::from_color(bright, size),
+        Transform::from_xyz(offset.x, offset.y, 2.0),
+        Pickable::IGNORE,
+    ));
+}
+
+// --------------------------------------------------------------------------
+// Camera, zoom and pan
+// --------------------------------------------------------------------------
+
+fn apply_camera(
+    view: Res<HangarView>,
+    mut camera: Query<(&mut Transform, &mut Projection), With<Camera2d>>,
+) {
+    let Ok((mut transform, mut projection)) = camera.single_mut() else {
+        return;
+    };
+    transform.translation.x = view.center.x;
+    transform.translation.y = view.center.y;
+    if let Projection::Orthographic(ortho) = &mut *projection {
+        ortho.scale = view.scale;
+    }
+}
+
+fn on_pan_drag(drag: On<PointerDrag>, mut view: ResMut<HangarView>) {
+    if drag.button != PointerButton::Primary && drag.button != PointerButton::Middle {
+        return;
+    }
+    view.center.x -= drag.delta.x * view.scale;
+    view.center.y += drag.delta.y * view.scale;
+    view.center = view
+        .center
+        .clamp(Vec2::splat(-PAN_LIMIT), Vec2::splat(PAN_LIMIT));
+}
+
+fn on_scroll(
+    scroll: On<PointerScroll>,
+    window: Query<&Window, With<PrimaryWindow>>,
+    camera: Query<(&Camera, &GlobalTransform), With<Camera2d>>,
+    mut view: ResMut<HangarView>,
+) {
+    let lines = match scroll.unit {
+        MouseScrollUnit::Line => scroll.y,
+        MouseScrollUnit::Pixel => scroll.y / 48.0,
+    };
+    if lines.abs() < f32::EPSILON {
+        return;
+    }
+    let (Ok(window), Ok((camera, camera_transform))) = (window.single(), camera.single()) else {
+        return;
+    };
+    let Some(cursor) = window.cursor_position() else {
+        return;
+    };
+    let Some(before) = cursor_world(window, camera, camera_transform) else {
+        return;
+    };
+
+    let factor = (1.0 - lines * 0.12).clamp(0.5, 2.0);
+    let scale = (view.scale * factor).clamp(MIN_SCALE, MAX_SCALE);
+    let offset = cursor - Vec2::new(window.width(), window.height()) * 0.5;
+    let world_offset = Vec2::new(offset.x, -offset.y) * scale;
+    view.center = (before - world_offset).clamp(Vec2::splat(-PAN_LIMIT), Vec2::splat(PAN_LIMIT));
+    view.scale = scale;
+}
+
+// --------------------------------------------------------------------------
+// Hover and drawing
+// --------------------------------------------------------------------------
+
+fn on_slot_over(
+    over: On<PointerOver>,
+    state: Res<State<AppState>>,
+    refit: Res<FleetRefit>,
+    mut ui: ResMut<HangarUi>,
+    slots: Query<&Slot>,
+) {
+    if *state.get() != AppState::Hangar {
+        return;
+    }
+    if let Ok(slot) = slots.get(over.event_target())
+        && slot.ship == refit.selected
+    {
+        ui.hovered_slot = Some(slot.mount);
+    }
+}
+
+fn on_slot_out(
+    out: On<PointerOut>,
+    state: Res<State<AppState>>,
+    mut ui: ResMut<HangarUi>,
+    slots: Query<&Slot>,
+) {
+    if *state.get() != AppState::Hangar {
+        return;
+    }
+    if let Ok(slot) = slots.get(out.event_target())
+        && ui.hovered_slot == Some(slot.mount)
+    {
+        ui.hovered_slot = None;
+    }
+}
+
+fn update_slot_visuals(
+    refit: Res<FleetRefit>,
+    ui: Res<HangarUi>,
+    mut bodies: Query<(&SlotBody, &mut Sprite), Without<SlotBorder>>,
+    mut borders: Query<(&SlotBorder, &mut Sprite), Without<SlotBody>>,
+) {
+    for (body, mut sprite) in &mut bodies {
+        let selected = refit.selected == body.ship && refit.selected_mount == body.mount;
+        let hovered = refit.selected == body.ship && ui.hovered_slot == Some(body.mount);
+        sprite.color = if body.filled {
+            scale_color(
+                body.base,
+                if selected {
+                    0.55
+                } else if hovered {
+                    0.4
+                } else {
+                    0.28
+                },
+            )
+        } else if selected {
+            Color::srgba(0.12, 0.24, 0.36, 0.65)
+        } else if hovered {
+            Color::srgba(0.07, 0.14, 0.22, 0.55)
+        } else {
+            Color::srgba(0.02, 0.04, 0.07, 0.35)
+        };
+    }
+
+    for (border, mut sprite) in &mut borders {
+        let selected = refit.selected == border.ship && refit.selected_mount == border.mount;
+        let hovered = refit.selected == border.ship && ui.hovered_slot == Some(border.mount);
+        sprite.color = if selected {
+            Color::srgb(0.95, 0.98, 1.0)
+        } else if hovered {
+            scale_color(border.base, 1.0)
+        } else if border.filled {
+            scale_color(border.base, 0.78)
+        } else {
+            Color::srgba(0.48, 0.62, 0.78, 0.55)
+        };
+    }
+}
+
+fn draw_scene(
+    view: Res<HangarView>,
+    content: Option<Res<GameContent>>,
+    refit: Res<FleetRefit>,
+    mut gizmos: Gizmos,
+) {
+    draw_grid(&view, &mut gizmos);
+
+    let (Some(content), Some(ship)) = (content, refit.selected_ship()) else {
+        return;
+    };
+    let Some(hull) = content.db().ship(&ship.spawn.ship) else {
+        return;
+    };
+    let color = content.db().faction_color(ship.spawn.faction.as_ref());
+    let half_width = hull.length * 0.32;
+    let points = [
+        Vec2::new(hull.length * 0.5, 0.0),
+        Vec2::new(-hull.length * 0.5, half_width),
+        Vec2::new(-hull.length * 0.5, -half_width),
+    ];
+    let rotate = Vec2::from_angle(SHIP_ROTATION);
+    let rotate_point = |point: Vec2| {
+        Vec2::new(
+            point.x * rotate.x - point.y * rotate.y,
+            point.x * rotate.y + point.y * rotate.x,
+        )
+    };
+    let outline = points.map(rotate_point);
+    gizmos.linestrip_2d(
+        outline.iter().copied().chain(std::iter::once(outline[0])),
+        rgb(color, 0.9),
+    );
+}
+
+fn draw_grid(view: &HangarView, gizmos: &mut Gizmos) {
+    let start = (view.center - Vec2::splat(GRID_HALF_EXTENT)) / GRID_STEP;
+    let start = Vec2::new(start.x.floor(), start.y.floor()) * GRID_STEP;
+    for index in 0..=GRID_LINES {
+        let offset = f32::from(index) * GRID_STEP;
+        let major = index % 5 == 0;
+        let color = if major {
+            Color::srgba(0.16, 0.28, 0.42, 0.28)
+        } else {
+            Color::srgba(0.12, 0.2, 0.3, 0.12)
+        };
+        let x = start.x + offset;
+        let y = start.y + offset;
+        gizmos.line_2d(
+            Vec2::new(x, start.y),
+            Vec2::new(x, start.y + GRID_HALF_EXTENT * 2.0),
+            color,
+        );
+        gizmos.line_2d(
+            Vec2::new(start.x, y),
+            Vec2::new(start.x + GRID_HALF_EXTENT * 2.0, y),
+            color,
+        );
+    }
+}
+
+// --------------------------------------------------------------------------
+// Shapes and colours
+// --------------------------------------------------------------------------
+
+fn slot_extents(mount: &MountDef) -> Vec2 {
+    let base = match mount.size {
+        MountSize::Small => 5.4,
+        MountSize::Medium => 8.2,
+        MountSize::Large => 12.0,
+    };
+    match mount.kind {
+        MountKind::Weapon => Vec2::new(base * 1.65, base * 0.72),
+        MountKind::Engine => Vec2::new(base * 1.0, base * 0.9),
+        MountKind::Armor => Vec2::splat(base * 1.35),
+        MountKind::Shield => Vec2::splat(base * 1.2),
+        MountKind::Reactor | MountKind::Utility => Vec2::splat(base),
+    }
+}
+
+fn mount_color(kind: MountKind) -> Color {
+    match kind {
+        MountKind::Weapon => Color::srgb(0.95, 0.55, 0.24),
+        MountKind::Engine => Color::srgb(0.3, 0.75, 0.95),
+        MountKind::Armor => Color::srgb(0.58, 0.65, 0.72),
+        MountKind::Shield => Color::srgb(0.4, 0.55, 1.0),
+        MountKind::Reactor => Color::srgb(0.95, 0.8, 0.3),
+        MountKind::Utility => Color::srgb(0.4, 0.85, 0.5),
+    }
+}
+
+fn scale_color(color: Color, factor: f32) -> Color {
+    let srgb = color.to_srgba();
+    Color::srgba(
+        (srgb.red * factor).clamp(0.0, 1.0),
+        (srgb.green * factor).clamp(0.0, 1.0),
+        (srgb.blue * factor).clamp(0.0, 1.0),
+        1.0,
+    )
+}
+
+fn rgb(color: [u8; 3], factor: f32) -> Color {
+    Color::srgb(
+        (f32::from(color[0]) / 255.0 * factor).clamp(0.0, 1.0),
+        (f32::from(color[1]) / 255.0 * factor).clamp(0.0, 1.0),
+        (f32::from(color[2]) / 255.0 * factor).clamp(0.0, 1.0),
+    )
+}

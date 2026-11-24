@@ -487,6 +487,10 @@ pub struct ScenarioDef {
 #[serde(deny_unknown_fields)]
 pub struct ShipSpawn {
     pub ship: ShipId,
+    /// Optional name of this individual ship, e.g. `Wayfarer`. The refit screen
+    /// falls back to a role-based name when a scenario omits it.
+    #[serde(default)]
+    pub name: Option<String>,
     /// `(mount: "nose", module: "base.module.pulse_laser")`
     #[serde(default)]
     pub loadout: Vec<MountFitting>,

@@ -73,16 +73,18 @@ Shipped:
 * A **fleet refit screen** between scenario select and combat. The scenario
   fixes every player-side hull; the player edits the modules fitted to the
   player ship and every AI wingman.
-* Fleet list with a hull preview/icon; clicking a ship (or `Up`/`Down`) switches
-  the central refit view.
-* Top-down hull diagram with clickable mount chips, colour-coded by mount kind,
-  showing the fitted module and highlighting the selected/hovered mount.
-* Module browser with fit status, short rejection reason, full kind/size/tag
-  rejection text for the highlighted module, and a filter (`F`) for "only what
-  fits".
-* Live stats (hull, mass, shield, acceleration, terminal speed, turn rate, DPS,
-  systems) compared with the scenario default, plus a per-module "if fitted"
-  comparison.
+* Fleet list with one entry per ship: hull name on the first line, individual
+  ship name on the second, and reserved space for later status indicators.
+* The selected ship sits in the background as a world-space display that can be
+  panned and zoomed. Mount sockets are clickable, colour-coded by kind, and show
+  a fitted silhouette or an outline when empty; sockets are intentionally
+  unnamed.
+* Clicking a socket opens a component picker: every module that fits the socket,
+  plus a side-by-side comparison of the selected and currently equipped module
+  with unit-aware deltas and projected ship stats.
+* The right-hand panel is the ship overview: a reserved lore/information section
+  at the top and live stats (hull, mass, shield, acceleration, top speed, turn
+  rate, DPS, systems, fitted mounts) compared with the scenario default.
 * Per-ship and whole-fleet reset; retry keeps the refit, a different scenario
   builds a fresh one from its defaults. `cargo test` covers the refit data and
   the spawn override.
@@ -99,8 +101,8 @@ Deferred deliberately (see
   constraints remain the model.
 * Adding a fourth support hull. The three shipped hulls stay as they are for now.
 
-**Exit (revised):** refit the player and wingmen, see exactly why a module is
-unavailable, launch, and see the changed loadout in combat. Then the deferred
+**Exit (revised):** refit the player and wingmen, compare components socket by
+socket, launch, and see the changed loadout in combat. Then the deferred
 effect/balance pass: two viable loadouts for the same scenario that a player can
 argue about.
 

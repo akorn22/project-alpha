@@ -461,9 +461,10 @@ needs the refit UI first.
 * **Hulls are fixed by the scenario.** The screen edits only modules
   (engines, weapons, armour, shields, reactors, utility) and never swaps hulls.
   This keeps scenario intent and later fleet composition meaningful.
-* The screen is **hybrid input**: fleet rows and mount chips are picked with the
-  mouse; the fleet list and module browser are keyboard-driven. The hull
-  diagram is built from UI nodes, not a second camera.
+* The screen is **mouse-driven**: fleet rows and mount sockets are picked with
+  the mouse, and the selected hull is a world-space display that can be panned
+  and zoomed. The fleet list, statistics and socket picker are floating UI
+  panels above it.
 * Every player-side ship is refittable, not just the directly flown one.
 * The refit is a **runtime resource applied at spawn**, not a change to scenario
   data. Retry keeps it; choosing another scenario rebuilds it from that
@@ -477,9 +478,9 @@ needs the refit UI first.
   together **after** the refit UI has been playtested. Parsing them without
   simulating them remains a known limitation.
 
-**Consequences:** the refit loop is usable now and the UI already explains
-kind/size/tag rejections and compares live stats, so the effect pass can be
-judged in play. Presets, shields, utility and power/heat remain open work; the
+**Consequences:** the refit loop is usable now and the socket picker lists only
+modules that fit while comparing their stats side by side, so the effect pass
+can be judged in play. Presets, shields, utility and power/heat remain open work; the
 roadmap and docs mark them as deferred rather than forgotten. `FleetRefit` is
 the seam for a future saved-loadout format: save it as scenario-independent
 `ShipId` + mount/module IDs and validate on load.

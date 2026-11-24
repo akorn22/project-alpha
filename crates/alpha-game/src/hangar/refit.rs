@@ -29,7 +29,9 @@ pub struct RefitShip {
     /// The loadout the scenario shipped with, used as the comparison baseline
     /// and for "reset this ship".
     pub default_loadout: Vec<MountFitting>,
-    /// Display label, e.g. `Kestrel (you)` or `Wingman 1: Vulture`.
+    /// Name of this individual ship, e.g. `Wayfarer`.
+    pub name: String,
+    /// Display label used in logs, e.g. `Wayfarer (Kestrel)`.
     pub label: String,
 }
 
@@ -38,14 +40,16 @@ impl RefitShip {
         let hull_name = db
             .ship(&spawn.ship)
             .map_or_else(|| spawn.ship.to_string(), |hull| hull.name.clone());
-        let label = match role {
-            RefitRole::Player => format!("{hull_name} (you)"),
-            RefitRole::Ally(index) => format!("Wingman {}: {hull_name}", index + 1),
-        };
+        let name = spawn.name.clone().unwrap_or_else(|| match role {
+            RefitRole::Player => "Player".to_owned(),
+            RefitRole::Ally(index) => format!("Wingman {}", index + 1),
+        });
+        let label = format!("{name} ({hull_name})");
         Self {
             role,
             spawn: spawn.clone(),
             default_loadout: spawn.loadout.clone(),
+            name,
             label,
         }
     }
@@ -61,7 +65,6 @@ pub struct FleetRefit {
     pub ships: Vec<RefitShip>,
     pub selected: usize,
     pub selected_mount: usize,
-    pub module_cursor: usize,
 }
 
 impl FleetRefit {
@@ -77,7 +80,6 @@ impl FleetRefit {
             ships,
             selected: 0,
             selected_mount: 0,
-            module_cursor: 0,
         }
     }
 
@@ -217,6 +219,7 @@ pub(super) fn loadout_module<'a>(spawn: &'a ShipSpawn, mount: &str) -> Option<&'
 
 fn slot_matches(ship: &RefitShip, spawn: &ShipSpawn) -> bool {
     ship.spawn.ship == spawn.ship
+        && ship.spawn.name == spawn.name
         && ship.default_loadout == spawn.loadout
         && ship.spawn.position == spawn.position
         && ship.spawn.heading.to_bits() == spawn.heading.to_bits()
