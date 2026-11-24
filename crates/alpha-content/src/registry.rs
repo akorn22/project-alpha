@@ -222,6 +222,7 @@ impl ContentDb {
         check_weapon_mount(self, ship, mount, module)
     }
 
+    #[allow(clippy::too_many_lines)]
     fn apply_fitting(
         &self,
         ship: &ShipDef,
@@ -322,11 +323,18 @@ impl ContentDb {
             ModuleKind::Engine { .. } | ModuleKind::Reactor { .. } | ModuleKind::Utility => {}
         }
 
+        let is_point_defence = fitted_weapon
+            .as_ref()
+            .and_then(|weapon| weapon.projectile.as_ref())
+            .is_some_and(|projectile| projectile.anti_projectile);
         build.fitted.push(FittedModule {
             mount: mount.clone(),
             module: module.def.clone(),
             weapon: fitted_weapon,
-            group: fitting.group.unwrap_or(1).clamp(1, 5),
+            group: fitting
+                .group
+                .unwrap_or(if is_point_defence { 2 } else { 1 })
+                .clamp(1, 5),
             autofire: fitting.autofire,
         });
         Ok(())

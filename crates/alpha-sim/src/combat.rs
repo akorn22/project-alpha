@@ -37,6 +37,17 @@ impl Default for FuelSpec {
 
 /// Resolved projectile behaviour and its computed flight envelope.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct GuidanceSpec {
+    /// Time before the seeker activates. Zero acquires immediately.
+    pub blind_fire: f32,
+    /// Maximum heading change rate while fuel remains.
+    pub turn_rate: f32,
+    pub seek_range: f32,
+    /// Half-angle around the projectile heading for acquisition.
+    pub seek_cone: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ProjectileSpec {
     pub kind: ProjectileKind,
     /// Muzzle speed relative to the shooter. Unused by hitscan/beam.
@@ -56,6 +67,7 @@ pub struct ProjectileSpec {
     /// Hit points for point-defence-targetable rockets.
     pub health: Option<f32>,
     pub anti_projectile: bool,
+    pub guidance: Option<GuidanceSpec>,
 }
 
 impl Default for ProjectileSpec {
@@ -73,6 +85,7 @@ impl Default for ProjectileSpec {
             blast_radius: None,
             health: None,
             anti_projectile: false,
+            guidance: None,
         }
     }
 }
@@ -442,6 +455,24 @@ impl Projectile {
         }
     }
 
+    /// Turn the velocity toward a desired heading while the projectile has fuel.
+    pub fn steer(&mut self, desired_angle: f32, turn_rate: f32, dt: f32) {
+        let Some(fuel) = self.projectile.thrust else {
+            return;
+        };
+        if self.age >= fuel.fuel_time || turn_rate <= 0.0 {
+            return;
+        }
+        let speed = self.vel.length();
+        if speed <= f32::EPSILON {
+            return;
+        }
+        let current = self.vel.to_angle();
+        let difference = crate::math::angle_difference(current, desired_angle);
+        let turn = difference.clamp(-turn_rate * dt, turn_rate * dt);
+        self.vel = Vec2::from_angle(current + turn) * speed;
+    }
+
     /// Advance the projectile and report whether it is still alive.
     ///
     /// Returns the position it travelled through, which a swept collision
@@ -646,6 +677,41 @@ mod tests {
             (projectile.vel.x - speed_after_fuel).abs() < 1e-3,
             "coast should keep momentum"
         );
+    }
+
+    #[test]
+    fn guided_rocket_can_steer_only_while_it_has_fuel() {
+        let rocket = ProjectileSpec {
+            kind: ProjectileKind::Rocket,
+            speed: 100.0,
+            lifetime: 5.0,
+            thrust: Some(FuelSpec {
+                accel: 20.0,
+                fuel_time: 1.0,
+            }),
+            guidance: Some(GuidanceSpec {
+                blind_fire: 0.0,
+                turn_rate: std::f32::consts::FRAC_PI_2,
+                seek_range: 500.0,
+                seek_cone: 1.0,
+            }),
+            ..Default::default()
+        };
+        let mut projectile = Projectile::from_shot(
+            Vec2::ZERO,
+            &Shot {
+                velocity: Vec2::X * 100.0,
+                damage: 1.0,
+                damage_type: DamageType::Explosive,
+                projectile: rocket,
+            },
+        );
+        projectile.steer(std::f32::consts::FRAC_PI_2, 10.0, 0.5);
+        assert!(projectile.vel.y > 1.0, "rocket should turn");
+        projectile.age = 2.0;
+        let before = projectile.vel;
+        projectile.steer(-std::f32::consts::FRAC_PI_2, 10.0, 0.5);
+        assert_eq!(projectile.vel, before, "no fuel means no steering");
     }
 
     #[test]

@@ -433,6 +433,30 @@ pub struct ProjectileDef {
     pub health: Option<f32>,
     #[serde(default)]
     pub anti_projectile: bool,
+    #[serde(default)]
+    pub guidance: Option<GuidanceDef>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GuidanceDef {
+    #[serde(default)]
+    pub blind_fire: Option<BlindFireDef>,
+    pub aiming: AimingDef,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlindFireDef {
+    pub time: f32,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AimingDef {
+    pub turn_rate: f32,
+    pub seek_range: f32,
+    pub seek_cone: f32,
 }
 
 fn default_projectile_mass() -> f32 {
@@ -761,6 +785,7 @@ pub struct DamageProfileDef {
     pub shield_damage: f32,
     pub impulse: f32,
     pub module_damage: f32,
+    pub projectile_damage: f32,
 }
 
 fn default_kinetic_profile() -> DamageProfileDef {
@@ -771,6 +796,7 @@ fn default_kinetic_profile() -> DamageProfileDef {
         shield_damage: 0.5,
         impulse: 1.0,
         module_damage: 1.0,
+        projectile_damage: 1.0,
     }
 }
 fn default_thermal_profile() -> DamageProfileDef {
@@ -781,6 +807,7 @@ fn default_thermal_profile() -> DamageProfileDef {
         shield_damage: 1.0,
         impulse: 0.1,
         module_damage: 1.2,
+        projectile_damage: 1.2,
     }
 }
 fn default_explosive_profile() -> DamageProfileDef {
@@ -791,6 +818,7 @@ fn default_explosive_profile() -> DamageProfileDef {
         shield_damage: 0.7,
         impulse: 1.6,
         module_damage: 1.4,
+        projectile_damage: 1.5,
     }
 }
 fn default_ion_profile() -> DamageProfileDef {
@@ -801,6 +829,7 @@ fn default_ion_profile() -> DamageProfileDef {
         shield_damage: 1.6,
         impulse: 0.2,
         module_damage: 1.8,
+        projectile_damage: 0.3,
     }
 }
 
@@ -852,7 +881,7 @@ pub enum AutofirePriority {
     PointDefenceThenTarget,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GroupSettingDef {
     pub group: u8,

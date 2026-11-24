@@ -93,6 +93,7 @@ fn damage_profile(def: &DamageProfileDef) -> DamageProfile {
         shield_damage: def.shield_damage,
         impulse: def.impulse,
         module_damage: def.module_damage,
+        projectile_damage: def.projectile_damage,
     }
 }
 

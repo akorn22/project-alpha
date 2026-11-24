@@ -166,6 +166,31 @@ fn weapon_mount_types_are_enforced() {
 }
 
 #[test]
+fn guided_and_point_defence_weapons_have_the_expected_data() {
+    let report = load_mods(&mods_root());
+    let seeker = report
+        .db
+        .weapon(&"base.weapon.seeker_missile".parse().unwrap())
+        .expect("seeker exists");
+    assert!(
+        seeker
+            .projectile
+            .as_ref()
+            .and_then(|projectile| projectile.guidance.as_ref())
+            .is_some()
+    );
+    let pd = report
+        .db
+        .weapon(&"base.weapon.point_defence".parse().unwrap())
+        .expect("point defence exists");
+    assert!(
+        pd.projectile
+            .as_ref()
+            .is_some_and(|projectile| projectile.anti_projectile)
+    );
+}
+
+#[test]
 fn base_ships_are_built_from_engines_and_inertia() {
     use alpha_content::defs::ModuleKind;
 

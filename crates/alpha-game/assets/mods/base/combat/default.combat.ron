@@ -19,6 +19,7 @@
             shield_damage: 0.5,
             impulse: 1.0,
             module_damage: 1.0,
+            projectile_damage: 1.0,
         ),
         thermal: (
             armor_resistance: 0.7,
@@ -27,6 +28,7 @@
             shield_damage: 1.0,
             impulse: 0.1,
             module_damage: 1.2,
+            projectile_damage: 1.2,
         ),
         explosive: (
             armor_resistance: 1.1,
@@ -35,6 +37,7 @@
             shield_damage: 0.7,
             impulse: 1.6,
             module_damage: 1.4,
+            projectile_damage: 1.5,
         ),
         ion: (
             armor_resistance: 0.4,
@@ -43,6 +46,7 @@
             shield_damage: 1.6,
             impulse: 0.2,
             module_damage: 1.8,
+            projectile_damage: 0.3,
         ),
     ),
 )

@@ -18,7 +18,8 @@ use alpha_content::defs::{
 use alpha_content::{ContentDb, ShipBuild};
 use alpha_sim::ai::AiParams;
 use alpha_sim::combat::{
-    AmmoSpec, FiringSpec, FuelSpec, ProjectileKind, ProjectileSpec, WeaponSpec, WeaponState,
+    AmmoSpec, FiringSpec, FuelSpec, GuidanceSpec, ProjectileKind, ProjectileSpec, WeaponSpec,
+    WeaponState,
 };
 use alpha_sim::damage::{ArmorRegion, DamageRules, DamageType, ShipHealth, Structure};
 use alpha_sim::flight::{ControlInput, FlightParams, ShipState, Thruster, ThrusterControl};
@@ -229,8 +230,10 @@ pub struct FireRequest {
     pub selected_groups: u8,
     pub autofire_groups: u8,
     pub alpha_strike: bool,
-    /// Target point computed for autofire groups.
-    pub autofire_aim: Option<Vec2>,
+    /// Per-group target points computed for autofire.
+    pub autofire_aims: [Option<Vec2>; 5],
+    /// Per-group target entities for guided projectiles.
+    pub autofire_targets: [Option<Entity>; 5],
 }
 
 #[derive(Component, Default, Debug, Clone, Copy)]
@@ -373,6 +376,14 @@ pub fn weapon_spec(def: &alpha_content::defs::WeaponDef) -> WeaponSpec {
             blast_radius: projectile.blast_radius,
             health: projectile.health,
             anti_projectile: projectile.anti_projectile,
+            guidance: projectile.guidance.as_ref().map(|guidance| GuidanceSpec {
+                blind_fire: guidance
+                    .blind_fire
+                    .map_or(0.0, |blind_fire| blind_fire.time.max(0.0)),
+                turn_rate: guidance.aiming.turn_rate.max(0.0),
+                seek_range: guidance.aiming.seek_range.max(0.0),
+                seek_cone: guidance.aiming.seek_cone.max(0.0),
+            }),
         },
     );
     let firing = def.firing.as_ref().map_or(
@@ -440,14 +451,37 @@ fn thruster_control(control: EngineControl) -> ThrusterControl {
 }
 
 /// Resolve fitted content into simulation thrusters and damageable modules.
+#[allow(clippy::too_many_lines)]
 fn build_systems(build: &ShipBuild, player: bool) -> (FlightParams, ShipSystems) {
     let mut thrusters = Vec::new();
     let mut modules = Vec::with_capacity(build.fitted.len());
     let mut autofire_groups = 0_u8;
     let mut group_priorities = [AutofirePriority::Target; 5];
+    let mut explicit_priorities = [false; 5];
+    let mut group_weapons = [0_u8; 5];
+    let mut group_pd = [0_u8; 5];
     for setting in &build.group_settings {
         if let Some(slot) = group_priorities.get_mut(usize::from(setting.group.saturating_sub(1))) {
             *slot = setting.priority;
+            explicit_priorities[usize::from(setting.group.saturating_sub(1))] = true;
+        }
+    }
+    for fitted in &build.fitted {
+        if let Some(weapon) = &fitted.weapon {
+            let index = usize::from(fitted.group.saturating_sub(1).min(4));
+            group_weapons[index] = group_weapons[index].saturating_add(1);
+            if weapon
+                .projectile
+                .as_ref()
+                .is_some_and(|projectile| projectile.anti_projectile)
+            {
+                group_pd[index] = group_pd[index].saturating_add(1);
+            }
+        }
+    }
+    for index in 0..5 {
+        if !explicit_priorities[index] && group_pd[index] * 2 > group_weapons[index] {
+            group_priorities[index] = AutofirePriority::PointDefence;
         }
     }
 
@@ -473,13 +507,16 @@ fn build_systems(build: &ShipBuild, player: bool) -> (FlightParams, ShipSystems)
                 if let Some(def) = &fitted.weapon {
                     let spec = weapon_spec(def);
                     let bit = 1_u8 << (fitted.group.saturating_sub(1).min(7));
+                    let group_index = usize::from(fitted.group.saturating_sub(1).min(4));
                     let group_autofire = build
                         .group_settings
                         .iter()
                         .find(|setting| setting.group == fitted.group)
                         .and_then(|setting| setting.autofire)
                         .or(fitted.autofire)
-                        .unwrap_or(!player);
+                        .unwrap_or(
+                            !player || group_pd[group_index] * 2 > group_weapons[group_index],
+                        );
                     if group_autofire {
                         autofire_groups |= bit;
                     }

@@ -30,6 +30,7 @@ pub struct RefitShip {
     /// The loadout the scenario shipped with, used as the comparison baseline
     /// and for "reset this ship".
     pub default_loadout: Vec<MountFitting>,
+    pub default_group_settings: Vec<GroupSettingDef>,
     /// Name of this individual ship, e.g. `Wayfarer`.
     pub name: String,
     /// Display label used in logs, e.g. `Wayfarer (Kestrel)`.
@@ -50,6 +51,7 @@ impl RefitShip {
             role,
             spawn: spawn.clone(),
             default_loadout: spawn.loadout.clone(),
+            default_group_settings: spawn.group_settings.clone(),
             name,
             label,
         }
@@ -279,6 +281,9 @@ impl FleetRefit {
     pub fn reset_selected(&mut self) {
         if let Some(ship) = self.ships.get_mut(self.selected) {
             ship.spawn.loadout.clone_from(&ship.default_loadout);
+            ship.spawn
+                .group_settings
+                .clone_from(&ship.default_group_settings);
         }
     }
 
@@ -286,6 +291,9 @@ impl FleetRefit {
     pub fn reset_all(&mut self) {
         for ship in &mut self.ships {
             ship.spawn.loadout.clone_from(&ship.default_loadout);
+            ship.spawn
+                .group_settings
+                .clone_from(&ship.default_group_settings);
         }
     }
 }
@@ -322,6 +330,7 @@ fn slot_matches(ship: &RefitShip, spawn: &ShipSpawn) -> bool {
     ship.spawn.ship == spawn.ship
         && ship.spawn.name == spawn.name
         && ship.default_loadout == spawn.loadout
+        && ship.default_group_settings == spawn.group_settings
         && ship.spawn.position == spawn.position
         && ship.spawn.heading.to_bits() == spawn.heading.to_bits()
         && ship.spawn.faction == spawn.faction
@@ -336,7 +345,7 @@ pub(super) fn loadout_differs(ship: &RefitShip) -> bool {
     let mut default: Vec<&MountFitting> = ship.default_loadout.iter().collect();
     current.sort_by(|a, b| a.mount.cmp(&b.mount));
     default.sort_by(|a, b| a.mount.cmp(&b.mount));
-    current != default
+    current != default || ship.spawn.group_settings != ship.default_group_settings
 }
 
 /// Effective numbers for the stat panel and module previews.

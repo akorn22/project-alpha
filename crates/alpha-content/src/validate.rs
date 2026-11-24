@@ -220,6 +220,7 @@ fn check_combat(problems: &mut Vec<ContentError>, combat: &Sourced<CombatDef>) {
             ("shield_damage", profile.shield_damage),
             ("impulse", profile.impulse),
             ("module_damage", profile.module_damage),
+            ("projectile_damage", profile.projectile_damage),
         ] {
             if !non_negative(value) {
                 problems.push(invalid(
@@ -423,6 +424,60 @@ fn check_weapon(problems: &mut Vec<ContentError>, weapon: &Sourced<WeaponDef>) {
                 key.clone(),
                 format!("projectile.damage_distance must be > 0, got {distance}"),
             ));
+        }
+        if let Some(health) = projectile.health
+            && !positive(health)
+        {
+            problems.push(invalid(
+                weapon,
+                key.clone(),
+                format!("projectile.health must be > 0, got {health}"),
+            ));
+        }
+        if let Some(blast) = projectile.blast_radius
+            && !positive(blast)
+        {
+            problems.push(invalid(
+                weapon,
+                key.clone(),
+                format!("projectile.blast_radius must be > 0, got {blast}"),
+            ));
+        }
+        if let Some(guidance) = &projectile.guidance {
+            if projectile.kind != crate::defs::ProjectileKind::Rocket {
+                problems.push(invalid(
+                    weapon,
+                    key.clone(),
+                    "guidance is only valid on rocket projectiles",
+                ));
+            }
+            if projectile.thrust.is_none() {
+                problems.push(invalid(
+                    weapon,
+                    key.clone(),
+                    "guidance requires projectile thrust so the rocket can steer",
+                ));
+            }
+            if let Some(blind) = guidance.blind_fire
+                && !non_negative(blind.time)
+            {
+                problems.push(invalid(
+                    weapon,
+                    key.clone(),
+                    "guidance.blind_fire.time must be >= 0",
+                ));
+            }
+            if !positive(guidance.aiming.turn_rate)
+                || !positive(guidance.aiming.seek_range)
+                || !positive(guidance.aiming.seek_cone)
+                || guidance.aiming.seek_cone > std::f32::consts::PI
+            {
+                problems.push(invalid(
+                    weapon,
+                    key.clone(),
+                    "guidance aiming turn_rate/seek_range/seek_cone are invalid",
+                ));
+            }
         }
     }
     if let Some(problem) = prefix_problem(weapon, key, weapon.id.as_str()) {

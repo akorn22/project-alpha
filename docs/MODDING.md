@@ -234,6 +234,9 @@ scale everything, and `inertia_multiplier` is the per-hull feel knob.
         falloff_fraction: 0.05,   // laser falloff tail
         // rocket fields: thrust: (accel: 80.0, fuel_time: 2.5),
         //                blast_radius: 60.0, health: 8.0,
+        //                guidance: (blind_fire: (time: 0.6),
+        //                           aiming: (turn_rate: 2.5, seek_range: 600.0, seek_cone: 0.6)),
+        //                anti_projectile: true,
     ),
     // beam_dps: 45.0,            // required for kind: beam
     firing: (burst: 3, interval: 0.08, cooldown: 0.40), // optional
@@ -248,7 +251,10 @@ ballistic shots slow with drag and expire, rockets thrust for `fuel_time` then
 coast, and hitscan/beam weapons use `damage_distance` plus the falloff tail.
 Beam weapons use `beam_dps` and apply damage in pulses at the combat ruleset's
 `beam_pulse_interval`; their projectile block still supplies the range and
-falloff. Rockets can carry `health` (for point defence) and `blast_radius`.
+falloff. Rockets can carry `health` (for point defence), `blast_radius` and
+optional `guidance`; guided rockets need `thrust` and acquire their target after
+`blind_fire.time`. `anti_projectile: true` marks a point-defence projectile that
+can intercept hostile rockets.
 `firing.burst` shots fire at `interval` spacing; `cooldown` starts after the
 last shot. `ammo` adds a magazine and automatic reloads. `reload_amount` defaults
 to `capacity`; omit `max_reloads` for unlimited reloads. A weapon with no ammo

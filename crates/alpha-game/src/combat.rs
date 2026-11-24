@@ -77,7 +77,11 @@ pub struct Bullet {
     pub projectile: Projectile,
     pub prev: Vec2,
     pub owner: Entity,
+    pub team: Team,
     pub order: u64,
+    pub selected_target: Option<Entity>,
+    pub target: Option<Entity>,
+    pub seeker_failed: bool,
 }
 
 #[derive(Component, Debug)]
@@ -135,6 +139,22 @@ fn earliest_ship_hit(
     best
 }
 
+fn line_is_clear(
+    entity: Entity,
+    team: Team,
+    from: Vec2,
+    to: Vec2,
+    contacts: &[(Entity, Vec2, Vec2, f32, Team)],
+) -> bool {
+    contacts
+        .iter()
+        .filter(|(other, _, _, _, other_team)| *other != entity && *other_team == team)
+        .all(|(_, other_pos, _, other_radius, _)| {
+            segment_circle_entry(from, to, *other_pos, *other_radius)
+                .is_none_or(|(t, _)| t >= 1.0 - 1e-4)
+        })
+}
+
 fn fire_control(
     mut requests: Query<(
         Entity,
@@ -145,7 +165,20 @@ fn fire_control(
         &mut FireRequest,
     )>,
     ships: Query<(Entity, &ShipBody, &Team, Option<&Health>)>,
+    rockets: Query<(Entity, &Bullet)>,
 ) {
+    let rocket_contacts: Vec<(Entity, Vec2, Vec2, Team)> = rockets
+        .iter()
+        .filter_map(|(entity, bullet)| {
+            let spec = bullet.projectile.projectile;
+            (spec.kind == ProjectileKind::Rocket && bullet.projectile.health > 0.0).then_some((
+                entity,
+                bullet.projectile.pos,
+                bullet.projectile.vel,
+                bullet.team,
+            ))
+        })
+        .collect();
     let contacts: Vec<(Entity, Vec2, Vec2, f32, Team)> = ships
         .iter()
         .filter(|(_, _, _, health)| health.is_none_or(|health| !health.is_destroyed()))
@@ -153,33 +186,18 @@ fn fire_control(
         .collect();
 
     for (entity, body, systems, selected, team, mut request) in &mut requests {
-        request.autofire_aim = None;
+        request.autofire_aims = [None; 5];
+        request.autofire_targets = [None; 5];
         if systems.autofire_groups == 0 {
             continue;
         }
-        let nearest_only = systems
-            .group_priorities
-            .iter()
-            .enumerate()
-            .any(|(index, priority)| {
-                *priority == alpha_content::defs::AutofirePriority::Nearest
-                    && systems.autofire_groups & (1_u8 << index) != 0
-            });
-        let selected_contact = (!nearest_only)
-            .then_some(selected.entity)
-            .flatten()
-            .and_then(|entity| {
-                contacts
-                    .iter()
-                    .find(|(candidate, _, _, _, candidate_team)| {
-                        *candidate == entity && *candidate_team == Team::Hostile
-                    })
-                    .copied()
-            });
-        let target = selected_contact.or_else(|| {
+
+        let nearest_hostile = || {
             contacts
                 .iter()
-                .filter(|(candidate, _, _, _, team)| *candidate != entity && *team == Team::Hostile)
+                .filter(|(candidate, _, _, _, candidate_team)| {
+                    *candidate != entity && *candidate_team == Team::Hostile
+                })
                 .min_by(|(a, pos_a, _, _, _), (b, pos_b, _, _, _)| {
                     pos_a
                         .distance_squared(body.state.pos)
@@ -187,19 +205,66 @@ fn fire_control(
                         .then_with(|| a.to_bits().cmp(&b.to_bits()))
                 })
                 .copied()
-        });
-        if let Some((target_entity, position, velocity, _, _)) = target {
-            let clear = contacts
+        };
+        let nearest_rocket = || {
+            rocket_contacts
                 .iter()
-                .filter(|(other, _, _, _, other_team)| {
-                    *other != entity && *other != target_entity && *other_team == *team
+                .filter(|(candidate, _, _, rocket_team)| {
+                    *candidate != entity && *rocket_team != *team
                 })
-                .all(|(_, other_pos, _, other_radius, _)| {
-                    segment_circle_entry(body.state.pos, position, *other_pos, *other_radius)
-                        .is_none_or(|(t, _)| t >= 1.0 - 1e-4)
-                });
-            if clear {
-                request.autofire_aim = Some(position + velocity * 0.2);
+                .min_by(|(a, pos_a, _, _), (b, pos_b, _, _)| {
+                    pos_a
+                        .distance_squared(body.state.pos)
+                        .total_cmp(&pos_b.distance_squared(body.state.pos))
+                        .then_with(|| a.to_bits().cmp(&b.to_bits()))
+                })
+                .copied()
+        };
+
+        for index in 0..5 {
+            let bit = 1_u8 << index;
+            if systems.autofire_groups & bit == 0 {
+                continue;
+            }
+            let priority = systems.group_priorities[index];
+            let rocket_target = if matches!(
+                priority,
+                alpha_content::defs::AutofirePriority::PointDefence
+                    | alpha_content::defs::AutofirePriority::PointDefenceThenTarget
+            ) {
+                nearest_rocket()
+            } else {
+                None
+            };
+            if let Some((target_entity, position, velocity, _)) = rocket_target {
+                request.autofire_aims[index] = Some(position + velocity * 0.2);
+                request.autofire_targets[index] = Some(target_entity);
+                continue;
+            }
+            if priority == alpha_content::defs::AutofirePriority::PointDefence {
+                continue;
+            }
+            let target = match priority {
+                alpha_content::defs::AutofirePriority::Target => selected
+                    .entity
+                    .and_then(|selected_entity| {
+                        contacts
+                            .iter()
+                            .find(|(candidate, _, _, _, candidate_team)| {
+                                *candidate == selected_entity && *candidate_team == Team::Hostile
+                            })
+                            .copied()
+                    })
+                    .or_else(nearest_hostile),
+                alpha_content::defs::AutofirePriority::Nearest => nearest_hostile(),
+                alpha_content::defs::AutofirePriority::PointDefenceThenTarget
+                | alpha_content::defs::AutofirePriority::PointDefence => None,
+            };
+            if let Some((target_entity, position, velocity, _, _)) = target
+                && line_is_clear(entity, *team, body.state.pos, position, &contacts)
+            {
+                request.autofire_aims[index] = Some(position + velocity * 0.2);
+                request.autofire_targets[index] = Some(target_entity);
             }
         }
     }
@@ -211,12 +276,19 @@ fn fire_weapons(
     mut rng: ResMut<SimRng>,
     mut ids: ResMut<ProjectileIds>,
     rules: Option<Res<CombatRules>>,
-    mut ships: Query<(Entity, &ShipBody, &mut ShipSystems, &Team, &mut FireRequest)>,
+    mut ships: Query<(
+        Entity,
+        &ShipBody,
+        &mut ShipSystems,
+        &Team,
+        &SelectedTarget,
+        &mut FireRequest,
+    )>,
 ) {
     let beam_interval = rules.as_ref().map_or(0.1, |rules| {
         rules.beam_pulse_interval.max(alpha_sim::FIXED_DT)
     });
-    for (owner, body, mut systems, team, mut request) in &mut ships {
+    for (owner, body, mut systems, team, selected, mut request) in &mut ships {
         for module in &mut systems.modules {
             if !module.operational {
                 continue;
@@ -224,6 +296,9 @@ fn fire_weapons(
             let Some(weapon) = module.weapon.as_mut() else {
                 continue;
             };
+            if request.alpha_strike && weapon.spec.projectile.anti_projectile {
+                continue;
+            }
             let group_bit = 1_u8 << (weapon.group.saturating_sub(1).min(7));
             let manual = request.manual
                 && (request.alpha_strike
@@ -232,10 +307,11 @@ fn fire_weapons(
             if !manual && !autofire {
                 continue;
             }
+            let group_index = usize::from(weapon.group.saturating_sub(1).min(4));
             let aim = if manual {
                 request.aim
             } else {
-                request.autofire_aim.or(request.aim)
+                request.autofire_aims[group_index].or(request.aim)
             };
             let mount = module.mount.clone();
             let muzzle = body.state.pos + mount.offset.rotate(Vec2::from_angle(body.state.heading));
@@ -341,7 +417,15 @@ fn fire_weapons(
                             projectile,
                             prev: muzzle,
                             owner,
+                            team: *team,
                             order: ids.next(),
+                            selected_target: if manual {
+                                selected.entity
+                            } else {
+                                request.autofire_targets[group_index].or(selected.entity)
+                            },
+                            target: None,
+                            seeker_failed: false,
                         },
                         Transform::from_xyz(muzzle.x, muzzle.y, 2.0),
                         Sprite::from_color(
@@ -426,25 +510,133 @@ fn spawn_beam_flash(commands: &mut Commands, from: Vec2, to: Vec2) {
     ));
 }
 
-#[allow(clippy::too_many_arguments)]
+type ShipContact = (Entity, Vec2, Vec2, f32, Team, bool);
+
+fn guide_bullet(bullet: &mut Bullet, contacts: &[ShipContact]) {
+    let Some(guidance) = bullet.projectile.projectile.guidance else {
+        return;
+    };
+    if bullet.projectile.age < guidance.blind_fire {
+        return;
+    }
+
+    if bullet.target.is_none() && !bullet.seeker_failed {
+        let acquirable = |contact: &ShipContact| {
+            contact.4 != bullet.team
+                && !contact.5
+                && bullet.projectile.pos.distance(contact.1) <= guidance.seek_range
+        };
+        let selected = bullet.selected_target.and_then(|entity| {
+            contacts
+                .iter()
+                .find(|contact| contact.0 == entity && acquirable(contact))
+        });
+        let target = selected.or_else(|| {
+            contacts
+                .iter()
+                .filter(|contact| {
+                    acquirable(contact)
+                        && alpha_sim::math::angle_difference(
+                            bullet.projectile.vel.to_angle(),
+                            (contact.1 - bullet.projectile.pos).to_angle(),
+                        )
+                        .abs()
+                            <= guidance.seek_cone
+                })
+                .min_by(|a, b| {
+                    bullet
+                        .projectile
+                        .pos
+                        .distance_squared(a.1)
+                        .total_cmp(&bullet.projectile.pos.distance_squared(b.1))
+                        .then_with(|| a.0.to_bits().cmp(&b.0.to_bits()))
+                })
+        });
+        bullet.target = target.map(|contact| contact.0);
+        if bullet.target.is_none() {
+            bullet.seeker_failed = true;
+        }
+    }
+
+    let Some(target) = bullet.target else {
+        return;
+    };
+    let Some(contact) = contacts.iter().find(|contact| contact.0 == target) else {
+        bullet.target = None;
+        bullet.seeker_failed = true;
+        return;
+    };
+    let distance = bullet.projectile.pos.distance(contact.1);
+    if contact.5 || contact.4 == bullet.team || distance > guidance.seek_range {
+        bullet.target = None;
+        bullet.seeker_failed = true;
+        return;
+    }
+    let lead_time = distance / bullet.projectile.vel.length().max(1.0);
+    let aim = contact.1 + contact.2 * lead_time;
+    let desired = (aim - bullet.projectile.pos).to_angle();
+    bullet
+        .projectile
+        .steer(desired, guidance.turn_rate, alpha_sim::FIXED_DT);
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    clippy::type_complexity
+)]
 fn step_bullets(
     mut commands: Commands,
     arena: Option<Res<Arena>>,
     rules: Option<Res<CombatRules>>,
-    mut bullets: Query<(Entity, &mut Bullet, &mut Transform)>,
+    mut bullets: ParamSet<(
+        Query<(Entity, &Bullet)>,
+        Query<(Entity, &mut Bullet, &mut Transform)>,
+    )>,
     mut impacts: MessageWriter<ProjectileImpact>,
-    ships: Query<(Entity, &ShipBody, Option<&Health>)>,
+    ships: Query<(Entity, &ShipBody, &Team, Option<&Health>)>,
 ) {
     let rules = rules
         .as_ref()
         .map_or_else(CombatRules::default, |rules| **rules);
-    for (entity, mut bullet, mut transform) in &mut bullets {
+    let contacts: Vec<ShipContact> = ships
+        .iter()
+        .map(|(entity, body, team, health)| {
+            (
+                entity,
+                body.state.pos,
+                body.state.vel,
+                body.radius,
+                *team,
+                health.is_some_and(Health::is_destroyed),
+            )
+        })
+        .collect();
+    let rockets: Vec<(Entity, Vec2, f32, f32, Team)> = bullets
+        .p0()
+        .iter()
+        .filter_map(|(entity, bullet)| {
+            let spec = bullet.projectile.projectile;
+            (spec.kind == ProjectileKind::Rocket && bullet.projectile.health > 0.0).then_some((
+                entity,
+                bullet.projectile.pos,
+                spec.radius,
+                bullet.projectile.health,
+                bullet.team,
+            ))
+        })
+        .collect();
+    let mut pd_hits: Vec<(Entity, f32)> = Vec::new();
+    let mut bullet_query = bullets.p1();
+
+    for (entity, mut bullet, mut transform) in &mut bullet_query {
         let Some((from, to)) = bullet.projectile.step(alpha_sim::FIXED_DT) else {
             commands.entity(entity).despawn();
             continue;
         };
         bullet.prev = from;
         transform.translation = to.extend(2.0);
+        guide_bullet(&mut bullet, &contacts);
 
         if let Some(arena) = &arena
             && !arena.0.contains(to, 64.0)
@@ -453,23 +645,54 @@ fn step_bullets(
             continue;
         }
 
-        let best = earliest_ship_hit(
+        let ship_hit = earliest_ship_hit(
             from,
             to,
             bullet.owner,
             bullet.projectile.projectile.radius,
-            ships.iter().map(|(entity, body, health)| {
-                (
-                    entity,
-                    body.state.pos,
-                    body.radius,
-                    body.state.vel,
-                    health.is_some_and(Health::is_destroyed),
-                )
-            }),
+            contacts
+                .iter()
+                .map(|contact| (contact.0, contact.1, contact.3, contact.2, contact.5)),
         );
 
-        let Some((_, target, point, target_velocity)) = best else {
+        if bullet.projectile.projectile.anti_projectile {
+            let mut rocket_hit: Option<(f32, Entity, f32)> = None;
+            for (rocket_entity, rocket_pos, rocket_radius, rocket_health, rocket_team) in &rockets {
+                if *rocket_entity == entity || *rocket_team == bullet.team {
+                    continue;
+                }
+                let Some((t, _)) = segment_circle_entry(
+                    from,
+                    to,
+                    *rocket_pos,
+                    *rocket_radius + bullet.projectile.projectile.radius,
+                ) else {
+                    continue;
+                };
+                let replace = rocket_hit.is_none_or(|(best_t, best_entity, _)| {
+                    t < best_t - 1e-6
+                        || ((t - best_t).abs() <= 1e-6
+                            && rocket_entity.to_bits() < best_entity.to_bits())
+                });
+                if replace {
+                    rocket_hit = Some((t, *rocket_entity, *rocket_health));
+                }
+            }
+            if let Some((rocket_t, rocket_entity, _)) = rocket_hit
+                && ship_hit.is_none_or(|(ship_t, _, _, _)| rocket_t < ship_t - 1e-6)
+            {
+                let damage = bullet.projectile.damage
+                    * rules
+                        .damage
+                        .profile(bullet.projectile.damage_type)
+                        .projectile_damage;
+                pd_hits.push((rocket_entity, damage));
+                commands.entity(entity).despawn();
+                continue;
+            }
+        }
+
+        let Some((_, target, point, target_velocity)) = ship_hit else {
             continue;
         };
         let profile = rules.damage.profile(bullet.projectile.damage_type);
@@ -489,7 +712,7 @@ fn step_bullets(
         if let Some(blast_radius) = bullet.projectile.projectile.blast_radius
             && blast_radius > 0.0
         {
-            for (ship, body, health) in &ships {
+            for (ship, body, _, health) in &ships {
                 if health.is_some_and(Health::is_destroyed) {
                     continue;
                 }
@@ -530,6 +753,15 @@ fn step_bullets(
             }
         }
         commands.entity(entity).despawn();
+    }
+
+    for (target_entity, damage) in pd_hits {
+        if let Ok((_, mut target_bullet, _)) = bullet_query.get_mut(target_entity) {
+            target_bullet.projectile.health -= damage;
+            if target_bullet.projectile.health <= 0.0 {
+                commands.entity(target_entity).despawn();
+            }
+        }
     }
 }
 
@@ -823,7 +1055,7 @@ mod outcome_tests {
         app.update();
         let request = app.world().get::<FireRequest>(player).unwrap();
         assert!(
-            request.autofire_aim.is_some_and(|aim| aim.x > 0.0),
+            request.autofire_aims[0].is_some_and(|aim| aim.x > 0.0),
             "autofire should aim at the selected enemy"
         );
     }

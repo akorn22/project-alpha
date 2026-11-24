@@ -451,7 +451,6 @@ fn apply_ai_input(
             };
             target.position + target.velocity * lead_time
         });
-        fire.autofire_aim = fire.aim;
     }
 }
 

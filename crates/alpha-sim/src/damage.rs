@@ -88,6 +88,8 @@ pub struct DamageProfile {
     pub impulse: f32,
     /// Internal-module damage multiplier.
     pub module_damage: f32,
+    /// Damage against rockets/torpedoes (point defence).
+    pub projectile_damage: f32,
 }
 
 impl DamageType {
@@ -116,6 +118,7 @@ impl Default for DamageRules {
                 shield_damage: 0.5,
                 impulse: 1.0,
                 module_damage: 1.0,
+                projectile_damage: 1.0,
             },
             thermal: DamageProfile {
                 armor_resistance: 0.7,
@@ -124,6 +127,7 @@ impl Default for DamageRules {
                 shield_damage: 1.0,
                 impulse: 0.1,
                 module_damage: 1.2,
+                projectile_damage: 1.2,
             },
             explosive: DamageProfile {
                 armor_resistance: 1.1,
@@ -132,6 +136,7 @@ impl Default for DamageRules {
                 shield_damage: 0.7,
                 impulse: 1.6,
                 module_damage: 1.4,
+                projectile_damage: 1.5,
             },
             ion: DamageProfile {
                 armor_resistance: 0.4,
@@ -140,6 +145,7 @@ impl Default for DamageRules {
                 shield_damage: 1.6,
                 impulse: 0.2,
                 module_damage: 1.8,
+                projectile_damage: 0.3,
             },
         }
     }
