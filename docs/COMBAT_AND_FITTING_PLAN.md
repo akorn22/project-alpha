@@ -717,14 +717,15 @@ Groups are loadout/runtime data, not content definitions.
 Per fitting:
 
 ```ron
-(mount: "nose", module: "base.module.coilgun", group: 1, autofire: true)
+(mount: "nose", module: "base.module.coilgun", group: 1)
 ```
 
 Per ship loadout, optional per-group settings:
 
 ```ron
 group_settings: [
-    (group: 2, priority: point_defence),   // omit a group, or omit `priority`, for auto
+    // `autofire` and `priority` are group-level; omit either for the default.
+    (group: 2, priority: point_defence, autofire: true),
 ]
 ```
 
@@ -732,14 +733,21 @@ group_settings: [
 `point_defence`, `point_defence_then_target`). Omitted means **auto**: resolved
 from the group's weapons (PD majority → `point_defence`, else `target`).
 
-Defaults when a fitting omits `group`/`autofire`:
+Defaults when a fitting omits `group`:
 
-* Ordinary weapons: group 1; autofire off for the player, on for the AI.
-* PD weapons: group 2; autofire **on** for both player and AI. Group 2 is then
-  PD-majority and resolves to `point_defence` automatically, so a ship with a
-  coilgun and a PD turret needs no configuration.
-* A fitting saved without these fields takes these defaults when the fleet refit
-  is built.
+* Ordinary weapons: group 1.
+* PD weapons: group 2. Group 2 is then PD-majority and resolves to
+  `point_defence` automatically, so a ship with a coilgun and a PD turret needs
+  no configuration.
+* A fitting saved without a group takes this default when the fleet refit is
+  built.
+
+Autofire is a **group setting**, not a per-weapon setting:
+
+* Player groups default to off; AI groups default to on.
+* A group setting with `autofire` omitted uses the fitting's legacy
+  `autofire` value when present, otherwise the player/AI default.
+* The group setting is what the refit Fire Groups editor writes.
 
 Rules:
 
@@ -765,22 +773,26 @@ implementation time):
 | `X` | toggle shields on/off (section 7) |
 | `T` | select/clear the hovered hostile ship as the target (section 3) |
 
-Refit UI:
+Refit UI: **Fire Groups is a separate screen**, opened from the fleet panel. It
+is a matrix, not a control inside the component picker:
 
-* Selecting a weapon socket shows a group bar. Click a group to assign the
-  weapon; toggle `AUTOFIRE`.
-* Each group in the statistics panel has an **autofire priority** selector:
-  `AUTO`, `TARGET`, `NEAREST`, `POINT DEFENCE`, `PD THEN TARGET`. `AUTO` shows
-  what it currently resolves to (e.g. `AUTO (POINT DEFENCE)`); picking any other
-  entry stores it in `group_settings`. The control is shown only for groups that
-  contain a weapon.
-* A priority that no weapon in the group can use (for example `POINT DEFENCE` on
-  a group with no PD weapon) is flagged with a warning but allowed.
-* The socket displays a small group badge/colour, or nothing for ungrouped.
-* The statistics panel lists groups with weapon counts, ammo, reload and energy
-  draw. Group colours match the HUD.
-* When replacing a weapon, the picker keeps the old group and autofire unless
-  the player changes them.
+* Rows are fitted weapon sockets/weapons; columns are groups 1-5. A checked cell
+  at the intersection assigns that weapon to that group. Moving the check moves
+  the weapon; it cannot be in two groups at once.
+* Below the weapon rows, a group row contains one control cell per group:
+  an `AUTOFIRE` toggle and a target-priority selector (`TARGET`, `NEAREST`,
+  `POINT DEFENCE`, `PD THEN TARGET`). The selector cycles in place; the current
+  value is shown in the cell.
+* The component picker no longer contains group/autofire controls. Replacing a
+  weapon keeps its existing group.
+* Group assignment and group settings are loadout data. They survive module
+  replacement and will be saved with presets.
+
+**Presets (later):** a preset includes fittings, groups and group settings.
+Every ship must have at least one valid preset; the loadout builder must reject
+an empty preset set and fall back to the scenario/default preset only when no
+preset exists. Presets belong to M7 and are listed here so group data is designed
+as preset payload, not transient UI state.
 
 ## 6. Energy
 
@@ -1013,7 +1025,7 @@ Cross-checks:
 * `anti_projectile` only on weapons whose `mounts` is exactly `[turret]` and
   whose projectile kind is ballistic or hitscan (not beam or rocket),
 * `group_settings` entries: group in 1..=5, unique per ship, `priority` one of
-  the four values.
+  the four values, and optional `autofire`.
 
 ### Performance budget
 
@@ -1111,7 +1123,8 @@ Each milestone has an exit criterion that can be checked in play or in tests.
 
 ### E. Refit UI pass
 
-* Layer filter, armour region overlay, weapon arcs, group bar.
+* Layer filter, armour region overlay, weapon arcs, and the separate Fire
+  Groups matrix.
 * Extended comparison and stats (including computed range).
 * No scenario-specific text.
 * **Exit:** every new field in sections 1-7 is visible in the refit screen.

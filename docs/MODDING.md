@@ -409,13 +409,13 @@ uses team (player vs hostile) and colour.
             (mount: "strafe_right", module: "base.module.strafe_thruster_right"),
             (mount: "retro_left", module: "base.module.retro_thruster"),
             (mount: "retro_right", module: "base.module.retro_thruster"),
-            (mount: "nose", module: "base.module.pulse_laser", group: 1, autofire: false),
+            (mount: "nose", module: "base.module.pulse_laser", group: 1),
             (mount: "left_wing", module: "base.module.pulse_laser"),
             (mount: "right_wing", module: "base.module.pulse_laser"),
             (mount: "plating", module: "base.module.light_plating"),
         ],
         group_settings: [
-            (group: 2, priority: nearest),
+            (group: 2, priority: nearest, autofire: true),
         ],
     ),
     // Friendly AI wingmen: same shape as `player`, but they obey fleet orders.
@@ -451,12 +451,12 @@ uses team (player vs hostile) and colour.
 AI. The picker also derives a player summary from the player hull and loadout,
 and shows ally/hostile counts and arena size.
 
-Each fitting can set a weapon `group` (1-5) and an `autofire` default. Player
-defaults are group 1 with autofire off; AI defaults are group 1 with autofire on.
-`group_settings` overrides the autofire target priority per group (`target`,
-`nearest`, `point_defence`, `point_defence_then_target`); groups without an
-entry use `target`. The refit screen also lets the player change a group and
-autofire setting per weapon.
+Each fitting can set a weapon `group` (1-5). Autofire and target priority are
+per-group settings: `group_settings` accepts `priority` (`target`, `nearest`,
+`point_defence`, `point_defence_then_target`) and `autofire`. Player groups
+default to autofire off; AI groups default to autofire on. Groups without an
+entry use `target`. The refit screen's separate **Fire Groups** matrix edits the
+assignment and per-group settings; the component picker only changes modules.
 
 `name` is optional on any spawn. It is the individual ship name shown under the
 hull name in the refit fleet list; without it the screen derives `Player` or

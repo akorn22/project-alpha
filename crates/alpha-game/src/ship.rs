@@ -473,7 +473,14 @@ fn build_systems(build: &ShipBuild, player: bool) -> (FlightParams, ShipSystems)
                 if let Some(def) = &fitted.weapon {
                     let spec = weapon_spec(def);
                     let bit = 1_u8 << (fitted.group.saturating_sub(1).min(7));
-                    if fitted.autofire.unwrap_or(!player) {
+                    let group_autofire = build
+                        .group_settings
+                        .iter()
+                        .find(|setting| setting.group == fitted.group)
+                        .and_then(|setting| setting.autofire)
+                        .or(fitted.autofire)
+                        .unwrap_or(!player);
+                    if group_autofire {
                         autofire_groups |= bit;
                     }
                     weapon = Some(WeaponRuntime {

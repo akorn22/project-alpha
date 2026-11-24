@@ -12,7 +12,8 @@
 
 use alpha_content::ContentDb;
 use alpha_content::defs::{
-    EngineControl, ModuleDef, ModuleKind, MountDef, MountFitting, ShipDef, WeaponDef,
+    AutofirePriority, EngineControl, ModuleDef, ModuleKind, MountDef, MountFitting, ShipDef,
+    WeaponDef,
 };
 use alpha_content::id::ModuleId;
 use bevy::prelude::*;
@@ -40,6 +41,7 @@ impl Plugin for HangarUiPlugin {
                 (
                     hangar_keys,
                     sync_overlay,
+                    sync_groups_overlay,
                     sync_confirmation,
                     update_fleet_rows,
                     update_module_rows,
@@ -72,6 +74,8 @@ pub(super) struct HangarUi {
     confirmation: Option<ResetScope>,
     /// Scope whose confirmation dialog is currently spawned.
     confirmation_spawned: Option<ResetScope>,
+    groups_open: bool,
+    groups_dirty: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -80,11 +84,9 @@ struct SlotSelection {
     mount: usize,
     candidate: Option<ModuleId>,
     equipped: Option<ModuleId>,
-    group: u8,
-    autofire: bool,
 }
 
-type OverlayKey = (usize, usize, Option<ModuleId>, Option<ModuleId>, u8, bool);
+type OverlayKey = (usize, usize, Option<ModuleId>, Option<ModuleId>);
 
 #[derive(Component)]
 struct FleetRow {
@@ -104,21 +106,29 @@ struct ModuleOption {
 }
 
 #[derive(Component)]
-struct SelectionGroup {
+struct SelectionOverlay;
+
+#[derive(Component)]
+struct ConfirmationOverlay;
+
+#[derive(Component)]
+struct FireGroupsOverlay;
+
+#[derive(Component)]
+struct GroupCell {
     mount: String,
     group: u8,
 }
 
 #[derive(Component)]
-struct SelectionAutofire {
-    mount: String,
+struct GroupAutofire {
+    group: u8,
 }
 
 #[derive(Component)]
-struct SelectionOverlay;
-
-#[derive(Component)]
-struct ConfirmationOverlay;
+struct GroupPriority {
+    group: u8,
+}
 
 #[derive(Component)]
 struct ButtonVisual {
@@ -131,6 +141,8 @@ enum HangarAction {
     Back,
     ResetShip,
     ResetAll,
+    OpenGroups,
+    CloseGroups,
 }
 
 #[derive(Component)]
@@ -371,6 +383,15 @@ fn spawn_action_row(parent: &mut ChildSpawnerCommands) {
             spawn_action(grid, "RESET SHIP", HangarAction::ResetShip, false);
             spawn_action(grid, "RESET ALL", HangarAction::ResetAll, false);
         });
+    parent
+        .spawn((Node {
+            width: percent(100.0),
+            margin: UiRect::top(px(5.0)),
+            ..default()
+        },))
+        .with_children(|row| {
+            spawn_action(row, "FIRE GROUPS", HangarAction::OpenGroups, false);
+        });
 }
 
 fn spawn_action(
@@ -492,7 +513,9 @@ fn hangar_keys(
     mut next: ResMut<NextState<AppState>>,
 ) {
     if keys.just_pressed(KeyCode::Escape) {
-        if ui.confirmation.is_some() {
+        if ui.groups_open {
+            ui.groups_open = false;
+        } else if ui.confirmation.is_some() {
             ui.confirmation = None;
         } else if ui.selection.is_some() {
             ui.selection = None;
@@ -501,7 +524,11 @@ fn hangar_keys(
         }
         return;
     }
-    if keys.just_pressed(KeyCode::KeyL) && ui.selection.is_none() && ui.confirmation.is_none() {
+    if keys.just_pressed(KeyCode::KeyL)
+        && ui.selection.is_none()
+        && ui.confirmation.is_none()
+        && !ui.groups_open
+    {
         next.set(AppState::Combat);
     }
 }
@@ -524,8 +551,6 @@ fn sync_overlay(
             selection.mount,
             selection.candidate.clone(),
             selection.equipped.clone(),
-            selection.group,
-            selection.autofire,
         )
     });
     if ui.overlay == key {
@@ -624,6 +649,328 @@ fn spawn_confirmation(commands: &mut Commands, scope: ResetScope) {
         });
 }
 
+fn sync_groups_overlay(
+    mut commands: Commands,
+    content: Option<Res<GameContent>>,
+    refit: Res<FleetRefit>,
+    mut ui: ResMut<HangarUi>,
+    overlays: Query<Entity, With<FireGroupsOverlay>>,
+) {
+    if !ui.groups_open {
+        for entity in &overlays {
+            commands.entity(entity).despawn();
+        }
+        return;
+    }
+    if !ui.groups_dirty && !overlays.is_empty() {
+        return;
+    }
+    for entity in &overlays {
+        commands.entity(entity).despawn();
+    }
+    ui.groups_dirty = false;
+    let Some(content) = content else {
+        return;
+    };
+    spawn_groups_overlay(&mut commands, content.db(), &refit);
+}
+
+fn spawn_groups_overlay(commands: &mut Commands, db: &ContentDb, refit: &FleetRefit) {
+    let Some(ship) = refit.selected_ship() else {
+        return;
+    };
+    let Some(hull) = db.ship(&ship.spawn.ship) else {
+        return;
+    };
+
+    commands
+        .spawn((
+            Name::new("fire groups"),
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0.0),
+                top: px(0.0),
+                width: percent(100.0),
+                height: percent(100.0),
+                padding: UiRect::all(px(22.0)),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.004, 0.008, 0.016, 0.62)),
+            GlobalZIndex(10),
+            FireGroupsOverlay,
+            DespawnOnExit(AppState::Hangar),
+        ))
+        .with_children(|overlay| {
+            overlay
+                .spawn((
+                    Node {
+                        width: px(700.0),
+                        max_width: percent(96.0),
+                        padding: UiRect::all(px(16.0)),
+                        flex_direction: FlexDirection::Column,
+                        row_gap: px(8.0),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.035, 0.055, 0.085, 0.98)),
+                    Outline::new(px(1.0), px(0.0), Color::srgba(0.28, 0.48, 0.68, 0.7)),
+                ))
+                .with_children(|dialog| {
+                    dialog.spawn(title("FIRE GROUPS"));
+                    dialog.spawn((label(
+                        format!("{}  -  {}", ship.name, hull.name),
+                        10.5,
+                        Color::srgb(0.55, 0.7, 0.84),
+                    ),));
+                    spawn_group_grid(dialog, db, ship, hull);
+                    dialog
+                        .spawn(Node {
+                            width: percent(100.0),
+                            flex_direction: FlexDirection::Row,
+                            justify_content: JustifyContent::FlexEnd,
+                            margin: UiRect::top(px(4.0)),
+                            ..default()
+                        })
+                        .with_children(|row| {
+                            spawn_action(row, "CLOSE", HangarAction::CloseGroups, false);
+                        });
+                });
+        });
+}
+
+fn spawn_group_grid(
+    parent: &mut ChildSpawnerCommands,
+    db: &ContentDb,
+    ship: &RefitShip,
+    hull: &ShipDef,
+) {
+    const LABEL_WIDTH: f32 = 270.0;
+    const CELL_WIDTH: f32 = 70.0;
+
+    parent
+        .spawn(Node {
+            width: percent(100.0),
+            flex_direction: FlexDirection::Column,
+            row_gap: px(3.0),
+            ..default()
+        })
+        .with_children(|grid| {
+            // Column headers.
+            grid.spawn(Node {
+                width: percent(100.0),
+                height: px(22.0),
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Center,
+                column_gap: px(4.0),
+                ..default()
+            })
+            .with_children(|row| {
+                row.spawn(Node {
+                    width: px(LABEL_WIDTH),
+                    ..default()
+                });
+                for group in 1..=5 {
+                    row.spawn((
+                        Node {
+                            width: px(CELL_WIDTH),
+                            justify_content: JustifyContent::Center,
+                            ..default()
+                        },
+                        label(group.to_string(), 10.0, Color::srgb(0.55, 0.82, 1.0)),
+                    ));
+                }
+            });
+
+            for mount in &hull.mounts {
+                let Some(fitting) = ship
+                    .spawn
+                    .loadout
+                    .iter()
+                    .find(|fitting| fitting.mount == mount.id)
+                else {
+                    continue;
+                };
+                let Some(module) = db.module(&fitting.module) else {
+                    continue;
+                };
+                if !matches!(module.effect, ModuleKind::Weapon { .. }) {
+                    continue;
+                }
+                let selected_group = fitting.group.unwrap_or(1);
+                grid.spawn(Node {
+                    width: percent(100.0),
+                    height: px(27.0),
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
+                    column_gap: px(4.0),
+                    ..default()
+                })
+                .with_children(|row| {
+                    row.spawn((
+                        Node {
+                            width: px(LABEL_WIDTH),
+                            ..default()
+                        },
+                        label(
+                            format!("{}  ({})", module.name, mount.mount_type.label()),
+                            10.5,
+                            Color::srgb(0.78, 0.86, 0.94),
+                        ),
+                    ));
+                    for group in 1..=5 {
+                        spawn_group_cell(
+                            row,
+                            &mount.id,
+                            group,
+                            selected_group == group,
+                            CELL_WIDTH,
+                        );
+                    }
+                });
+            }
+
+            spawn_group_setting_row(
+                grid,
+                "AUTOFIRE",
+                LABEL_WIDTH,
+                CELL_WIDTH,
+                &ship.spawn.group_settings,
+                ship.role,
+                true,
+            );
+            spawn_group_setting_row(
+                grid,
+                "PRIORITY",
+                LABEL_WIDTH,
+                CELL_WIDTH,
+                &ship.spawn.group_settings,
+                ship.role,
+                false,
+            );
+        });
+}
+
+fn spawn_group_cell(
+    parent: &mut ChildSpawnerCommands,
+    mount: &str,
+    group: u8,
+    checked: bool,
+    width: f32,
+) {
+    parent
+        .spawn((
+            Node {
+                width: px(width),
+                height: px(22.0),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            BackgroundColor(button_background(checked, false)),
+            Outline::new(px(1.0), px(0.0), button_outline(checked, false)),
+            ButtonVisual { primary: checked },
+            GroupCell {
+                mount: mount.to_owned(),
+                group,
+            },
+        ))
+        .with_children(|cell| {
+            cell.spawn(label(
+                if checked { "X" } else { "" },
+                11.0,
+                Color::srgb(0.9, 0.97, 1.0),
+            ));
+        });
+}
+
+fn spawn_group_setting_row(
+    parent: &mut ChildSpawnerCommands,
+    label_text: &str,
+    label_width: f32,
+    cell_width: f32,
+    settings: &[alpha_content::defs::GroupSettingDef],
+    role: super::refit::RefitRole,
+    autofire: bool,
+) {
+    parent
+        .spawn(Node {
+            width: percent(100.0),
+            height: px(26.0),
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::Center,
+            column_gap: px(4.0),
+            margin: UiRect::top(px(3.0)),
+            ..default()
+        })
+        .with_children(|row| {
+            row.spawn((
+                Node {
+                    width: px(label_width),
+                    ..default()
+                },
+                label(label_text, 9.0, Color::srgb(0.45, 0.58, 0.7)),
+            ));
+            for group in 1..=5 {
+                let setting = settings.iter().find(|setting| setting.group == group);
+                let on = setting
+                    .and_then(|setting| setting.autofire)
+                    .unwrap_or(role != super::refit::RefitRole::Player);
+                let priority = setting.map_or(AutofirePriority::Target, |setting| setting.priority);
+                let primary = autofire && on;
+                let node = Node {
+                    width: px(cell_width),
+                    height: px(22.0),
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
+                    ..default()
+                };
+                let background = button_background(primary, false);
+                let outline = Outline::new(px(1.0), px(0.0), button_outline(primary, false));
+                if autofire {
+                    row.spawn((
+                        node,
+                        BackgroundColor(background),
+                        outline,
+                        ButtonVisual { primary },
+                        GroupAutofire { group },
+                    ))
+                    .with_children(|cell| {
+                        cell.spawn(label(
+                            if on { "ON" } else { "OFF" },
+                            8.5,
+                            Color::srgb(0.82, 0.9, 1.0),
+                        ));
+                    });
+                } else {
+                    row.spawn((
+                        node,
+                        BackgroundColor(background),
+                        outline,
+                        ButtonVisual { primary },
+                        GroupPriority { group },
+                    ))
+                    .with_children(|cell| {
+                        cell.spawn(label(
+                            format!("{} >", priority_label(priority)),
+                            8.5,
+                            Color::srgb(0.82, 0.9, 1.0),
+                        ));
+                    });
+                }
+            }
+        });
+}
+
+fn priority_label(priority: AutofirePriority) -> &'static str {
+    match priority {
+        AutofirePriority::Target => "TARGET",
+        AutofirePriority::Nearest => "NEAR",
+        AutofirePriority::PointDefence => "PD",
+        AutofirePriority::PointDefenceThenTarget => "PD>T",
+    }
+}
+
 fn spawn_selection_overlay(
     commands: &mut Commands,
     db: &ContentDb,
@@ -689,7 +1036,7 @@ fn spawn_selection_overlay(
                 ))
                 .with_children(|dialog| {
                     spawn_option_list(dialog, db, selection, &options, mount);
-                    spawn_comparison(dialog, candidate, equipped, selection, mount, &rows);
+                    spawn_comparison(dialog, candidate, equipped, &rows);
                 });
         });
 }
@@ -812,8 +1159,6 @@ fn spawn_comparison(
     parent: &mut ChildSpawnerCommands,
     candidate: Option<&ModuleDef>,
     equipped: Option<&ModuleDef>,
-    selection: &SlotSelection,
-    mount: &MountDef,
     rows: &[CompareRow],
 ) {
     parent
@@ -856,26 +1201,6 @@ fn spawn_comparison(
                     for row in rows {
                         spawn_compare_row(table, row);
                     }
-                });
-
-            column
-                .spawn(Node {
-                    width: percent(100.0),
-                    flex_direction: FlexDirection::Row,
-                    align_items: AlignItems::Center,
-                    column_gap: px(5.0),
-                    ..default()
-                })
-                .with_children(|groups| {
-                    groups.spawn(label("GROUP", 9.0, Color::srgb(0.45, 0.58, 0.7)));
-                    for group in 1..=5 {
-                        spawn_group_button(groups, &mount.id, group, group == selection.group);
-                    }
-                    groups.spawn(Node {
-                        flex_grow: 1.0,
-                        ..default()
-                    });
-                    spawn_autofire_button(groups, &mount.id, selection.autofire);
                 });
 
             column
@@ -1114,56 +1439,6 @@ fn spawn_selection_button(
         });
 }
 
-fn spawn_group_button(parent: &mut ChildSpawnerCommands, mount: &str, group: u8, selected: bool) {
-    parent
-        .spawn((
-            Node {
-                width: px(24.0),
-                height: px(22.0),
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                ..default()
-            },
-            BackgroundColor(button_background(selected, false)),
-            Outline::new(px(1.0), px(0.0), button_outline(selected, false)),
-            ButtonVisual { primary: selected },
-            SelectionGroup {
-                mount: mount.to_owned(),
-                group,
-            },
-        ))
-        .with_children(|button| {
-            button.spawn(label(group.to_string(), 10.0, Color::srgb(0.82, 0.9, 1.0)));
-        });
-}
-
-fn spawn_autofire_button(parent: &mut ChildSpawnerCommands, mount: &str, autofire: bool) {
-    parent
-        .spawn((
-            Node {
-                padding: UiRect::axes(px(8.0), px(5.0)),
-                ..default()
-            },
-            BackgroundColor(button_background(autofire, false)),
-            Outline::new(px(1.0), px(0.0), button_outline(autofire, false)),
-            ButtonVisual { primary: autofire },
-            SelectionAutofire {
-                mount: mount.to_owned(),
-            },
-        ))
-        .with_children(|button| {
-            button.spawn(label(
-                if autofire {
-                    "AUTOFIRE ON"
-                } else {
-                    "AUTOFIRE OFF"
-                },
-                9.0,
-                Color::srgb(0.82, 0.9, 1.0),
-            ));
-        });
-}
-
 fn spawn_confirm_button(
     parent: &mut ChildSpawnerCommands,
     text: &str,
@@ -1200,7 +1475,7 @@ fn spawn_confirm_button(
 // Mouse
 // --------------------------------------------------------------------------
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn on_hangar_click(
     click: On<PointerClick>,
     state: Res<State<AppState>>,
@@ -1211,10 +1486,11 @@ fn on_hangar_click(
     actions: Query<&HangarAction>,
     selection_actions: Query<&SelectionAction>,
     confirm_actions: Query<&ConfirmAction>,
+    group_cells: Query<&GroupCell>,
+    group_autofire: Query<&GroupAutofire>,
+    group_priorities: Query<&GroupPriority>,
     fleet_rows: Query<&FleetRow>,
     module_options: Query<&ModuleOption>,
-    selection_groups: Query<&SelectionGroup>,
-    selection_autofire: Query<&SelectionAutofire>,
     slots: Query<&Slot>,
 ) {
     if *state.get() != AppState::Hangar || click.button != PointerButton::Primary {
@@ -1235,12 +1511,43 @@ fn on_hangar_click(
         return;
     }
 
+    if let Ok(cell) = group_cells.get(target) {
+        refit.set_group(&cell.mount, cell.group);
+        ui.groups_dirty = true;
+        return;
+    }
+
+    if let Ok(button) = group_autofire.get(target) {
+        let next = !refit.group_autofire(button.group);
+        refit.set_group_autofire(button.group, next);
+        ui.groups_dirty = true;
+        return;
+    }
+
+    if let Ok(button) = group_priorities.get(target) {
+        let next = match refit.group_priority(button.group) {
+            AutofirePriority::Target => AutofirePriority::Nearest,
+            AutofirePriority::Nearest => AutofirePriority::PointDefence,
+            AutofirePriority::PointDefence => AutofirePriority::PointDefenceThenTarget,
+            AutofirePriority::PointDefenceThenTarget => AutofirePriority::Target,
+        };
+        refit.set_group_priority(button.group, next);
+        ui.groups_dirty = true;
+        return;
+    }
+
     if let Ok(action) = actions.get(target) {
         match action {
             HangarAction::Finish => next.set(AppState::Combat),
             HangarAction::Back => next.set(AppState::ScenarioSelect),
             HangarAction::ResetShip => ui.confirmation = Some(ResetScope::Ship),
             HangarAction::ResetAll => ui.confirmation = Some(ResetScope::Fleet),
+            HangarAction::OpenGroups => {
+                ui.selection = None;
+                ui.groups_open = true;
+                ui.groups_dirty = true;
+            }
+            HangarAction::CloseGroups => ui.groups_open = false,
         }
         return;
     }
@@ -1254,26 +1561,6 @@ fn on_hangar_click(
         refit.selected = row.index;
         refit.selected_mount = 0;
         ui.selection = None;
-        return;
-    }
-
-    if let Ok(button) = selection_groups.get(target) {
-        refit.set_group(&button.mount, button.group);
-        if let Some(selection) = ui.selection.as_mut() {
-            selection.group = button.group;
-        }
-        return;
-    }
-
-    if let Ok(button) = selection_autofire.get(target) {
-        let autofire = !ui
-            .selection
-            .as_ref()
-            .is_some_and(|selection| selection.autofire);
-        refit.set_autofire(&button.mount, autofire);
-        if let Some(selection) = ui.selection.as_mut() {
-            selection.autofire = autofire;
-        }
         return;
     }
 
@@ -1303,24 +1590,16 @@ fn on_hangar_click(
                     .first()
                     .cloned()
             });
-            let fitting = ship
-                .spawn
-                .loadout
-                .iter()
-                .find(|fitting| fitting.mount == mount.id);
             SlotSelection {
                 ship: slot.ship,
                 mount: slot.mount,
                 candidate,
                 equipped,
-                group: fitting.and_then(|fitting| fitting.group).unwrap_or(1),
-                autofire: fitting
-                    .and_then(|fitting| fitting.autofire)
-                    .unwrap_or(false),
             }
         };
         refit.selected = slot.ship;
         refit.selected_mount = slot.mount;
+        ui.groups_open = false;
         ui.selection = Some(selection);
     }
 }

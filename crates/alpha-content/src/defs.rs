@@ -857,6 +857,8 @@ pub enum AutofirePriority {
 pub struct GroupSettingDef {
     pub group: u8,
     pub priority: AutofirePriority,
+    #[serde(default)]
+    pub autofire: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

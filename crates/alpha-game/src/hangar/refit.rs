@@ -8,7 +8,8 @@
 
 use alpha_content::ContentDb;
 use alpha_content::defs::{
-    EngineControl, ModuleKind, MountDef, MountFitting, ScenarioDef, ShipSpawn,
+    AutofirePriority, EngineControl, GroupSettingDef, ModuleKind, MountDef, MountFitting,
+    ScenarioDef, ShipSpawn,
 };
 use alpha_content::id::{ModuleId, ScenarioId, ShipId};
 use alpha_content::registry::{BuildError, ShipBuild};
@@ -195,15 +196,82 @@ impl FleetRefit {
         }
     }
 
-    pub fn set_autofire(&mut self, mount: &str, autofire: bool) {
-        if let Some(ship) = self.ships.get_mut(self.selected)
-            && let Some(fitting) = ship
+    #[must_use]
+    pub fn group_priority(&self, group: u8) -> AutofirePriority {
+        self.selected_ship()
+            .and_then(|ship| {
+                ship.spawn
+                    .group_settings
+                    .iter()
+                    .find(|setting| setting.group == group)
+            })
+            .map_or(AutofirePriority::Target, |setting| setting.priority)
+    }
+
+    #[must_use]
+    pub fn group_autofire(&self, group: u8) -> bool {
+        self.selected_ship()
+            .and_then(|ship| {
+                ship.spawn
+                    .group_settings
+                    .iter()
+                    .find(|setting| setting.group == group)
+                    .and_then(|setting| setting.autofire)
+                    .or_else(|| {
+                        ship.spawn
+                            .loadout
+                            .iter()
+                            .find(|fitting| fitting.group.unwrap_or(1) == group)
+                            .and_then(|fitting| fitting.autofire)
+                    })
+            })
+            .unwrap_or_else(|| {
+                self.selected_ship()
+                    .is_some_and(|ship| ship.role != RefitRole::Player)
+            })
+    }
+
+    pub fn set_group_priority(&mut self, group: u8, priority: AutofirePriority) {
+        if let Some(ship) = self.ships.get_mut(self.selected) {
+            if let Some(setting) = ship
                 .spawn
-                .loadout
+                .group_settings
                 .iter_mut()
-                .find(|fitting| fitting.mount == mount)
-        {
-            fitting.autofire = Some(autofire);
+                .find(|setting| setting.group == group)
+            {
+                setting.priority = priority;
+            } else {
+                ship.spawn.group_settings.push(GroupSettingDef {
+                    group,
+                    priority,
+                    autofire: None,
+                });
+            }
+            ship.spawn
+                .group_settings
+                .sort_by_key(|setting| setting.group);
+        }
+    }
+
+    pub fn set_group_autofire(&mut self, group: u8, autofire: bool) {
+        if let Some(ship) = self.ships.get_mut(self.selected) {
+            if let Some(setting) = ship
+                .spawn
+                .group_settings
+                .iter_mut()
+                .find(|setting| setting.group == group)
+            {
+                setting.autofire = Some(autofire);
+            } else {
+                ship.spawn.group_settings.push(GroupSettingDef {
+                    group,
+                    priority: AutofirePriority::Target,
+                    autofire: Some(autofire),
+                });
+            }
+            ship.spawn
+                .group_settings
+                .sort_by_key(|setting| setting.group);
         }
     }
 
@@ -468,7 +536,7 @@ mod tests {
         let mut refit = FleetRefit::from_scenario(&report.db, scenario);
         let coilgun: ModuleId = "base.module.coilgun".parse().unwrap();
         refit.set_group("nose", 2);
-        refit.set_autofire("nose", true);
+        refit.set_group_autofire(2, true);
         refit.fit(&report.db, "nose", &coilgun).unwrap();
         let fitting = refit.ships[0]
             .spawn
@@ -478,7 +546,7 @@ mod tests {
             .unwrap();
         assert_eq!(fitting.module, coilgun);
         assert_eq!(fitting.group, Some(2));
-        assert_eq!(fitting.autofire, Some(true));
+        assert!(refit.group_autofire(2));
     }
 
     #[test]
