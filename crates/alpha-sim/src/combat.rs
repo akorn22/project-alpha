@@ -154,6 +154,50 @@ impl ProjectileSpec {
     }
 }
 
+/// Where to aim so a shot fired from `shooter` at `speed` meets a target
+/// moving in a straight line. Shots inherit the shooter's velocity, so the
+/// intercept is solved in the shooter's frame:
+/// `|r + w·t| = speed·t` with `r` the relative position and `w` the relative
+/// velocity. Hitscan weapons (infinite `speed`) aim at the target itself; when
+/// no intercept exists the target's position is returned.
+#[must_use]
+pub fn lead_point(
+    shooter: Vec2,
+    shooter_vel: Vec2,
+    target: Vec2,
+    target_vel: Vec2,
+    speed: f32,
+) -> Vec2 {
+    if !speed.is_finite() || speed <= f32::EPSILON {
+        return target;
+    }
+    let offset = target - shooter;
+    let relative = target_vel - shooter_vel;
+    // Quadratic in t: (w·w − s²)t² + 2(r·w)t + r·r = 0.
+    let quadratic = relative.length_squared() - speed * speed;
+    let linear = 2.0 * offset.dot(relative);
+    let constant = offset.length_squared();
+    let time = if quadratic.abs() <= f32::EPSILON {
+        (linear.abs() > f32::EPSILON).then(|| -constant / linear)
+    } else {
+        let discriminant = linear * linear - 4.0 * quadratic * constant;
+        (discriminant >= 0.0).then(|| {
+            let root = discriminant.sqrt();
+            let first = (-linear - root) / (2.0 * quadratic);
+            let second = (-linear + root) / (2.0 * quadratic);
+            match (first > 0.0, second > 0.0) {
+                (true, true) => first.min(second),
+                (true, false) => first,
+                _ => second,
+            }
+        })
+    };
+    match time.filter(|time| *time > 0.0) {
+        Some(time) => target + relative * time,
+        None => target,
+    }
+}
+
 fn ballistic_range(speed: f32, lifetime: f32, drag: f32) -> f32 {
     if drag <= f32::EPSILON {
         speed.max(0.0) * lifetime.max(0.0)
@@ -810,6 +854,41 @@ mod tests {
         let before = projectile.vel;
         projectile.steer(-std::f32::consts::FRAC_PI_2, 10.0, 0.5);
         assert_eq!(projectile.vel, before, "no fuel means no steering");
+    }
+
+    #[test]
+    fn lead_point_meets_a_crossing_target() {
+        let target = Vec2::new(300.0, 0.0);
+        let target_vel = Vec2::new(0.0, 100.0);
+        let aim = lead_point(Vec2::ZERO, Vec2::ZERO, target, target_vel, 600.0);
+        // The shot and the target reach the aim point at the same time.
+        let shot_time = aim.length() / 600.0;
+        let target_time = (aim - target).length() / 100.0;
+        assert!((shot_time - target_time).abs() < 1e-3);
+        assert!(aim.y > 0.0, "aims ahead of the target");
+    }
+
+    #[test]
+    fn lead_point_is_the_target_for_hitscan_and_hopeless_shots() {
+        let target = Vec2::new(300.0, 0.0);
+        let fleeing = Vec2::new(1000.0, 0.0);
+        assert_eq!(
+            lead_point(Vec2::ZERO, Vec2::ZERO, target, fleeing, f32::INFINITY),
+            target
+        );
+        assert_eq!(
+            lead_point(Vec2::ZERO, Vec2::ZERO, target, fleeing, 200.0),
+            target
+        );
+    }
+
+    #[test]
+    fn lead_point_accounts_for_the_shooters_velocity() {
+        // A shooter flying alongside the target needs no lead at all.
+        let velocity = Vec2::new(0.0, 150.0);
+        let target = Vec2::new(300.0, 0.0);
+        let aim = lead_point(Vec2::ZERO, velocity, target, velocity, 600.0);
+        assert!(aim.distance(target) < 1e-3);
     }
 
     #[test]

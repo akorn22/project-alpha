@@ -328,10 +328,17 @@ pub struct FireRequest {
     pub selected_groups: u8,
     pub autofire_groups: u8,
     pub alpha_strike: bool,
-    /// Per-group target points computed for autofire.
-    pub autofire_aims: [Option<Vec2>; 5],
-    /// Per-group target entities for guided projectiles.
-    pub autofire_targets: [Option<Entity>; 5],
+    /// Per-group autofire target. A group with none does not autofire.
+    pub autofire_targets: [Option<AutofireTarget>; 5],
+}
+
+/// What an autofire group shoots at. Each weapon leads it with its own
+/// projectile speed; guided projectiles home on `entity`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AutofireTarget {
+    pub entity: Entity,
+    pub position: Vec2,
+    pub velocity: Vec2,
 }
 
 #[derive(Component, Default, Debug, Clone, Copy)]
