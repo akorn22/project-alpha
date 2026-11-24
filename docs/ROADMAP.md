@@ -10,6 +10,9 @@ Each milestone has an exit criterion you can check. **M0-M2 are complete.** M3 i
 in progress: the fleet refit UI is in, while the module-effect and balance pass
 is deliberately waiting for playtesting (see
 [DECISIONS.md](DECISIONS.md#0023--fleet-refit-screen-first-module-effects-later)).
+The next combat/fitting design pass is written down in
+[COMBAT_AND_FITTING_PLAN.md](COMBAT_AND_FITTING_PLAN.md): regional armour,
+hardpoints/turrets, weapon mechanics, groups, shields and energy.
 
 ## M0 — Foundations ✅
 
