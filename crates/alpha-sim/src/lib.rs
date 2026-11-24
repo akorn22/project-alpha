@@ -10,6 +10,8 @@
 //! * [`flight`] — thrust, drag, turning, boost.
 //! * [`combat`] — weapon cadence, projectiles, legacy hull helpers.
 //! * [`damage`] — structure, regional armour and damage resolution.
+//! * [`energy`] — reactor/battery budgets and brownout grants.
+//! * [`shield`] — the global shield pool, overload and regeneration.
 //! * [`arena`] — rectangular bounds with a soft inward push at the edges.
 //! * [`collision`] — circle overlap and swept projectile hits.
 //! * [`ai`] — a small placeholder pilot.
@@ -28,9 +30,11 @@ pub mod arena;
 pub mod collision;
 pub mod combat;
 pub mod damage;
+pub mod energy;
 pub mod flight;
 pub mod math;
 pub mod rng;
+pub mod shield;
 
 /// Simulation ticks per second.
 pub const FIXED_HZ: u32 = 60;

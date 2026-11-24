@@ -11,7 +11,7 @@
     type: "armor",
     region: "core",
     armor_bonus: 3.0,
-    health_bonus: 30.0,
+    health_bonus: 135.0,
     structure_bonus: 0.0,
 ),
 )

@@ -124,7 +124,9 @@ no universe. Those are sequenced in the roadmap so the combat loop, then the
 outfitting loop, then fleet command gets solid before the project grows outward.
 The menu/settings/result loop and the fleet refit screen are in place; settings
 are currently stubs (fullscreen and a volume value with no audio consumer).
-Named loadout presets, shield/utility simulation and the module-balance pass are
-the next outfitting work (see [ROADMAP.md](docs/ROADMAP.md)). Hand-drawn art is
+Shields, a reactor/battery energy budget, point defence and the full weapon
+family roster now simulate in combat. Named loadout presets, utility effects and
+scenario balance playtesting are the next outfitting work (see
+[ROADMAP.md](docs/ROADMAP.md)). Hand-drawn art is
 the intended final direction; the current vector hulls are placeholders (see
 [ART.md](docs/ART.md)).

@@ -22,8 +22,11 @@ use alpha_sim::combat::{
     WeaponState,
 };
 use alpha_sim::damage::{ArmorRegion, DamageRules, DamageType, ShipHealth, Structure};
+use alpha_sim::energy::EnergyState;
 use alpha_sim::flight::{ControlInput, FlightParams, ShipState, Thruster, ThrusterControl};
 use alpha_sim::math::lerp_angle;
+use alpha_sim::rng::Rng;
+use alpha_sim::shield::{DEFAULT_OVERLOAD_TIME, ShieldState};
 use bevy::prelude::*;
 
 use crate::state::AppState;
@@ -78,11 +81,30 @@ impl ShipBody {
     }
 }
 
+/// Bevy component wrapper around the simulation energy state.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct ShipEnergy(pub EnergyState);
+
+impl std::ops::Deref for ShipEnergy {
+    type Target = EnergyState;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for ShipEnergy {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
 /// Structure plus regional armour. The actual resolver lives in `alpha-sim`.
 #[derive(Component, Debug, Clone)]
 pub struct Health {
     pub structure: Structure,
     pub armor: Vec<ArmorRegion>,
+    pub shield: Option<ShieldState>,
 }
 
 impl Health {
@@ -100,9 +122,20 @@ impl Health {
                 )
             })
             .collect();
+        let shield = (build.shield > 0.0).then(|| ShieldState {
+            current: build.shield,
+            max: build.shield,
+            regen: build.shield_regen,
+            recharge_delay: build.shield_recharge_delay,
+            upkeep: build.shield_upkeep,
+            regen_cost: build.shield_regen_cost,
+            overload_time: DEFAULT_OVERLOAD_TIME,
+            ..Default::default()
+        });
         Self {
             structure: Structure::new(build.hull),
             armor,
+            shield,
         }
     }
 
@@ -118,26 +151,39 @@ impl Health {
         damage_type: DamageType,
         rules: &DamageRules,
     ) -> alpha_sim::damage::HitResult {
-        let mut state = ShipHealth::new(self.structure, std::mem::take(&mut self.armor));
+        let mut state = ShipHealth::with_shield(
+            self.structure,
+            std::mem::take(&mut self.armor),
+            self.shield.take(),
+        );
         let result = state.resolve_hit_with_rules(local_point, damage, damage_type, rules);
         self.structure = state.structure;
         self.armor = state.armor;
+        self.shield = state.shield;
         result
     }
 
     /// Apply the effect of a module reaching zero health.
-    ///
-    /// Only armour has a runtime effect so far; shields/reactors/batteries are
-    /// added with their simulation milestones.
     pub fn apply_disabled_module(&mut self, module: &ModuleDef) {
-        if let ModuleKind::Armor {
-            region: Some(region),
-            armor_bonus,
-            health_bonus,
-            ..
-        } = &module.effect
-        {
-            self.remove_armor_bonus(region, *armor_bonus, *health_bonus);
+        match &module.effect {
+            ModuleKind::Armor {
+                region: Some(region),
+                armor_bonus,
+                health_bonus,
+                ..
+            } => self.remove_armor_bonus(region, *armor_bonus, *health_bonus),
+            ModuleKind::Shield {
+                capacity,
+                regen,
+                upkeep,
+                regen_cost,
+                ..
+            } => {
+                if let Some(shield) = &mut self.shield {
+                    shield.disable_module(*capacity, *regen, *upkeep, *regen_cost);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -256,6 +302,9 @@ pub struct WeaponRuntime {
     pub current_angle: f32,
     /// Countdown to the next beam damage pulse.
     pub beam_timer: f32,
+    /// Set by the firing system while this beam is actually firing; drives the
+    /// continuous energy demand next tick.
+    pub beam_active: bool,
     pub group: u8,
 }
 
@@ -269,6 +318,9 @@ pub struct ModuleRuntime {
     pub health: f32,
     pub max_health: f32,
     pub operational: bool,
+    /// Seconds left on a shield-collapse disruption. A disrupted module keeps
+    /// its health but behaves as disabled until the timer runs out.
+    pub disrupted: f32,
     /// Index into `ShipBody::params.thrusters`, if this module is an engine.
     pub thruster: Option<usize>,
     /// Weapon cadence/state, if this module is a weapon.
@@ -281,6 +333,9 @@ pub struct ShipSystems {
     pub selected_groups: u8,
     pub autofire_groups: u8,
     pub group_priorities: [AutofirePriority; 5],
+    /// Per-ship RNG for shield-collapse disruption. Seeded from the scenario
+    /// and spawn index so a replay makes the same choices.
+    pub rng: Rng,
 }
 
 impl Default for ShipSystems {
@@ -290,6 +345,7 @@ impl Default for ShipSystems {
             selected_groups: 1,
             autofire_groups: 0,
             group_priorities: [AutofirePriority::Target; 5],
+            rng: Rng::default(),
         }
     }
 }
@@ -334,6 +390,54 @@ impl ShipSystems {
             .iter()
             .filter(|module| module.operational)
             .count()
+    }
+
+    /// Advance disruption timers. Disrupted modules keep their health.
+    pub fn update_disruption(&mut self, dt: f32) {
+        for module in &mut self.modules {
+            module.disrupted = (module.disrupted - dt).max(0.0);
+        }
+    }
+
+    /// Disrupt up to `count` enabled weapon/engine/utility modules for
+    /// `duration`. Shields, reactors, batteries and armour are never chosen.
+    /// Selection uses this ship's RNG without replacement.
+    pub fn disrupt(&mut self, count: usize, duration: f32, rng: &mut Rng) -> Vec<usize> {
+        let mut candidates: Vec<usize> = self
+            .modules
+            .iter()
+            .enumerate()
+            .filter(|(_, module)| {
+                module.operational
+                    && module.disrupted <= 0.0
+                    && matches!(
+                        module.module.effect,
+                        ModuleKind::Weapon { .. } | ModuleKind::Engine { .. } | ModuleKind::Utility
+                    )
+            })
+            .map(|(index, _)| index)
+            .collect();
+        let mut chosen = Vec::with_capacity(count.min(candidates.len()));
+        for _ in 0..count {
+            if candidates.is_empty() {
+                break;
+            }
+            let len = u64::try_from(candidates.len()).unwrap_or(u64::MAX);
+            let pick = usize::try_from(rng.next_u64() % len).unwrap_or(0);
+            let index = candidates.swap_remove(pick);
+            self.modules[index].disrupted = duration.max(0.0);
+            chosen.push(index);
+        }
+        chosen
+    }
+
+    /// Names of modules currently disrupted by a shield collapse.
+    pub fn disrupted_names(&self) -> Vec<&str> {
+        self.modules
+            .iter()
+            .filter(|module| module.operational && module.disrupted > 0.0)
+            .map(|module| module.module.name.as_str())
+            .collect()
     }
 
     pub fn total(&self) -> usize {
@@ -416,7 +520,8 @@ pub fn weapon_spec(def: &alpha_content::defs::WeaponDef) -> WeaponSpec {
         spread: def.spread,
         projectile,
         beam_dps: def.beam_dps,
-        energy_cost: def.energy_cost,
+        energy_per_shot: def.energy.map_or(def.energy_cost, |energy| energy.per_shot),
+        energy_per_second: def.energy.map_or(0.0, |energy| energy.per_second),
         turret_turn_rate: def.turn_rate,
     }
 }
@@ -452,7 +557,7 @@ fn thruster_control(control: EngineControl) -> ThrusterControl {
 
 /// Resolve fitted content into simulation thrusters and damageable modules.
 #[allow(clippy::too_many_lines)]
-fn build_systems(build: &ShipBuild, player: bool) -> (FlightParams, ShipSystems) {
+fn build_systems(build: &ShipBuild, player: bool, seed: u64) -> (FlightParams, ShipSystems) {
     let mut thrusters = Vec::new();
     let mut modules = Vec::with_capacity(build.fitted.len());
     let mut autofire_groups = 0_u8;
@@ -492,12 +597,17 @@ fn build_systems(build: &ShipBuild, player: bool) -> (FlightParams, ShipSystems)
         let mut weapon = None;
 
         match &module.effect {
-            ModuleKind::Engine { thrust, control } => {
+            ModuleKind::Engine {
+                thrust,
+                control,
+                energy_per_thrust,
+            } => {
                 let index = thrusters.len();
                 thrusters.push(Thruster {
                     offset: mount.offset,
                     direction: Vec2::from_angle(mount.angle).normalize_or_zero(),
                     thrust: *thrust,
+                    energy_per_thrust: *energy_per_thrust,
                     control: thruster_control(*control),
                     enabled: true,
                 });
@@ -525,6 +635,7 @@ fn build_systems(build: &ShipBuild, player: bool) -> (FlightParams, ShipSystems)
                         spec,
                         current_angle: mount.angle,
                         beam_timer: 0.0,
+                        beam_active: false,
                         group: fitted.group,
                     });
                 }
@@ -532,6 +643,7 @@ fn build_systems(build: &ShipBuild, player: bool) -> (FlightParams, ShipSystems)
             ModuleKind::Armor { .. }
             | ModuleKind::Shield { .. }
             | ModuleKind::Reactor { .. }
+            | ModuleKind::Battery { .. }
             | ModuleKind::Utility => {}
         }
 
@@ -539,6 +651,7 @@ fn build_systems(build: &ShipBuild, player: bool) -> (FlightParams, ShipSystems)
             max_health: module.health.max(1.0),
             health: module.health.max(1.0),
             operational: true,
+            disrupted: 0.0,
             thruster,
             weapon,
             mount,
@@ -562,8 +675,41 @@ fn build_systems(build: &ShipBuild, player: bool) -> (FlightParams, ShipSystems)
             selected_groups: u8::from(player),
             autofire_groups,
             group_priorities,
+            rng: Rng::new(seed),
         },
     )
+}
+
+fn ai_params_for_build(build: &ShipBuild) -> AiParams {
+    let mut weighted_range = 0.0_f32;
+    let mut total_weight = 0.0_f32;
+    let mut projectile_speed = None;
+    for fitted in &build.fitted {
+        let Some(weapon) = &fitted.weapon else {
+            continue;
+        };
+        let spec = weapon_spec(weapon);
+        let dps = spec
+            .beam_dps
+            .unwrap_or_else(|| weapon.damage / weapon.cooldown.max(0.01));
+        let weight = dps.max(0.1);
+        weighted_range += spec.projectile.nominal_range() * weight;
+        total_weight += weight;
+        if projectile_speed.is_none() && !spec.projectile.anti_projectile {
+            projectile_speed = Some(spec.projectile.speed);
+        }
+    }
+    let defaults = AiParams::default();
+    if total_weight <= f32::EPSILON {
+        return defaults;
+    }
+    let engage_range = weighted_range / total_weight;
+    AiParams {
+        engage_range,
+        standoff: (engage_range * 0.45).clamp(80.0, engage_range * 0.8),
+        projectile_speed: projectile_speed.unwrap_or(defaults.projectile_speed),
+        ..defaults
+    }
 }
 
 /// Spawn one ship from a scenario entry.
@@ -580,6 +726,7 @@ pub fn spawn_ship(
     team: Team,
     player: bool,
     scenario_id: &str,
+    spawn_seed: u64,
 ) -> Option<Entity> {
     let build = match db.build_ship(spawn) {
         Ok(build) => build,
@@ -606,7 +753,20 @@ pub fn spawn_ship(
         heading: spawn.heading,
         ..Default::default()
     };
-    let (params, systems) = build_systems(&build, player);
+    let (params, systems) = build_systems(&build, player, spawn_seed);
+    let powered = build.fitted.iter().any(|fitted| {
+        matches!(
+            fitted.module.effect,
+            ModuleKind::Reactor { .. } | ModuleKind::Battery { .. }
+        )
+    });
+    let energy = EnergyState::new(build.battery_capacity, build.reactor_output, powered);
+    let mut health = Health::from_build(&build);
+    if let Some(shield) = &mut health.shield {
+        shield.overload_time = db
+            .combat()
+            .map_or(DEFAULT_OVERLOAD_TIME, |combat| combat.shield_overload_time);
+    }
     debug!(
         ship = %build.name,
         mass = params.mass,
@@ -625,7 +785,8 @@ pub fn spawn_ship(
             radius: build.radius,
             control: ControlInput::default(),
         },
-        Health::from_build(&build),
+        health,
+        ShipEnergy(energy),
         systems,
         ShipInfo {
             name: build.name.clone(),
@@ -646,18 +807,10 @@ pub fn spawn_ship(
         entity.insert(PlayerShip);
     } else {
         let order = spawn.ai.unwrap_or(AiOrder::Chase);
-        let projectile_speed = build
-            .fitted
-            .iter()
-            .find_map(|fitted| fitted.weapon.as_ref())
-            .map_or(700.0, |weapon| weapon.projectile_speed);
         entity.insert((
             AiPilot {
                 order,
-                params: AiParams {
-                    projectile_speed,
-                    ..Default::default()
-                },
+                params: ai_params_for_build(&build),
             },
             AiTarget::default(),
             AiAvoid::default(),
@@ -709,9 +862,35 @@ mod tests {
             health,
             max_health: health,
             operational: true,
+            disrupted: 0.0,
             thruster: None,
             weapon: None,
         }
+    }
+
+    #[test]
+    fn ai_range_comes_from_the_fitted_weapons() {
+        use alpha_content::load_mods;
+        use std::path::Path;
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/mods");
+        let report = load_mods(&root);
+        let scenario = report
+            .db
+            .scenario(&"base.scenario.skirmish".parse().unwrap())
+            .expect("base skirmish");
+        let build = report
+            .db
+            .build_ship(&scenario.player)
+            .expect("Kestrel builds");
+        let params = ai_params_for_build(&build);
+        assert!(
+            (params.engage_range - 630.0).abs() < 1.0,
+            "pulse laser range should drive engagement, got {}",
+            params.engage_range
+        );
+        assert!(params.standoff < params.engage_range);
+        assert!(params.projectile_speed > 0.0);
     }
 
     #[test]
@@ -750,6 +929,7 @@ mod tests {
     fn disabling_an_armour_plate_removes_its_bonus() {
         let mut health = Health {
             structure: Structure::new(100.0),
+            shield: None,
             armor: vec![ArmorRegion::new(
                 "core",
                 vec![
@@ -781,6 +961,54 @@ mod tests {
         assert_eq!(health.armor[0].armor, 5.0);
         assert_eq!(health.armor[0].max_health, 70.0);
         assert!(health.armor[0].health <= 70.0);
+    }
+
+    #[test]
+    fn shield_disruption_is_deterministic_and_skips_power_modules() {
+        use alpha_sim::rng::Rng;
+
+        fn systems() -> ShipSystems {
+            let mut systems = ShipSystems {
+                modules: vec![
+                    module("weapon", Vec2::new(10.0, 0.0), 20.0),
+                    module("engine", Vec2::new(-10.0, 0.0), 20.0),
+                    module("utility", Vec2::new(0.0, 10.0), 20.0),
+                    module("shield", Vec2::new(0.0, 0.0), 20.0),
+                    module("reactor", Vec2::new(0.0, -10.0), 20.0),
+                ],
+                ..ShipSystems::default()
+            };
+            systems.modules[0].module.effect = ModuleKind::Weapon {
+                weapon: "base.weapon.pulse_laser".parse().unwrap(),
+            };
+            systems.modules[1].module.effect = ModuleKind::Engine {
+                thrust: 10.0,
+                control: EngineControl::Main,
+                energy_per_thrust: 0.0,
+            };
+            systems.modules[3].module.effect = ModuleKind::Shield {
+                capacity: 10.0,
+                regen: 1.0,
+                upkeep: 0.0,
+                regen_cost: 0.0,
+                recharge_delay: 1.0,
+            };
+            systems.modules[4].module.effect = ModuleKind::Reactor { power: 10.0 };
+            systems
+        }
+
+        let mut a = systems();
+        let mut b = systems();
+        let first = a.disrupt(2, 3.0, &mut Rng::new(7));
+        let second = b.disrupt(2, 3.0, &mut Rng::new(7));
+        assert_eq!(first, second);
+        assert!(
+            first.iter().all(|index| *index < 3),
+            "only weapon/engine/utility"
+        );
+        assert_eq!(a.disrupted_names().len(), 2);
+        a.update_disruption(3.0);
+        assert_eq!(a.disrupted_names().len(), 0);
     }
 
     #[test]

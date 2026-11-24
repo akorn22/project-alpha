@@ -191,6 +191,105 @@ fn guided_and_point_defence_weapons_have_the_expected_data() {
 }
 
 #[test]
+fn the_default_player_has_power_and_shields() {
+    let report = load_mods(&mods_root());
+    let scenario = report.db.default_scenario().expect("a default scenario");
+    let build = report
+        .db
+        .build_ship(&scenario.player)
+        .expect("the Kestrel builds");
+
+    assert!(
+        build.reactor_output > 0.0,
+        "the player should have a reactor"
+    );
+    assert!(
+        build.battery_capacity > 0.0,
+        "the player should have a battery"
+    );
+    assert!(build.shield > 0.0, "the player should have a shield");
+    assert!(
+        build.shield_upkeep > 0.0 || build.shield_regen_cost > 0.0,
+        "shields should draw energy"
+    );
+    let kestrel = "base.ship.kestrel".parse().unwrap();
+    assert!(
+        report
+            .db
+            .check_fitting(
+                &kestrel,
+                "battery",
+                &"base.module.battery_bank".parse().unwrap()
+            )
+            .is_ok()
+    );
+}
+
+#[test]
+fn the_remaining_weapon_families_are_shipped() {
+    let report = load_mods(&mods_root());
+    for id in [
+        "base.weapon.spinal_mass_driver",
+        "base.weapon.plasma_projector",
+        "base.weapon.ion_disruptor",
+        "base.weapon.torpedo_tube",
+        "base.weapon.point_defence_laser",
+    ] {
+        assert!(
+            report.db.weapon(&id.parse().unwrap()).is_some(),
+            "missing weapon family {id}"
+        );
+    }
+    let pd_laser = report
+        .db
+        .weapon(&"base.weapon.point_defence_laser".parse().unwrap())
+        .expect("hitscan PD exists");
+    let projectile = pd_laser.projectile.as_ref().expect("PD projectile");
+    assert!(projectile.anti_projectile);
+    assert_eq!(
+        projectile.kind,
+        alpha_content::defs::ProjectileKind::Hitscan
+    );
+}
+
+#[test]
+fn the_balance_scenarios_fit_their_mechanics() {
+    let report = load_mods(&mods_root());
+    let storm = report
+        .db
+        .scenario(&"base.scenario.storm_duel".parse().unwrap())
+        .expect("storm duel exists");
+    assert!(
+        storm
+            .player
+            .loadout
+            .iter()
+            .any(|fitting| fitting.module.as_str() == "base.module.ion_disruptor")
+    );
+    report.db.build_ship(&storm.player).unwrap();
+
+    let torpedo = report
+        .db
+        .scenario(&"base.scenario.torpedo_run".parse().unwrap())
+        .expect("torpedo run exists");
+    assert!(
+        torpedo
+            .player
+            .loadout
+            .iter()
+            .any(|fitting| fitting.module.as_str() == "base.module.torpedo_tube")
+    );
+    assert!(
+        torpedo
+            .player
+            .loadout
+            .iter()
+            .any(|fitting| fitting.module.as_str() == "base.module.point_defence_laser")
+    );
+    report.db.build_ship(&torpedo.player).unwrap();
+}
+
+#[test]
 fn base_ships_are_built_from_engines_and_inertia() {
     use alpha_content::defs::ModuleKind;
 

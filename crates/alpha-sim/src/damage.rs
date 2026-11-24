@@ -10,6 +10,7 @@
 //! and arithmetic.
 
 use crate::collision::closest_point_on_segment;
+use crate::shield::ShieldState;
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
@@ -204,12 +205,32 @@ impl ArmorRegion {
 pub struct ShipHealth {
     pub structure: Structure,
     pub armor: Vec<ArmorRegion>,
+    /// `None` (or a zero-capacity shield) behaves exactly like an unshielded
+    /// ship. Shields absorb before armour and structure.
+    pub shield: Option<ShieldState>,
 }
 
 impl ShipHealth {
     #[must_use]
     pub fn new(structure: Structure, armor: Vec<ArmorRegion>) -> Self {
-        Self { structure, armor }
+        Self {
+            structure,
+            armor,
+            shield: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_shield(
+        structure: Structure,
+        armor: Vec<ArmorRegion>,
+        shield: Option<ShieldState>,
+    ) -> Self {
+        Self {
+            structure,
+            armor,
+            shield,
+        }
     }
 
     #[must_use]
@@ -269,6 +290,28 @@ impl ShipHealth {
         }
 
         let profile = rules.profile(damage_type);
+        let mut shield_damage = 0.0;
+        let mut shield_collapsed = false;
+        let mut damage = damage;
+        if let Some(shield) = &mut self.shield {
+            let absorb = shield.absorb(damage, profile.shield_damage, shield.overload_time);
+            shield_damage = absorb.absorbed;
+            shield_collapsed = absorb.collapsed;
+            damage = absorb.bleed;
+        }
+        if damage <= 0.0 {
+            return HitResult {
+                region: None,
+                armor_damage: 0.0,
+                structure_damage: 0.0,
+                destroyed: false,
+                newly_stripped: false,
+                ignored: shield_damage <= 0.0,
+                shield_damage,
+                shield_collapsed,
+            };
+        }
+
         let mut armor_damage = 0.0;
         let mut structure_damage = damage * profile.structure_damage;
         let mut newly_stripped = false;
@@ -301,10 +344,13 @@ impl ShipHealth {
             destroyed: outcome == Damage::Destroyed,
             newly_stripped,
             ignored: outcome == Damage::Ignored && armor_damage <= 0.0,
+            shield_damage,
+            shield_collapsed,
         }
     }
 }
 
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HitResult {
     pub region: Option<usize>,
@@ -313,6 +359,10 @@ pub struct HitResult {
     pub destroyed: bool,
     pub newly_stripped: bool,
     pub ignored: bool,
+    /// Effective damage removed by the shield.
+    pub shield_damage: f32,
+    /// True when this hit collapsed the shield and triggered an overload.
+    pub shield_collapsed: bool,
 }
 
 impl HitResult {
@@ -325,6 +375,8 @@ impl HitResult {
             destroyed: false,
             newly_stripped: false,
             ignored: true,
+            shield_damage: 0.0,
+            shield_collapsed: false,
         }
     }
 }
@@ -407,6 +459,47 @@ mod tests {
             armor,
             health,
         )
+    }
+
+    #[test]
+    fn shields_absorb_before_armour_and_bleed_on_collapse() {
+        use crate::shield::ShieldState;
+
+        let mut health = ShipHealth::with_shield(
+            Structure::new(100.0),
+            Vec::new(),
+            Some(ShieldState::new(10.0, 5.0, 4.0)),
+        );
+        let rules = DamageRules::default();
+        let first = health.resolve_hit_with_rules(Vec2::ZERO, 20.0, DamageType::Kinetic, &rules);
+        assert!(first.shield_collapsed);
+        assert!(first.shield_damage > 0.0);
+        assert!(
+            first.structure_damage.abs() < 1e-5,
+            "exact pool absorbs the hit"
+        );
+
+        // Overloaded: the next hit goes straight through.
+        let second = health.resolve_hit_with_rules(Vec2::ZERO, 10.0, DamageType::Kinetic, &rules);
+        assert!(!second.shield_collapsed);
+        assert!(second.structure_damage > 0.0);
+    }
+
+    #[test]
+    fn a_manually_disabled_shield_never_collapses() {
+        use crate::shield::ShieldState;
+
+        let mut shield = ShieldState::new(10.0, 5.0, 4.0);
+        shield.toggle_manual();
+        let mut health = ShipHealth::with_shield(Structure::new(100.0), Vec::new(), Some(shield));
+        let result = health.resolve_hit_with_rules(
+            Vec2::ZERO,
+            10.0,
+            DamageType::Kinetic,
+            &DamageRules::default(),
+        );
+        assert!(!result.shield_collapsed);
+        assert!(result.structure_damage > 0.0);
     }
 
     #[test]

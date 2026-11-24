@@ -28,6 +28,9 @@ pub struct CombatRules {
     pub damage: DamageRules,
     pub impulse_gain: f32,
     pub beam_pulse_interval: f32,
+    pub shield_overload_time: f32,
+    pub shield_disruption_count: u32,
+    pub shield_disruption_time: f32,
 }
 
 impl Default for CombatRules {
@@ -36,6 +39,9 @@ impl Default for CombatRules {
             damage: DamageRules::default(),
             impulse_gain: 1.0,
             beam_pulse_interval: 0.1,
+            shield_overload_time: 8.0,
+            shield_disruption_count: 2,
+            shield_disruption_time: 3.0,
         }
     }
 }
@@ -81,6 +87,9 @@ fn combat_rules(db: &ContentDb) -> CombatRules {
             },
             impulse_gain: combat.impulse_gain,
             beam_pulse_interval: combat.beam_pulse_interval,
+            shield_overload_time: combat.shield_overload_time,
+            shield_disruption_count: combat.shield_disruption_count,
+            shield_disruption_time: combat.shield_disruption_time,
         }
     })
 }

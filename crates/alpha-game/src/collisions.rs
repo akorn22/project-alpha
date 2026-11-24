@@ -2,6 +2,7 @@
 //! module. High closing speeds are meant to hurt; the AI gets a matching
 //! avoidance nudge in `flight::apply_ai_input`.
 
+use alpha_content::defs::ModuleKind;
 use alpha_sim::collision::{CircleBody, collide_circles};
 use alpha_sim::damage::DamageType;
 use bevy::ecs::system::ParamSet;
@@ -9,7 +10,7 @@ use bevy::prelude::*;
 use std::collections::BTreeMap;
 
 use crate::content::CombatRules;
-use crate::ship::{Health, PlayerShip, ShipBody, ShipSystems};
+use crate::ship::{Health, PlayerShip, ShipBody, ShipEnergy, ShipSystems};
 use crate::state::AppState;
 use crate::visuals::{self, FxRng};
 
@@ -24,7 +25,7 @@ fn burst_count(closing: f32) -> usize {
     ((closing / 25.0) as usize).clamp(4, 18)
 }
 
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_lines)]
 pub fn ship_collisions(
     mut commands: Commands,
     mut fx: ResMut<FxRng>,
@@ -37,6 +38,7 @@ pub fn ship_collisions(
             &mut Health,
             &mut ShipSystems,
             Option<&PlayerShip>,
+            Option<&mut ShipEnergy>,
         )>,
     )>,
     mut next: ResMut<NextState<AppState>>,
@@ -86,7 +88,7 @@ pub fn ship_collisions(
         .map_or_else(CombatRules::default, |rules| **rules);
     let mut p1 = sets.p1();
     for (entity, body) in &bodies {
-        if let Ok((_, mut live_body, _, _, _)) = p1.get_mut(*entity) {
+        if let Ok((_, mut live_body, _, _, _, _)) = p1.get_mut(*entity) {
             live_body.state.pos = body.pos;
             live_body.state.vel = body.vel;
         }
@@ -117,11 +119,14 @@ pub fn ship_collisions(
     }
 
     for (entity, (amount, point)) in damage {
-        let Ok((_, body, mut health, mut systems, player)) = p1.get_mut(entity) else {
+        let Ok((_, body, mut health, mut systems, player, mut energy)) = p1.get_mut(entity) else {
             continue;
         };
 
         let local_impact = Vec2::from_angle(-body.state.heading).rotate(point - body.state.pos);
+        if let Some(shield) = &mut health.shield {
+            shield.overload_time = rules.shield_overload_time;
+        }
         let result =
             health.resolve_hit_with_rules(local_impact, amount, DamageType::Kinetic, &rules.damage);
         let module_damage =
@@ -133,7 +138,28 @@ pub fn ship_collisions(
             let disabled_module = systems.modules[index].module.clone();
             if systems.damage_module(index, module_damage) {
                 health.apply_disabled_module(&disabled_module);
+                if let Some(energy) = energy.as_deref_mut() {
+                    match disabled_module.effect {
+                        ModuleKind::Reactor { power } => energy.disable_reactor(power),
+                        ModuleKind::Battery { capacity } => energy.disable_battery(capacity),
+                        _ => {}
+                    }
+                }
                 info!("module destroyed by collision: {module_name}");
+            }
+        }
+
+        if result.shield_collapsed {
+            let mut rng = systems.rng;
+            let disrupted = systems.disrupt(
+                rules.shield_disruption_count as usize,
+                rules.shield_disruption_time,
+                &mut rng,
+            );
+            systems.rng = rng;
+            for index in disrupted {
+                let name = systems.modules[index].module.name.clone();
+                info!(module = %name, "collision shield collapse disrupted a system");
             }
         }
 
@@ -171,6 +197,7 @@ mod tests {
             Health {
                 structure: Structure::new(hull),
                 armor: Vec::new(),
+                shield: None,
             },
             ShipSystems::default(),
         )

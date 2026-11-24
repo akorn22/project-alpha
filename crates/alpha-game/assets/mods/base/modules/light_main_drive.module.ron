@@ -7,5 +7,5 @@
     mass: 4.0,
     health: 40.0,
     tags: ["main"],
-    effect: ( type: "engine", thrust: 1500.0, control: main ),
+    effect: ( type: "engine", energy_per_thrust: 0.002, thrust: 1500.0, control: main ),
 )

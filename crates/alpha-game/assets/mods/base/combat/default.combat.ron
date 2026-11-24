@@ -11,6 +11,9 @@
     collision_damage_scale: 0.5,
     collision_min_impulse: 40.0,
     beam_pulse_interval: 0.1,
+    shield_overload_time: 8.0,
+    shield_disruption_count: 2,
+    shield_disruption_time: 3.0,
     damage_types: (
         kinetic: (
             armor_resistance: 1.0,

@@ -4,6 +4,7 @@
 //! shot spawns (a hardpoint or turret) and which entity owns it.
 
 use crate::damage::DamageType;
+use crate::energy::EnergyState;
 use crate::rng::Rng;
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
@@ -215,8 +216,11 @@ pub struct WeaponSpec {
     pub projectile: ProjectileSpec,
     /// Damage per second for held beam weapons.
     pub beam_dps: Option<f32>,
-    /// Reserved for the energy system.
-    pub energy_cost: f32,
+    /// Energy paid in full for every projectile/pulse shot.
+    pub energy_per_shot: f32,
+    /// Energy drawn per second while a beam is firing. Also scales its DPS by
+    /// the beam energy grant.
+    pub energy_per_second: f32,
     /// Turret tracking rate. `None` means the weapon is hardpoint-only.
     pub turret_turn_rate: Option<f32>,
 }
@@ -232,7 +236,8 @@ impl Default for WeaponSpec {
             spread: 0.0,
             projectile: ProjectileSpec::default(),
             beam_dps: None,
-            energy_cost: 0.0,
+            energy_per_shot: 0.0,
+            energy_per_second: 0.0,
             turret_turn_rate: None,
         }
     }
@@ -335,8 +340,21 @@ impl WeaponState {
     /// Fire if the cooldown, burst cadence and ammo allow it.
     ///
     /// `aim` is the world-space firing angle. Spread is applied here so every
-    /// projectile/hitscan follows the same deterministic rule.
+    /// projectile/hitscan follows the same deterministic rule. This variant is
+    /// for unmetered callers and tests; the game uses
+    /// [`Self::try_fire_with_energy`].
     pub fn try_fire(&mut self, spec: &WeaponSpec, aim: f32, rng: &mut Rng) -> Option<Shot> {
+        self.try_fire_with_energy(spec, aim, rng, None)
+    }
+
+    /// Fire while paying the discrete per-shot energy cost.
+    pub fn try_fire_with_energy(
+        &mut self,
+        spec: &WeaponSpec,
+        aim: f32,
+        rng: &mut Rng,
+        energy: Option<&mut EnergyState>,
+    ) -> Option<Shot> {
         if !self.ready() {
             return None;
         }
@@ -351,7 +369,7 @@ impl WeaponState {
             let Some(ammo) = spec.ammo else {
                 self.burst_remaining = spec.firing.burst.max(1);
                 self.burst_timer = 0.0;
-                return self.fire_one(spec, aim, rng);
+                return self.fire_one(spec, aim, rng, energy);
             };
             if self.rounds == 0 {
                 self.start_reload(ammo);
@@ -370,14 +388,25 @@ impl WeaponState {
             self.start_reload(ammo);
             return None;
         }
-        self.fire_one(spec, aim, rng)
+        self.fire_one(spec, aim, rng, energy)
     }
 
-    fn fire_one(&mut self, spec: &WeaponSpec, aim: f32, rng: &mut Rng) -> Option<Shot> {
+    fn fire_one(
+        &mut self,
+        spec: &WeaponSpec,
+        aim: f32,
+        rng: &mut Rng,
+        energy: Option<&mut EnergyState>,
+    ) -> Option<Shot> {
         if let Some(ammo) = spec.ammo
             && self.rounds == 0
         {
             self.start_reload(ammo);
+            return None;
+        }
+        if let Some(energy) = energy
+            && !energy.try_spend(spec.energy_per_shot)
+        {
             return None;
         }
         if spec.ammo.is_some() {
@@ -539,6 +568,36 @@ mod tests {
         assert!(state.try_fire(&spec, 0.0, &mut rng).is_none());
         state.update(0.5);
         assert!(state.try_fire(&spec, 0.0, &mut rng).is_some());
+    }
+
+    #[test]
+    fn energy_cost_gates_shots_when_the_battery_is_empty() {
+        use crate::energy::EnergyState;
+
+        let spec = WeaponSpec {
+            firing: FiringSpec {
+                burst: 1,
+                interval: 0.0,
+                cooldown: 0.0,
+            },
+            energy_per_shot: 3.0,
+            ..Default::default()
+        };
+        let mut energy = EnergyState::new(3.0, 0.0, true);
+        let mut state = WeaponState::from_spec(&spec);
+        let mut rng = Rng::new(1);
+        assert!(
+            state
+                .try_fire_with_energy(&spec, 0.0, &mut rng, Some(&mut energy))
+                .is_some()
+        );
+        assert!(
+            state
+                .try_fire_with_energy(&spec, 0.0, &mut rng, Some(&mut energy))
+                .is_none(),
+            "an empty battery must not fire an energy weapon"
+        );
+        assert!(!energy.try_spend(1.0));
     }
 
     #[test]

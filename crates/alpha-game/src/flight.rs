@@ -22,6 +22,7 @@
 
 use alpha_content::defs::AiOrder;
 use alpha_sim::ai;
+use alpha_sim::energy::{EnergyDemand, EnergyGrants};
 use alpha_sim::flight::ControlInput;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
@@ -51,6 +52,7 @@ impl Plugin for FlightPlugin {
                     clear_dead_targets,
                     select_ai_targets,
                     apply_ai_input,
+                    tick_power,
                     step_ships,
                 )
                     .chain()
@@ -104,6 +106,7 @@ fn read_pilot_input(
     player: Query<&ShipBody, With<PlayerShip>>,
     mut systems: Query<&mut ShipSystems, With<PlayerShip>>,
     mut selected: Query<&mut SelectedTarget, With<PlayerShip>>,
+    mut shields: Query<&mut Health, With<PlayerShip>>,
     ships: Query<(Entity, &ShipBody, &Team)>,
     state: Res<State<AppState>>,
     paused: Res<Paused>,
@@ -161,6 +164,13 @@ fn read_pilot_input(
         }
     }
     pilot.alpha_strike = keys.just_pressed(KeyCode::KeyF);
+
+    if keys.just_pressed(KeyCode::KeyX)
+        && let Ok(mut health) = shields.single_mut()
+        && let Some(shield) = &mut health.shield
+    {
+        shield.toggle_manual();
+    }
 
     if keys.just_pressed(KeyCode::KeyT)
         && let Some(cursor) = cursor
@@ -454,22 +464,75 @@ fn apply_ai_input(
     }
 }
 
+/// Grant this tick's continuous energy demand and advance shield/disruption
+/// timers before flight and weapons consume the grants.
+fn tick_power(
+    mut ships: Query<(
+        &ShipBody,
+        &mut ShipSystems,
+        &mut Health,
+        Option<&mut crate::ship::ShipEnergy>,
+    )>,
+) {
+    let dt = alpha_sim::FIXED_DT;
+    for (body, mut systems, mut health, energy) in &mut ships {
+        let mut grants = EnergyGrants::default();
+        if let Some(mut energy) = energy {
+            let shield_demand = health
+                .shield
+                .as_ref()
+                .map_or(0.0, |shield| shield.demand(dt));
+            let beam_demand = systems
+                .modules
+                .iter()
+                .filter(|module| module.operational && module.disrupted <= 0.0)
+                .filter_map(|module| module.weapon.as_ref())
+                .filter(|weapon| weapon.beam_active)
+                .map(|weapon| weapon.spec.energy_per_second.max(0.0) * dt)
+                .sum();
+            grants = energy.tick(
+                dt,
+                EnergyDemand {
+                    thrusters: alpha_sim::flight::thruster_energy_demand(
+                        &body.params,
+                        body.control,
+                        dt,
+                    ),
+                    shields: shield_demand,
+                    beams: beam_demand,
+                },
+            );
+        }
+        if let Some(shield) = &mut health.shield {
+            shield.tick(dt, grants.shields);
+        }
+        systems.update_disruption(dt);
+    }
+}
+
 pub(crate) fn step_ships(
     arena: Option<Res<Arena>>,
-    mut ships: Query<(&mut ShipBody, &mut ShipSystems)>,
+    mut ships: Query<(
+        &mut ShipBody,
+        &mut ShipSystems,
+        Option<&crate::ship::ShipEnergy>,
+    )>,
 ) {
     let bounds = arena.as_ref().map(|arena| arena.0);
-    for (mut body, mut systems) in &mut ships {
+    for (mut body, mut systems, energy) in &mut ships {
         let control = body.control;
+        let thrust_grant = energy.map_or(1.0, |energy| energy.grants().thrusters);
 
         // Sync thruster enable flags and weapon cooldowns from module state.
-        for module in &mut systems.modules {
-            if let Some(index) = module.thruster
-                && let Some(thruster) = body.params.thrusters.get_mut(index)
+        for index in 0..systems.modules.len() {
+            let disruptive = systems.modules[index].disrupted > 0.0;
+            let operational = systems.modules[index].operational;
+            if let Some(thruster_index) = systems.modules[index].thruster
+                && let Some(thruster) = body.params.thrusters.get_mut(thruster_index)
             {
-                thruster.enabled = module.operational;
+                thruster.enabled = operational && !disruptive;
             }
-            if let Some(weapon) = &mut module.weapon {
+            if let Some(weapon) = &mut systems.modules[index].weapon {
                 weapon.state.update(alpha_sim::FIXED_DT);
             }
         }
@@ -481,7 +544,13 @@ pub(crate) fn step_ships(
             ..
         } = &mut *body;
         *prev = *state;
-        alpha_sim::flight::step(state, control, params, alpha_sim::FIXED_DT);
+        alpha_sim::flight::step_with_power(
+            state,
+            control,
+            params,
+            alpha_sim::FIXED_DT,
+            thrust_grant,
+        );
 
         if let Some(bounds) = &bounds {
             alpha_sim::arena::apply_border(state, bounds, alpha_sim::FIXED_DT);

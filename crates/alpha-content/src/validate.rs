@@ -188,6 +188,8 @@ fn check_combat(problems: &mut Vec<ContentError>, combat: &Sourced<CombatDef>) {
         ("max_hit_spin", combat.max_hit_spin),
         ("collision_damage_scale", combat.collision_damage_scale),
         ("collision_min_impulse", combat.collision_min_impulse),
+        ("shield_overload_time", combat.shield_overload_time),
+        ("shield_disruption_time", combat.shield_disruption_time),
     ] {
         if !non_negative(value) {
             problems.push(invalid(
@@ -263,6 +265,27 @@ fn check_weapon(problems: &mut Vec<ContentError>, weapon: &Sourced<WeaponDef>) {
             key.clone(),
             format!("spread must be >= 0, got {}", weapon.spread),
         ));
+    }
+    let mut energy_values = vec![
+        ("energy_cost", weapon.energy_cost),
+        ("energy.per_shot", 0.0),
+        ("energy.per_second", 0.0),
+    ];
+    if let Some(energy) = &weapon.energy {
+        energy_values[1].1 = energy.per_shot;
+        energy_values[2].1 = energy.per_second;
+    } else {
+        energy_values.remove(2);
+        energy_values[1].1 = weapon.energy_cost;
+    }
+    for (field, value) in energy_values {
+        if !non_negative(value) {
+            problems.push(invalid(
+                weapon,
+                key.clone(),
+                format!("{field} must be >= 0, got {value}"),
+            ));
+        }
     }
     if weapon.mounts.is_empty() {
         problems.push(invalid(weapon, key.clone(), "mounts must not be empty"));
@@ -443,6 +466,39 @@ fn check_weapon(problems: &mut Vec<ContentError>, weapon: &Sourced<WeaponDef>) {
                 format!("projectile.blast_radius must be > 0, got {blast}"),
             ));
         }
+        if projectile.anti_projectile {
+            if weapon.mounts.as_slice() != [crate::defs::MountType::Turret] {
+                problems.push(invalid(
+                    weapon,
+                    key.clone(),
+                    "anti_projectile weapons must be turret-only",
+                ));
+            }
+            if !matches!(
+                projectile.kind,
+                crate::defs::ProjectileKind::Ballistic | crate::defs::ProjectileKind::Hitscan
+            ) {
+                problems.push(invalid(
+                    weapon,
+                    key.clone(),
+                    "anti_projectile is only valid on ballistic or hitscan projectiles",
+                ));
+            }
+        }
+        if projectile.health.is_some() && projectile.kind != crate::defs::ProjectileKind::Rocket {
+            problems.push(invalid(
+                weapon,
+                key.clone(),
+                "projectile.health is only valid on rockets",
+            ));
+        }
+        if projectile.thrust.is_some() && projectile.kind != crate::defs::ProjectileKind::Rocket {
+            problems.push(invalid(
+                weapon,
+                key.clone(),
+                "projectile.thrust is only valid on rockets",
+            ));
+        }
         if let Some(guidance) = &projectile.guidance {
             if projectile.kind != crate::defs::ProjectileKind::Rocket {
                 problems.push(invalid(
@@ -485,6 +541,7 @@ fn check_weapon(problems: &mut Vec<ContentError>, weapon: &Sourced<WeaponDef>) {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn check_module(problems: &mut Vec<ContentError>, db: &ContentDb, module: &Sourced<ModuleDef>) {
     let key = DefinitionKey::Module(module.id.clone());
     if module.name.trim().is_empty() {
@@ -540,21 +597,46 @@ fn check_module(problems: &mut Vec<ContentError>, db: &ContentDb, module: &Sourc
                 problems.push(invalid(module, key.clone(), "armor region id is empty"));
             }
         }
-        ModuleKind::Shield { capacity, regen } => {
-            if !non_negative(*capacity) || !non_negative(*regen) {
-                problems.push(invalid(
-                    module,
-                    key.clone(),
-                    format!("shield capacity/regen must be >= 0, got {capacity}/{regen}"),
-                ));
+        ModuleKind::Shield {
+            capacity,
+            regen,
+            upkeep,
+            regen_cost,
+            recharge_delay,
+        } => {
+            for (field, value) in [
+                ("capacity", *capacity),
+                ("regen", *regen),
+                ("upkeep", *upkeep),
+                ("regen_cost", *regen_cost),
+                ("recharge_delay", *recharge_delay),
+            ] {
+                if !non_negative(value) {
+                    problems.push(invalid(
+                        module,
+                        key.clone(),
+                        format!("shield {field} must be >= 0, got {value}"),
+                    ));
+                }
             }
         }
-        ModuleKind::Engine { thrust, .. } => {
+        ModuleKind::Engine {
+            thrust,
+            energy_per_thrust,
+            ..
+        } => {
             if !positive(*thrust) {
                 problems.push(invalid(
                     module,
                     key.clone(),
                     format!("engine thrust must be > 0, got {thrust}"),
+                ));
+            }
+            if !non_negative(*energy_per_thrust) {
+                problems.push(invalid(
+                    module,
+                    key.clone(),
+                    format!("engine energy_per_thrust must be >= 0, got {energy_per_thrust}"),
                 ));
             }
         }
@@ -564,6 +646,15 @@ fn check_module(problems: &mut Vec<ContentError>, db: &ContentDb, module: &Sourc
                     module,
                     key.clone(),
                     format!("reactor power must be >= 0, got {power}"),
+                ));
+            }
+        }
+        ModuleKind::Battery { capacity } => {
+            if !non_negative(*capacity) {
+                problems.push(invalid(
+                    module,
+                    key.clone(),
+                    format!("battery capacity must be >= 0, got {capacity}"),
                 ));
             }
         }

@@ -11,12 +11,14 @@ use std::fmt::Write as _;
 use crate::content::GameContent;
 use crate::fleet::{FleetCommand, Tactical};
 use crate::flight::AutoStabilize;
-use crate::ship::{AiPilot, Health, PlayerShip, ShipBody, ShipInfo, ShipSystems, Team};
+use alpha_sim::shield::ShieldStatus;
+
+use crate::ship::{AiPilot, Health, PlayerShip, ShipBody, ShipEnergy, ShipInfo, ShipSystems, Team};
 use crate::state::{AppState, Paused};
 
 /// Kept in one place so the HUD and `docs/DESIGN.md` cannot drift apart too far.
 pub const HINTS: &str = "Mouse aim | W/S throttle | A/D strafe | Shift boost | LMB/Space fire\n\
-Z stabilize | Tab tactical | Esc pause | R restart | F5 reload mods";
+1-5 groups | F alpha | X shields | Z stabilize | Tab tactical | Esc pause | R restart | F5 reload";
 
 const TACTICAL_HELP: &str = "LMB attack target | RMB rally point\n\
 H hold | G engage nearest | Y retreat\n\
@@ -49,11 +51,17 @@ struct SpeedText;
 #[derive(Component)]
 struct HullText;
 #[derive(Component)]
+struct ShieldText;
+#[derive(Component)]
+struct EnergyText;
+#[derive(Component)]
 struct SystemsText;
 #[derive(Component)]
 struct GroupsText;
 #[derive(Component)]
 struct HullFill;
+#[derive(Component)]
+struct ShieldFill;
 #[derive(Component)]
 struct ContentText;
 #[derive(Component)]
@@ -124,6 +132,28 @@ fn setup_hud(mut commands: Commands) {
                     ));
                 });
                 top.spawn((label("", 15.0, Color::srgb(0.85, 0.9, 0.95)), HullText));
+                top.spawn((
+                    Node {
+                        width: px(240.0),
+                        height: px(8.0),
+                        margin: UiRect::vertical(px(2.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.05, 0.09, 0.14, 0.9)),
+                ))
+                .with_children(|bar| {
+                    bar.spawn((
+                        Node {
+                            width: percent(100.0),
+                            height: percent(100.0),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgb(0.4, 0.62, 1.0)),
+                        ShieldFill,
+                    ));
+                });
+                top.spawn((label("", 13.0, Color::srgb(0.6, 0.78, 1.0)), ShieldText));
+                top.spawn((label("", 12.0, Color::srgb(0.7, 0.85, 0.45)), EnergyText));
                 top.spawn((label("", 13.0, Color::srgb(0.55, 0.65, 0.75)), SystemsText));
                 top.spawn((label("", 12.0, Color::srgb(0.55, 0.7, 0.8)), GroupsText));
             });
@@ -211,22 +241,36 @@ fn setup_hud(mut commands: Commands) {
         });
 }
 
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_lines)]
 fn update_hud(
     content: Option<Res<GameContent>>,
     assist: Res<AutoStabilize>,
-    player: Query<(&ShipBody, &Health, &ShipInfo, &ShipSystems), With<PlayerShip>>,
+    player: Query<
+        (
+            &ShipBody,
+            &Health,
+            &ShipInfo,
+            &ShipSystems,
+            Option<&ShipEnergy>,
+        ),
+        With<PlayerShip>,
+    >,
     mut texts: Query<(
         &mut Text,
         Option<&HudTitle>,
         Option<&SpeedText>,
         Option<&HullText>,
+        Option<&ShieldText>,
+        Option<&EnergyText>,
         Option<&SystemsText>,
         Option<&ContentText>,
     )>,
-    mut hull_fill: Query<(&mut Node, &mut BackgroundColor), With<HullFill>>,
+    mut fills: ParamSet<(
+        Query<(&mut Node, &mut BackgroundColor), With<HullFill>>,
+        Query<(&mut Node, &mut BackgroundColor), With<ShieldFill>>,
+    )>,
 ) {
-    let Ok((body, health, info, systems)) = player.single() else {
+    let Ok((body, health, info, systems, energy)) = player.single() else {
         return;
     };
 
@@ -235,7 +279,9 @@ fn update_hud(
         .and_then(|content| content.db().default_scenario())
         .map_or("Combat", |scenario| scenario.name.as_str());
 
-    for (mut text, title, speed, hull_text, systems_text, content_text) in &mut texts {
+    for (mut text, title, speed, hull_text, shield_text, energy_text, systems_text, content_text) in
+        &mut texts
+    {
         if title.is_some() {
             text.0 = format!("{} - {}", scenario.to_uppercase(), info.name);
         } else if speed.is_some() {
@@ -250,10 +296,42 @@ fn update_hud(
                 "STRUCTURE {:.0} / {:.0}",
                 health.structure.current, health.structure.max
             );
+        } else if shield_text.is_some() {
+            text.0 = match &health.shield {
+                Some(shield) if shield.present() => match shield.status {
+                    ShieldStatus::Up => format!(
+                        "SHIELD {:.0} / {:.0} (+{:.1}/s)",
+                        shield.current, shield.max, shield.regen
+                    ),
+                    ShieldStatus::Overloaded => {
+                        format!("SHIELD DOWN - OVERLOAD {:.1}s", shield.overload_remaining)
+                    }
+                    ShieldStatus::ManuallyDisabled => format!(
+                        "SHIELD OFF - {:.0} / {:.0} (+{:.1}/s)",
+                        shield.current,
+                        shield.max,
+                        shield.regen * 2.0
+                    ),
+                },
+                _ => "SHIELD --".to_owned(),
+            };
+        } else if energy_text.is_some() {
+            text.0 = match energy {
+                Some(energy) if energy.metered => format!(
+                    "ENERGY {:.0} / {:.0} (+{:.1}/s){}",
+                    energy.stored,
+                    energy.capacity,
+                    energy.output,
+                    if energy.brownout { "  BROWNOUT" } else { "" }
+                ),
+                Some(_) => "ENERGY FREE".to_owned(),
+                None => String::new(),
+            };
         } else if systems_text.is_some() {
             let current: f32 = systems.modules.iter().map(|module| module.health).sum();
             let max: f32 = systems.modules.iter().map(|module| module.max_health).sum();
             let destroyed = systems.destroyed_names();
+            let disrupted = systems.disrupted_names();
             let mut message = format!(
                 "SYS {}/{} ({:.0}%)",
                 systems.operational(),
@@ -268,6 +346,10 @@ fn update_hud(
                 message.push_str(" | LOST: ");
                 message.push_str(&destroyed.join(", "));
             }
+            if !disrupted.is_empty() {
+                message.push_str(" | DISRUPTED: ");
+                message.push_str(&disrupted.join(", "));
+            }
             text.0 = message;
         } else if content_text.is_some()
             && let Some(content) = content.as_ref()
@@ -281,7 +363,7 @@ fn update_hud(
     }
 
     let fraction = health.structure.fraction();
-    if let Ok((mut node, mut color)) = hull_fill.single_mut() {
+    if let Ok((mut node, mut color)) = fills.p0().single_mut() {
         node.width = percent(fraction * 100.0);
         let tint = if fraction > 0.6 {
             Color::srgb(0.35, 0.9, 0.6)
@@ -289,6 +371,25 @@ fn update_hud(
             Color::srgb(0.95, 0.75, 0.3)
         } else {
             Color::srgb(0.95, 0.3, 0.3)
+        };
+        if color.0 != tint {
+            color.0 = tint;
+        }
+    }
+
+    let shield_fraction = health.shield.as_ref().map_or(0.0, |shield| {
+        if shield.present() {
+            shield.fraction()
+        } else {
+            0.0
+        }
+    });
+    if let Ok((mut node, mut color)) = fills.p1().single_mut() {
+        node.width = percent(shield_fraction * 100.0);
+        let tint = match health.shield.as_ref().map(|shield| shield.status) {
+            Some(ShieldStatus::ManuallyDisabled) => Color::srgb(0.45, 0.45, 0.55),
+            Some(ShieldStatus::Overloaded) => Color::srgb(0.9, 0.35, 0.35),
+            _ => Color::srgb(0.4, 0.62, 1.0),
         };
         if color.0 != tint {
             color.0 = tint;
@@ -433,4 +534,39 @@ fn update_boot_status(
         message.push_str("Nothing playable loaded. Check the log, then press F5.");
     }
     text.0 = message;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alpha_sim::damage::Structure;
+
+    #[test]
+    fn update_hud_has_no_conflicting_query_params() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<AutoStabilize>()
+            .add_systems(Update, update_hud);
+        app.world_mut().spawn((
+            PlayerShip,
+            ShipBody {
+                state: alpha_sim::flight::ShipState::default(),
+                prev: alpha_sim::flight::ShipState::default(),
+                params: alpha_sim::flight::FlightParams::default(),
+                radius: 10.0,
+                control: alpha_sim::flight::ControlInput::default(),
+            },
+            Health {
+                structure: Structure::new(100.0),
+                armor: Vec::new(),
+                shield: None,
+            },
+            ShipInfo {
+                name: "Test".into(),
+                class: "Interceptor",
+            },
+            ShipSystems::default(),
+        ));
+        app.update();
+    }
 }

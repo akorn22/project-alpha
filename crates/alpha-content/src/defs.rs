@@ -303,6 +303,7 @@ pub enum MountKind {
     Armor,
     Shield,
     Reactor,
+    Battery,
     Utility,
 }
 
@@ -321,6 +322,7 @@ impl MountKind {
             MountKind::Armor => "armor",
             MountKind::Shield => "shield",
             MountKind::Reactor => "reactor",
+            MountKind::Battery => "battery",
             MountKind::Utility => "utility",
         }
     }
@@ -520,9 +522,25 @@ pub struct WeaponDef {
     pub projectile_lifetime: f32,
     #[serde(default = "default_radius")]
     pub projectile_radius: f32,
-    /// Reserved for the energy system; not simulated yet.
+    /// Legacy flat per-shot energy cost. Prefer the `energy` block; this stays
+    /// as an API-2-compatible alias for `energy.per_shot`.
     #[serde(default)]
     pub energy_cost: f32,
+    /// Energy cost block. Omitted means the legacy `energy_cost` is the whole
+    /// per-shot price and beams draw nothing.
+    #[serde(default)]
+    pub energy: Option<EnergyCostDef>,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnergyCostDef {
+    /// Paid in full before a projectile/pulse shot.
+    #[serde(default)]
+    pub per_shot: f32,
+    /// Drawn while a held beam is firing.
+    #[serde(default)]
+    pub per_second: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -576,6 +594,15 @@ pub enum ModuleKind {
     Shield {
         capacity: f32,
         regen: f32,
+        /// Energy per second while the shield is up.
+        #[serde(default)]
+        upkeep: f32,
+        /// Extra energy per second while regenerating.
+        #[serde(default)]
+        regen_cost: f32,
+        /// Seconds without shield damage before regeneration starts.
+        #[serde(default = "default_shield_recharge_delay")]
+        recharge_delay: f32,
     },
     /// A thruster at the mount's position, pointing along the mount's angle.
     /// `control` decides which pilot input fires it; `thrust` is its maximum
@@ -583,11 +610,22 @@ pub enum ModuleKind {
     Engine {
         thrust: f32,
         control: EngineControl,
+        /// Energy per unit of actual thrust per second. Default 0 keeps legacy
+        /// engines free.
+        #[serde(default)]
+        energy_per_thrust: f32,
     },
     Reactor {
         power: f32,
     },
+    Battery {
+        capacity: f32,
+    },
     Utility,
+}
+
+fn default_shield_recharge_delay() -> f32 {
+    4.0
 }
 
 /// Which control channel fires an engine module.
@@ -618,6 +656,7 @@ impl ModuleKind {
             ModuleKind::Shield { .. } => MountKind::Shield,
             ModuleKind::Engine { .. } => MountKind::Engine,
             ModuleKind::Reactor { .. } => MountKind::Reactor,
+            ModuleKind::Battery { .. } => MountKind::Battery,
             ModuleKind::Utility => MountKind::Utility,
         }
     }
@@ -731,6 +770,15 @@ pub struct CombatDef {
     pub collision_min_impulse: f32,
     #[serde(default = "default_beam_pulse_interval")]
     pub beam_pulse_interval: f32,
+    /// Seconds a collapsed shield stays overloaded.
+    #[serde(default = "default_shield_overload_time")]
+    pub shield_overload_time: f32,
+    /// Number of systems disrupted when a shield collapses.
+    #[serde(default = "default_shield_disruption_count")]
+    pub shield_disruption_count: u32,
+    /// Seconds a disrupted system stays offline.
+    #[serde(default = "default_shield_disruption_time")]
+    pub shield_disruption_time: f32,
 }
 
 fn default_impulse_gain() -> f32 {
@@ -750,6 +798,15 @@ fn default_collision_min_impulse() -> f32 {
 }
 fn default_beam_pulse_interval() -> f32 {
     0.1
+}
+fn default_shield_overload_time() -> f32 {
+    8.0
+}
+fn default_shield_disruption_count() -> u32 {
+    2
+}
+fn default_shield_disruption_time() -> f32 {
+    3.0
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

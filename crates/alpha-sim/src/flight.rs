@@ -98,6 +98,9 @@ pub struct Thruster {
     pub direction: Vec2,
     /// Maximum force at full input.
     pub thrust: f32,
+    /// Energy drawn per unit of actual thrust, per second. Default 0 keeps
+    /// legacy engines free.
+    pub energy_per_thrust: f32,
     pub control: ThrusterControl,
     pub enabled: bool,
 }
@@ -109,10 +112,40 @@ impl Thruster {
             offset,
             direction: direction.normalize_or_zero(),
             thrust,
+            energy_per_thrust: 0.0,
             control,
             enabled: true,
         }
     }
+}
+
+/// Continuous energy demand for one tick's thrust, in energy units.
+///
+/// Uses the same input scaling as [`step_with_power`] so the demand matches the
+/// force the thrusters are about to produce.
+#[must_use]
+pub fn thruster_energy_demand(params: &FlightParams, input: ControlInput, dt: f32) -> f32 {
+    let input = input.clamped();
+    let boost = if input.boost {
+        params.boost_multiplier.max(1.0)
+    } else {
+        1.0
+    };
+    let mut demand = 0.0;
+    for thruster in &params.thrusters {
+        if !thruster.enabled || thruster.energy_per_thrust <= 0.0 {
+            continue;
+        }
+        let mut amount = thruster.control.amount(input);
+        if amount <= 0.0 {
+            continue;
+        }
+        if input.boost && thruster.control.fires_on_boost() {
+            amount *= boost;
+        }
+        demand += thruster.thrust * amount * thruster.energy_per_thrust;
+    }
+    demand * dt.max(0.0)
 }
 
 /// Everything the flight step needs, resolved from content at spawn time.
@@ -278,8 +311,21 @@ pub fn aim_turn(state: &ShipState, point: Vec2, gain: f32, damping: f32) -> f32 
 /// Semi-implicit Euler. Drag is applied as `1 / (1 + drag·dt)` instead of
 /// `vel -= vel·drag·dt`, so a long frame cannot make a ship reverse.
 pub fn step(state: &mut ShipState, input: ControlInput, params: &FlightParams, dt: f32) {
+    step_with_power(state, input, params, dt, 1.0);
+}
+
+/// Advance a ship, scaling thruster force by the energy grant for the thruster
+/// class (`0.0` = no power, `1.0` = full thrust).
+pub fn step_with_power(
+    state: &mut ShipState,
+    input: ControlInput,
+    params: &FlightParams,
+    dt: f32,
+    power_factor: f32,
+) {
     let input = input.clamped();
     let rotation = Vec2::from_angle(state.heading);
+    let power = power_factor.clamp(0.0, 1.0);
     let boost = if input.boost {
         params.boost_multiplier.max(1.0)
     } else {
@@ -301,7 +347,7 @@ pub fn step(state: &mut ShipState, input: ControlInput, params: &FlightParams, d
         }
 
         let direction = thruster.direction.rotate(rotation);
-        let force_at_thruster = direction * thruster.thrust * amount;
+        let force_at_thruster = direction * thruster.thrust * amount * power;
         force += force_at_thruster;
 
         let offset = thruster.offset.rotate(rotation);

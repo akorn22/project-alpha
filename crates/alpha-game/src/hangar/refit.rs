@@ -355,6 +355,14 @@ pub struct ShipStats {
     pub mass: f32,
     pub shield: f32,
     pub shield_regen: f32,
+    pub reactor_output: f32,
+    pub battery_capacity: f32,
+    /// Continuous draw at full use (thrusters, active shields and beams).
+    pub sustained_draw: f32,
+    /// One simultaneous volley of every per-shot weapon.
+    pub alpha_draw: f32,
+    /// Seconds until an empty battery at sustained draw; `None` is stable.
+    pub time_to_empty: Option<f32>,
     pub inertia: f32,
     pub linear_drag: f32,
     pub angular_drag: f32,
@@ -375,6 +383,8 @@ impl ShipStats {
             mass: build.mass,
             shield: build.shield,
             shield_regen: build.shield_regen,
+            reactor_output: build.reactor_output,
+            battery_capacity: build.battery_capacity,
             inertia: build.inertia,
             linear_drag: build.handling.linear_drag,
             angular_drag: build.handling.angular_drag,
@@ -386,28 +396,41 @@ impl ShipStats {
         let mut turn_left = 0.0_f32;
         let mut turn_right = 0.0_f32;
 
+        stats.sustained_draw = build.shield_upkeep + build.shield_regen_cost;
         for fitted in &build.fitted {
             if let Some(weapon) = &fitted.weapon {
                 stats.weapons += 1;
                 if weapon.cooldown > 0.0 {
                     stats.dps += weapon.damage / weapon.cooldown;
                 }
+                if let Some(energy) = &weapon.energy {
+                    stats.sustained_draw += energy.per_second;
+                    stats.alpha_draw += energy.per_shot;
+                } else {
+                    stats.alpha_draw += weapon.energy_cost;
+                }
             }
-            let ModuleKind::Engine { thrust, control } = &fitted.module.effect else {
-                continue;
-            };
-            match control {
-                EngineControl::Main => stats.main_thrust += thrust,
-                EngineControl::Retro => stats.retro_thrust += thrust,
-                EngineControl::StrafeLeft => strafe_left += thrust,
-                EngineControl::StrafeRight => strafe_right += thrust,
-                EngineControl::TurnLeft | EngineControl::TurnRight => {
-                    let force = Vec2::from_angle(fitted.mount.angle) * *thrust;
-                    let torque = fitted.mount.offset.x * force.y - fitted.mount.offset.y * force.x;
-                    if torque >= 0.0 {
-                        turn_left += torque;
-                    } else {
-                        turn_right -= torque;
+            if let ModuleKind::Engine {
+                thrust,
+                control,
+                energy_per_thrust,
+            } = &fitted.module.effect
+            {
+                stats.sustained_draw += thrust * energy_per_thrust;
+                match control {
+                    EngineControl::Main => stats.main_thrust += thrust,
+                    EngineControl::Retro => stats.retro_thrust += thrust,
+                    EngineControl::StrafeLeft => strafe_left += thrust,
+                    EngineControl::StrafeRight => strafe_right += thrust,
+                    EngineControl::TurnLeft | EngineControl::TurnRight => {
+                        let force = Vec2::from_angle(fitted.mount.angle) * *thrust;
+                        let torque =
+                            fitted.mount.offset.x * force.y - fitted.mount.offset.y * force.x;
+                        if torque >= 0.0 {
+                            turn_left += torque;
+                        } else {
+                            turn_right -= torque;
+                        }
                     }
                 }
             }
@@ -415,6 +438,9 @@ impl ShipStats {
 
         stats.strafe_thrust = strafe_left.max(strafe_right);
         stats.turn_torque = turn_left.max(turn_right);
+        let net = stats.sustained_draw - stats.reactor_output;
+        stats.time_to_empty = (net > f32::EPSILON && stats.battery_capacity > 0.0)
+            .then(|| stats.battery_capacity / net);
         stats
     }
 
@@ -458,6 +484,27 @@ pub(super) fn visible_modules(
         .filter(|module| show_all || db.check_fitting(ship, &mount.id, &module.id).is_ok())
         .map(|module| module.id.clone())
         .collect()
+}
+
+/// Modules the picker should list. Everything that fits is enabled; a weapon
+/// that is otherwise compatible but only disagrees on `mount_type` is listed
+/// disabled with the reason, so the player can see why it is not usable.
+pub(super) fn picker_modules(
+    db: &ContentDb,
+    ship: &ShipId,
+    mount: &MountDef,
+) -> Vec<(ModuleId, Option<String>)> {
+    let mut choices = Vec::new();
+    for module in db.modules() {
+        match db.check_fitting(ship, &mount.id, &module.id) {
+            Ok(()) => choices.push((module.id.clone(), None)),
+            Err(error @ BuildError::WrongMountType { .. }) => {
+                choices.push((module.id.clone(), Some(error.to_string())));
+            }
+            Err(_) => {}
+        }
+    }
+    choices
 }
 
 // --------------------------------------------------------------------------
@@ -584,6 +631,31 @@ mod tests {
         assert!(stats.accel().is_finite() && stats.accel() > 0.0);
         assert!(stats.top_speed().is_finite() && stats.top_speed() > 0.0);
         assert!(stats.turn_rate() > 0.0);
+    }
+
+    #[test]
+    fn the_picker_lists_wrong_mount_types_as_disabled() {
+        let report = content();
+        let scenario = default_scenario(&report);
+        let refit = FleetRefit::from_scenario(&report.db, scenario);
+        let hull = report.db.ship(&refit.ships[0].spawn.ship).unwrap();
+        let nose = hull.mounts.iter().find(|mount| mount.id == "nose").unwrap();
+        let choices = picker_modules(&report.db, &refit.ships[0].spawn.ship, nose);
+        let pd: ModuleId = "base.module.point_defence".parse().unwrap();
+        let pulse: ModuleId = "base.module.pulse_laser".parse().unwrap();
+        let pd_choice = choices
+            .iter()
+            .find(|(id, _)| *id == pd)
+            .expect("PD is listed");
+        assert!(
+            pd_choice.1.is_some(),
+            "PD needs a turret, so it is disabled"
+        );
+        let pulse_choice = choices
+            .iter()
+            .find(|(id, _)| *id == pulse)
+            .expect("pulse laser is listed");
+        assert!(pulse_choice.1.is_none(), "pulse laser fits the nose");
     }
 
     #[test]

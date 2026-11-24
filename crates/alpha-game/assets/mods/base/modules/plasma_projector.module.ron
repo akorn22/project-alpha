@@ -1,0 +1,11 @@
+(
+    kind: "module",
+    id: "base.module.plasma_projector",
+    name: "Plasma Projector",
+    description: "A small thermal turret for close-range energy brawling.",
+    size: small,
+    tags: ["laser", "plasma"],
+    mass: 3.2,
+    health: 35.0,
+    effect: (type: "weapon", weapon: "base.weapon.plasma_projector"),
+)

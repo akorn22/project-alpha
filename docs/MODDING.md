@@ -108,9 +108,9 @@ mods with an explanation.
 
 Current version: **3** (minimum **2**). Version 2 replaced the abstract handling
 numbers with real engine modules and rectangular arenas. Version 3 adds regional
-armour, weapon mount types and the combat/energy fields from
-[COMBAT_AND_FITTING_PLAN.md](COMBAT_AND_FITTING_PLAN.md); API-2 mods still load
-with defaults.
+armour, weapon mount types, shields, reactors, batteries and the combat/energy
+fields from [COMBAT_AND_FITTING_PLAN.md](COMBAT_AND_FITTING_PLAN.md); API-2 mods
+still load with defaults.
 
 ## Definition reference
 
@@ -225,7 +225,8 @@ scale everything, and `inertia_multiplier` is the per-hull feel knob.
     spread: 0.012,               // random cone half-angle, radians
     projectile_lifetime: 2.4,    // seconds
     projectile_radius: 4.0,
-    energy_cost: 0.0,            // reserved for the energy system
+    energy: (per_shot: 2.5, per_second: 0.0), // per_second is for beams
+    // energy_cost: 2.5,         // legacy alias for energy.per_shot
     // Optional nested projectile block. If omitted, a ballistic projectile is
     // built from speed/lifetime/radius above.
     projectile: (
@@ -311,8 +312,10 @@ hits damage the module nearest the impact; at zero health it becomes
 * engine modules stop producing thrust (their thruster is disabled),
 * armour modules lose their region bonuses; region health is clamped to the new
   maximum,
-* shields/reactors/batteries will lose their effects when those systems are
-  simulated (the fields and hooks are reserved).
+* shield modules lose their capacity/regen/upkeep contribution (a ship with no
+  shield capacity left has its shield offline),
+* reactor modules lose their output and battery modules lose their capacity
+  (stored energy is clamped).
 
 An engine module:
 
@@ -325,7 +328,12 @@ An engine module:
     mass: 5.0,
     health: 50.0,
     tags: ["main"],
-    effect: ( type: "engine", thrust: 1900.0, control: main ),
+    effect: (
+        type: "engine",
+        thrust: 1900.0,
+        control: main,
+        energy_per_thrust: 0.002, // default 0: free on legacy ships
+    ),
 )
 ```
 
@@ -357,9 +365,10 @@ and duplicates.
 |---|---|---|
 | `weapon` | `weapon` | yes, fires if the module is operational |
 | `armor` | `region`, `armor_bonus`, `health_bonus`, `structure_bonus` | yes; reinforces a hull region or adds structure. The API-2 `hull_bonus` alias maps to `structure_bonus`. |
-| `engine` | `thrust`, `control` | yes, becomes a thruster |
-| `shield` | `capacity`, `regen` | parsed, validated, not simulated yet |
-| `reactor` | `power` | parsed, reserved |
+| `engine` | `thrust`, `control`, `energy_per_thrust` | yes, becomes a thruster and optionally draws energy |
+| `shield` | `capacity`, `regen`, `upkeep`, `regen_cost`, `recharge_delay` | yes, a global shield pool with overload and manual disable |
+| `reactor` | `power` | yes, continuous energy output |
+| `battery` | `capacity` | yes, energy storage |
 | `utility` | — | parsed, reserved |
 
 A module fits a mount when **all** of these hold:
@@ -518,12 +527,11 @@ Run `alpha-validate` before shipping. Warnings do not fail the command; errors d
 * **Single player, one directly flown ship.** Scenarios can add AI allies and
   the Tab tactical view issues fleet orders today. Per-ship/per-flight selection,
   formations and multiple player-flown ships are the next fleet milestone.
-* **Destroyed non-engine/weapon modules have no gameplay effect yet.** Their
-  status is tracked and shown, but armour/shield/reactor effects are not removed
-  when they die. Shields and power are still not simulated.
+* **Utility modules still have no gameplay effect.** Armour, shield, reactor and
+  battery effects are removed when their module dies.
 * **The refit screen changes modules, not hulls.** Hull choice comes from the
-  scenario. Named per-hull refit presets and the shield/utility/balance pass are
-  deferred (see `docs/DECISIONS.md`).
+  scenario. Named per-hull refit presets, the utility effect pass and the final
+  balance pass are deferred (see `docs/DECISIONS.md`).
 * **Module damage numbers are provisional.** A hit damages the nearest module
   and the hull; health and the damage split are data-tunable but not final.
 * **No co-op or network play.** Multiplayer is deferred until single-player

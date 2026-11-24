@@ -166,6 +166,11 @@ impl ContentDb {
             fitted: Vec::new(),
             shield: 0.0,
             shield_regen: 0.0,
+            shield_upkeep: 0.0,
+            shield_regen_cost: 0.0,
+            shield_recharge_delay: 0.0,
+            reactor_output: 0.0,
+            battery_capacity: 0.0,
             sprite: ship.sprite.clone(),
         };
 
@@ -316,11 +321,26 @@ impl ContentDb {
                     }
                 }
             }
-            ModuleKind::Shield { capacity, regen } => {
+            ModuleKind::Shield {
+                capacity,
+                regen,
+                upkeep,
+                regen_cost,
+                recharge_delay,
+            } => {
                 build.shield += capacity;
                 build.shield_regen += regen;
+                build.shield_upkeep += upkeep;
+                build.shield_regen_cost += regen_cost;
+                build.shield_recharge_delay = build.shield_recharge_delay.max(*recharge_delay);
             }
-            ModuleKind::Engine { .. } | ModuleKind::Reactor { .. } | ModuleKind::Utility => {}
+            ModuleKind::Reactor { power } => {
+                build.reactor_output += power;
+            }
+            ModuleKind::Battery { capacity } => {
+                build.battery_capacity += capacity;
+            }
+            ModuleKind::Engine { .. } | ModuleKind::Utility => {}
         }
 
         let is_point_defence = fitted_weapon
@@ -404,6 +424,12 @@ pub struct ShipBuild {
     pub fitted: Vec<FittedModule>,
     pub shield: f32,
     pub shield_regen: f32,
+    pub shield_upkeep: f32,
+    pub shield_regen_cost: f32,
+    /// Longest recharge delay of any fitted shield module.
+    pub shield_recharge_delay: f32,
+    pub reactor_output: f32,
+    pub battery_capacity: f32,
     pub sprite: Option<String>,
 }
 

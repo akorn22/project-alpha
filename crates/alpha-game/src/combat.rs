@@ -5,7 +5,7 @@
 //! except their owner, including allies. A hit is queued as a
 //! [`ProjectileImpact`] and applied in deterministic spawn order.
 
-use alpha_content::defs::MountType;
+use alpha_content::defs::{ModuleKind, MountType};
 use alpha_sim::collision::segment_circle_entry;
 use alpha_sim::combat::{Projectile, ProjectileKind, ProjectileSpec};
 use alpha_sim::damage::DamageType;
@@ -15,7 +15,9 @@ use bevy::prelude::*;
 
 use crate::arena::{Arena, Encounter};
 use crate::content::CombatRules;
-use crate::ship::{FireRequest, Health, PlayerShip, SelectedTarget, ShipBody, ShipSystems, Team};
+use crate::ship::{
+    FireRequest, Health, PlayerShip, SelectedTarget, ShipBody, ShipEnergy, ShipSystems, Team,
+};
 use crate::state::{AppState, playing};
 use crate::visuals::{self, FxRng};
 
@@ -87,6 +89,7 @@ pub struct Bullet {
 #[derive(Component, Debug)]
 struct Hitscan {
     owner: Entity,
+    team: Team,
     from: Vec2,
     direction: Vec2,
     range: f32,
@@ -134,6 +137,32 @@ fn earliest_ship_hit(
         });
         if replace {
             best = Some((t, entity, point, velocity));
+        }
+    }
+    best
+}
+
+fn earliest_rocket_hit(
+    from: Vec2,
+    to: Vec2,
+    owner_team: Team,
+    extra_radius: f32,
+    rockets: impl Iterator<Item = (Entity, Vec2, f32, Team)>,
+) -> Option<(f32, Entity)> {
+    let mut best: Option<(f32, Entity)> = None;
+    for (entity, position, radius, team) in rockets {
+        if team == owner_team {
+            continue;
+        }
+        let Some((t, _)) = segment_circle_entry(from, to, position, radius + extra_radius) else {
+            continue;
+        };
+        let replace = best.is_none_or(|(best_t, best_entity)| {
+            t < best_t - 1e-6
+                || ((t - best_t).abs() <= 1e-6 && entity.to_bits() < best_entity.to_bits())
+        });
+        if replace {
+            best = Some((t, entity));
         }
     }
     best
@@ -270,7 +299,11 @@ fn fire_control(
     }
 }
 
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    clippy::type_complexity
+)]
 fn fire_weapons(
     mut commands: Commands,
     mut rng: ResMut<SimRng>,
@@ -283,19 +316,26 @@ fn fire_weapons(
         &Team,
         &SelectedTarget,
         &mut FireRequest,
+        Option<&mut ShipEnergy>,
     )>,
 ) {
     let beam_interval = rules.as_ref().map_or(0.1, |rules| {
         rules.beam_pulse_interval.max(alpha_sim::FIXED_DT)
     });
-    for (owner, body, mut systems, team, selected, mut request) in &mut ships {
+    for (owner, body, mut systems, team, selected, mut request, mut energy) in &mut ships {
         for module in &mut systems.modules {
-            if !module.operational {
+            if !module.operational || module.disrupted > 0.0 {
+                if let Some(weapon) = &mut module.weapon {
+                    weapon.beam_active = false;
+                }
                 continue;
             }
             let Some(weapon) = module.weapon.as_mut() else {
                 continue;
             };
+            if weapon.spec.projectile.kind == ProjectileKind::Beam {
+                weapon.beam_active = false;
+            }
             if request.alpha_strike && weapon.spec.projectile.anti_projectile {
                 continue;
             }
@@ -365,14 +405,17 @@ fn fire_weapons(
                     continue;
                 }
                 weapon.beam_timer = beam_interval;
+                weapon.beam_active = true;
+                let power = energy.as_ref().map_or(1.0, |energy| energy.grants().beams);
                 commands.spawn((
                     Name::new("beam"),
                     Hitscan {
                         owner,
+                        team: *team,
                         from: muzzle,
                         direction: Vec2::from_angle(fire_angle),
                         range: weapon.spec.projectile.nominal_range(),
-                        damage: dps * beam_interval,
+                        damage: dps * beam_interval * power,
                         damage_type: weapon.spec.damage_type,
                         projectile: weapon.spec.projectile,
                         order: ids.next(),
@@ -387,7 +430,12 @@ fn fire_weapons(
             }
             let interval = weapon.spec.firing.interval;
             let mut shots = 0;
-            while let Some(shot) = weapon.state.try_fire(&weapon.spec, fire_angle, &mut rng.0) {
+            while let Some(shot) = weapon.state.try_fire_with_energy(
+                &weapon.spec,
+                fire_angle,
+                &mut rng.0,
+                energy.as_deref_mut().map(|energy| &mut energy.0),
+            ) {
                 shots += 1;
                 if shot.projectile.is_hitscan() {
                     let direction = shot.velocity.normalize_or_zero();
@@ -398,6 +446,7 @@ fn fire_weapons(
                         Name::new("hitscan"),
                         Hitscan {
                             owner,
+                            team: *team,
                             from: muzzle,
                             direction,
                             range: shot.projectile.nominal_range(),
@@ -448,20 +497,40 @@ fn fire_weapons(
     }
 }
 
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn resolve_hitscans(
     mut commands: Commands,
     mut impacts: MessageWriter<ProjectileImpact>,
+    rules: Option<Res<CombatRules>>,
     hitscans: Query<(Entity, &Hitscan)>,
-    ships: Query<(Entity, &ShipBody, Option<&Health>)>,
+    ships: Query<(Entity, &ShipBody, &Team, Option<&Health>)>,
+    mut rockets: ParamSet<(Query<(Entity, &Bullet)>, Query<(Entity, &mut Bullet)>)>,
 ) {
+    let rules = rules
+        .as_ref()
+        .map_or_else(CombatRules::default, |rules| **rules);
+    let rocket_contacts: Vec<(Entity, Vec2, f32, Team)> = rockets
+        .p0()
+        .iter()
+        .filter_map(|(entity, bullet)| {
+            let spec = bullet.projectile.projectile;
+            (spec.kind == ProjectileKind::Rocket && bullet.projectile.health > 0.0).then_some((
+                entity,
+                bullet.projectile.pos,
+                spec.radius,
+                bullet.team,
+            ))
+        })
+        .collect();
+
     for (entity, hitscan) in &hitscans {
         let to = hitscan.from + hitscan.direction * hitscan.range;
-        let best = earliest_ship_hit(
+        let best_ship = earliest_ship_hit(
             hitscan.from,
             to,
             hitscan.owner,
             0.0,
-            ships.iter().map(|(entity, body, health)| {
+            ships.iter().map(|(entity, body, _, health)| {
                 (
                     entity,
                     body.state.pos,
@@ -471,16 +540,51 @@ fn resolve_hitscans(
                 )
             }),
         );
+        let best_rocket = hitscan
+            .projectile
+            .anti_projectile
+            .then(|| {
+                earliest_rocket_hit(
+                    hitscan.from,
+                    to,
+                    hitscan.team,
+                    hitscan.projectile.radius,
+                    rocket_contacts.iter().copied(),
+                )
+            })
+            .flatten();
+        let end = match (best_ship, best_rocket) {
+            (Some((ship_t, _, _point, _)), Some((rocket_t, _))) if rocket_t < ship_t - 1e-6 => {
+                hitscan.from + hitscan.direction * (rocket_t * hitscan.range)
+            }
+            (Some((_, _, point, _)), _) => point,
+            (None, Some((rocket_t, _))) => {
+                hitscan.from + hitscan.direction * (rocket_t * hitscan.range)
+            }
+            (None, None) => to,
+        };
 
-        let (distance, end) = best.map_or((hitscan.range, to), |(t, _, point, _)| {
-            (t * hitscan.range, point)
+        let rocket_is_first = best_rocket.is_some_and(|(rocket_t, _)| {
+            best_ship.is_none_or(|(ship_t, _, _, _)| rocket_t < ship_t - 1e-6)
         });
-        if let Some((_, target, point, _)) = best {
+        if rocket_is_first {
+            let (rocket_t, rocket_entity) = best_rocket.expect("checked above");
+            let distance = rocket_t * hitscan.range;
+            let damage = hitscan.damage
+                * hitscan.projectile.damage_factor(distance)
+                * rules.damage.profile(hitscan.damage_type).projectile_damage;
+            if let Ok((_, mut rocket)) = rockets.p1().get_mut(rocket_entity) {
+                rocket.projectile.health -= damage;
+                if rocket.projectile.health <= 0.0 {
+                    commands.entity(rocket_entity).despawn();
+                }
+            }
+        } else if let Some((ship_t, target, point, _)) = best_ship {
             impacts.write(ProjectileImpact {
                 order: hitscan.order,
                 target,
                 point,
-                damage: hitscan.damage * hitscan.projectile.damage_factor(distance),
+                damage: hitscan.damage * hitscan.projectile.damage_factor(ship_t * hitscan.range),
                 damage_type: hitscan.damage_type,
                 impulse: Vec2::ZERO,
             });
@@ -765,7 +869,7 @@ fn step_bullets(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn apply_impacts(
     mut commands: Commands,
     mut fx: ResMut<FxRng>,
@@ -777,6 +881,7 @@ fn apply_impacts(
         &mut Health,
         &mut ShipSystems,
         Option<&PlayerShip>,
+        Option<&mut ShipEnergy>,
     )>,
 ) {
     let rules = rules
@@ -786,7 +891,9 @@ fn apply_impacts(
     ordered.sort_by_key(|impact| (impact.order, impact.target.to_bits()));
 
     for impact in ordered {
-        let Ok((mut body, mut health, mut systems, player)) = ships.get_mut(impact.target) else {
+        let Ok((mut body, mut health, mut systems, player, mut energy)) =
+            ships.get_mut(impact.target)
+        else {
             continue;
         };
         if health.is_destroyed() {
@@ -794,6 +901,9 @@ fn apply_impacts(
         }
         let local_impact =
             Vec2::from_angle(-body.state.heading).rotate(impact.point - body.state.pos);
+        if let Some(shield) = &mut health.shield {
+            shield.overload_time = rules.shield_overload_time;
+        }
         let result = health.resolve_hit_with_rules(
             local_impact,
             impact.damage,
@@ -814,6 +924,13 @@ fn apply_impacts(
             let disabled_module = systems.modules[index].module.clone();
             if systems.damage_module(index, damage) {
                 health.apply_disabled_module(&disabled_module);
+                if let Some(energy) = energy.as_deref_mut() {
+                    match disabled_module.effect {
+                        ModuleKind::Reactor { power } => energy.disable_reactor(power),
+                        ModuleKind::Battery { capacity } => energy.disable_battery(capacity),
+                        _ => {}
+                    }
+                }
                 let module_pos =
                     body.state.pos + mount.offset.rotate(Vec2::from_angle(body.state.heading));
                 info!("module destroyed: {module_name}");
@@ -827,8 +944,29 @@ fn apply_impacts(
             }
         }
 
-        if !result.ignored {
-            let color = if result.newly_stripped {
+        if result.shield_collapsed {
+            let mut rng = systems.rng;
+            let disrupted = systems.disrupt(
+                rules.shield_disruption_count as usize,
+                rules.shield_disruption_time,
+                &mut rng,
+            );
+            systems.rng = rng;
+            for index in disrupted {
+                let name = systems.modules[index].module.name.clone();
+                info!(module = %name, "shield collapse disrupted a system");
+            }
+            visuals::spawn_burst(
+                &mut commands,
+                &mut fx.0,
+                impact.point,
+                Color::srgb(0.5, 0.75, 1.0),
+                14,
+            );
+        } else if !result.ignored {
+            let color = if result.shield_damage > 0.0 {
+                Color::srgb(0.45, 0.7, 1.0)
+            } else if result.newly_stripped {
                 Color::srgb(1.0, 0.45, 0.2)
             } else {
                 Color::srgb(1.0, 0.7, 0.3)
@@ -914,6 +1052,7 @@ mod outcome_tests {
             Health {
                 structure: Structure::new(hull),
                 armor: Vec::new(),
+                shield: None,
             },
         ));
     }
@@ -977,6 +1116,29 @@ mod outcome_tests {
     }
 
     #[test]
+    fn hitscan_pd_picks_the_earliest_hostile_rocket() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        let friendly = app.world_mut().spawn_empty().id();
+        let near = app.world_mut().spawn_empty().id();
+        let far = app.world_mut().spawn_empty().id();
+        let rockets = vec![
+            (friendly, Vec2::new(10.0, 0.0), 2.0, Team::Player),
+            (far, Vec2::new(80.0, 0.0), 2.0, Team::Hostile),
+            (near, Vec2::new(40.0, 0.0), 2.0, Team::Hostile),
+        ];
+        let hit = earliest_rocket_hit(
+            Vec2::ZERO,
+            Vec2::new(200.0, 0.0),
+            Team::Player,
+            0.0,
+            rockets.into_iter(),
+        )
+        .expect("a hostile rocket is on the line");
+        assert_eq!(hit.1, near, "nearest hostile rocket wins");
+    }
+
+    #[test]
     #[ignore = "manual performance budget check"]
     fn projectile_sweep_benchmark() {
         let mut app = App::new();
@@ -1028,6 +1190,7 @@ mod outcome_tests {
                 Health {
                     structure: Structure::new(100.0),
                     armor: Vec::new(),
+                    shield: None,
                 },
             ))
             .id();
@@ -1057,6 +1220,61 @@ mod outcome_tests {
         assert!(
             request.autofire_aims[0].is_some_and(|aim| aim.x > 0.0),
             "autofire should aim at the selected enemy"
+        );
+    }
+
+    #[test]
+    fn kestrel_coilgun_time_to_kill_stays_in_band() {
+        use alpha_content::load_mods;
+        use alpha_sim::combat::WeaponState;
+        use std::path::Path;
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/mods");
+        let report = load_mods(&root);
+        let scenario = report
+            .db
+            .scenario(&"base.scenario.skirmish".parse().unwrap())
+            .expect("base skirmish");
+        let mut spawn = scenario.player.clone();
+        spawn.loadout.retain(|fitting| fitting.mount != "nose");
+        spawn.loadout.push(alpha_content::defs::MountFitting {
+            mount: "nose".into(),
+            module: "base.module.coilgun".parse().unwrap(),
+            group: Some(1),
+            autofire: None,
+        });
+        let build = report
+            .db
+            .build_ship(&spawn)
+            .expect("coilgun Kestrel builds");
+        let weapon_def = build
+            .fitted
+            .iter()
+            .find_map(|fitted| fitted.weapon.as_ref())
+            .expect("a weapon");
+        let spec = crate::ship::weapon_spec(weapon_def);
+        let mut state = WeaponState::from_spec(&spec);
+        let mut health = Health::from_build(&build);
+        let rules = alpha_sim::damage::DamageRules::default();
+        let mut rng = alpha_sim::rng::Rng::new(1);
+        let dt = 1.0 / 60.0;
+        let mut elapsed = 0.0_f32;
+        while !health.is_destroyed() && elapsed < 90.0 {
+            elapsed += dt;
+            state.update(dt);
+            if state.try_fire(&spec, 0.0, &mut rng).is_some() {
+                health.resolve_hit_with_rules(
+                    Vec2::new(10.0, 0.0),
+                    spec.damage,
+                    spec.damage_type,
+                    &rules,
+                );
+            }
+        }
+        assert!(health.is_destroyed(), "the target should eventually die");
+        assert!(
+            (25.0..=40.0).contains(&elapsed),
+            "one coilgun should kill the Kestrel in 25-40 s, got {elapsed:.2}s"
         );
     }
 

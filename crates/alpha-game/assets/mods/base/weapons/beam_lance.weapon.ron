@@ -8,6 +8,7 @@
     mounts: [hardpoint],
     cooldown: 0.10,
     beam_dps: 45.0,
+    energy: (per_second: 12.0),
     projectile_speed: 600.0,
     spread: 0.0,
     projectile_lifetime: 1.0,

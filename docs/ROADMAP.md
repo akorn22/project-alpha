@@ -7,12 +7,13 @@ and scripting are stretch goals. The immediate priority is making the direct
 controls and the command overlay satisfying for one player.
 
 Each milestone has an exit criterion you can check. **M0-M2 are complete.** M3 is
-in progress: the fleet refit UI is in, while the module-effect and balance pass
-is deliberately waiting for playtesting (see
+in progress: the fleet refit UI, layer/arc display and the combat/fitting plan
+are in, while the scenario balance playtest and the utility-effect/preset pass
+are still being worked through (see
 [DECISIONS.md](DECISIONS.md#0023--fleet-refit-screen-first-module-effects-later)).
-The next combat/fitting design pass is written down in
-[COMBAT_AND_FITTING_PLAN.md](COMBAT_AND_FITTING_PLAN.md): regional armour,
-hardpoints/turrets, weapon mechanics, groups, shields and energy.
+[COMBAT_AND_FITTING_PLAN.md](COMBAT_AND_FITTING_PLAN.md) covers regional armour,
+hardpoints/turrets, weapon mechanics, groups, guided weapons, point defence,
+shields and energy.
 
 ## M0 — Foundations ✅
 
@@ -45,10 +46,8 @@ Goal: prove the flight and shooting loop is worth building on.
 **Exit:** fly, fit three weapons, kill three corsairs, die, restart — and change
 one number in a `.ron` file and see it in game after F5.
 
-Known rough edges: no menus, no hangar UI, no sound, `shield`/`reactor` data not
-simulated, AI is a placeholder, no sprite support, module health/damage numbers
-are still being tuned, and destroyed armour/shield modules do not yet remove
-their passive effects.
+Known rough edges: no menus, no hangar UI, no sound, AI is a placeholder, no
+sprite support, and module health/damage numbers are still being tuned.
 
 ## M2 — The loop shell ✅
 
@@ -86,8 +85,9 @@ Shipped:
   plus a side-by-side comparison of the selected and currently equipped module
   with unit-aware deltas and projected ship stats.
 * The right-hand panel is the ship overview: a reserved lore/information section
-  at the top and live stats (hull, mass, shield, acceleration, top speed, turn
-  rate, DPS, systems, fitted mounts) compared with the scenario default.
+  at the top and live stats (hull, mass, shield, reactor, battery, energy draw,
+  acceleration, top speed, turn rate, DPS, systems, fitted mounts) compared with
+  the scenario default.
 * Per-ship and whole-fleet reset; retry keeps the refit, a different scenario
   builds a fresh one from its defaults. `cargo test` covers the refit data and
   the spawn override.
@@ -97,11 +97,11 @@ Deferred deliberately (see
 
 * Named, per-hull refit presets. Those belong to the meta/overworld layer and
   will need a saved schema (M7).
-* Shields (capacity/regen), utility effects, and a weapon/engine balance pass.
-  These are planned together **after** the refit UI has been playtested; the
-  current model still parses shields/reactors but does not simulate them.
-* Power/heat as fitting constraints. Decision: no for now; mass, tags and mount
-  constraints remain the model.
+* Utility effects and scenario win/loss balance playtesting. Shields, energy,
+  point defence, the full weapon family roster, the refit layer/arc UI and the
+  extended comparison are now implemented as part of the combat plan.
+* Heat as a fitting constraint. Power is simulated at runtime, but heat and a
+  detailed power-allocation panel are out of scope.
 * Adding a fourth support hull. The three shipped hulls stay as they are for now.
 
 **Exit (revised):** refit the player and wingmen, compare components socket by

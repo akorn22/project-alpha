@@ -16,7 +16,7 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
 use super::refit::{FleetRefit, RefitShip, loadout_module};
-use super::ui::HangarUi;
+use super::ui::{HangarUi, RefitLayer};
 use crate::content::GameContent;
 use crate::flight::cursor_world;
 use crate::ship::ShipAssets;
@@ -95,6 +95,7 @@ pub(super) struct Slot {
 struct SlotBody {
     ship: usize,
     mount: usize,
+    kind: MountKind,
     base: Color,
     filled: bool,
 }
@@ -277,6 +278,30 @@ fn spawn_ship_display(
     });
 }
 
+fn socket_group(
+    db: &ContentDb,
+    ship: &RefitShip,
+    mount: &MountDef,
+    module: Option<&ModuleDef>,
+) -> Option<u8> {
+    let ModuleKind::Weapon { weapon } = &module?.effect else {
+        return None;
+    };
+    let explicit = ship
+        .spawn
+        .loadout
+        .iter()
+        .find(|fitting| fitting.mount == mount.id)
+        .and_then(|fitting| fitting.group);
+    Some(explicit.unwrap_or_else(|| {
+        let pd = db
+            .weapon(weapon)
+            .and_then(|weapon| weapon.projectile.as_ref())
+            .is_some_and(|projectile| projectile.anti_projectile);
+        if pd { 2 } else { 1 }
+    }))
+}
+
 fn spawn_slot(
     parent: &mut ChildSpawnerCommands,
     ship: usize,
@@ -308,6 +333,7 @@ fn spawn_slot(
             SlotBody {
                 ship,
                 mount: mount_index,
+                kind: mount.kind,
                 base,
                 filled,
             },
@@ -324,6 +350,7 @@ fn spawn_slot(
         });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_border(
     parent: &mut ChildSpawnerCommands,
     extents: Vec2,
@@ -377,7 +404,9 @@ fn spawn_module_shape(
         ),
         ModuleKind::Armor { .. } => (Vec2::new(extents.x * 0.78, extents.y * 0.78), Vec2::ZERO),
         ModuleKind::Shield { .. } => (Vec2::new(extents.x * 0.58, extents.y * 0.58), Vec2::ZERO),
-        ModuleKind::Reactor { .. } => (Vec2::new(extents.x * 0.32, extents.y * 0.32), Vec2::ZERO),
+        ModuleKind::Reactor { .. } | ModuleKind::Battery { .. } => {
+            (Vec2::new(extents.x * 0.32, extents.y * 0.32), Vec2::ZERO)
+        }
         ModuleKind::Utility => (Vec2::new(extents.x * 0.22, extents.y * 0.22), Vec2::ZERO),
     };
     parent.spawn((
@@ -486,13 +515,30 @@ fn on_slot_out(
 
 fn update_slot_visuals(
     refit: Res<FleetRefit>,
-    ui: Res<HangarUi>,
-    mut bodies: Query<(&SlotBody, &mut Sprite), Without<SlotBorder>>,
+    mut ui: ResMut<HangarUi>,
+    mut bodies: Query<
+        (&SlotBody, &mut Sprite, &mut Visibility, &mut Pickable),
+        Without<SlotBorder>,
+    >,
     mut borders: Query<(&SlotBorder, &mut Sprite), Without<SlotBody>>,
 ) {
-    for (body, mut sprite) in &mut bodies {
+    for (body, mut sprite, mut visibility, mut pickable) in &mut bodies {
         let selected = refit.selected == body.ship && refit.selected_mount == body.mount;
         let hovered = refit.selected == body.ship && ui.hovered_slot == Some(body.mount);
+        let on_layer = ui.layer.matches(body.kind);
+        *visibility = if on_layer {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        *pickable = if on_layer {
+            Pickable::default()
+        } else {
+            Pickable::IGNORE
+        };
+        if !on_layer && hovered && ui.hovered_slot == Some(body.mount) {
+            ui.hovered_slot = None;
+        }
         sprite.color = if body.filled {
             scale_color(
                 body.base,
@@ -528,10 +574,12 @@ fn update_slot_visuals(
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn draw_scene(
     view: Res<HangarView>,
     content: Option<Res<GameContent>>,
     refit: Res<FleetRefit>,
+    ui: Res<HangarUi>,
     mut gizmos: Gizmos,
 ) {
     draw_grid(&view, &mut gizmos);
@@ -561,6 +609,146 @@ fn draw_scene(
         outline.iter().copied().chain(std::iter::once(outline[0])),
         rgb(color, 0.9),
     );
+
+    if matches!(ui.layer, RefitLayer::All | RefitLayer::Armour) {
+        draw_armor_regions(hull, &refit, &rotate_point, &mut gizmos);
+    }
+    if matches!(ui.layer, RefitLayer::All | RefitLayer::Weapons)
+        && let Some(mount) = hull.mounts.get(refit.selected_mount)
+        && mount.kind == MountKind::Weapon
+    {
+        draw_weapon_arc(hull, mount, &rotate_point, &mut gizmos);
+    }
+    if matches!(ui.layer, RefitLayer::All | RefitLayer::Engines) {
+        draw_engine_vectors(hull, &rotate_point, &mut gizmos);
+    }
+    if matches!(ui.layer, RefitLayer::All | RefitLayer::Weapons) {
+        draw_group_badges(content.db(), ship, hull, &rotate_point, &mut gizmos);
+    }
+}
+
+fn draw_group_badges(
+    db: &ContentDb,
+    ship: &RefitShip,
+    hull: &ShipDef,
+    rotate_point: &impl Fn(Vec2) -> Vec2,
+    gizmos: &mut Gizmos,
+) {
+    for mount in &hull.mounts {
+        if mount.kind != MountKind::Weapon {
+            continue;
+        }
+        let module = loadout_module(&ship.spawn, &mount.id)
+            .and_then(|id| db.module(id))
+            .map(|module| &module.def);
+        let Some(group) = socket_group(db, ship, mount, module) else {
+            continue;
+        };
+        let center = rotate_point(mount.offset);
+        let base = center + Vec2::new(-3.2, 3.0);
+        let color = group_color(group);
+        for pip in 0..group {
+            let offset = Vec2::new(f32::from(pip) * 1.5, 0.0);
+            gizmos.circle_2d(base + offset, 0.55, color);
+        }
+    }
+}
+
+fn group_color(group: u8) -> Color {
+    match group {
+        1 => Color::srgba(1.0, 0.78, 0.32, 0.95),
+        2 => Color::srgba(0.4, 0.85, 1.0, 0.95),
+        3 => Color::srgba(0.5, 1.0, 0.6, 0.95),
+        4 => Color::srgba(0.85, 0.6, 1.0, 0.95),
+        _ => Color::srgba(1.0, 0.5, 0.5, 0.95),
+    }
+}
+
+fn draw_armor_regions(
+    hull: &ShipDef,
+    refit: &FleetRefit,
+    rotate_point: &impl Fn(Vec2) -> Vec2,
+    gizmos: &mut Gizmos,
+) {
+    let selected_region = hull
+        .mounts
+        .get(refit.selected_mount)
+        .filter(|mount| mount.kind == MountKind::Armor)
+        .and_then(|mount| mount.armor_region.as_deref());
+    for region in &hull.armor_regions {
+        if region.polygon.len() < 3 {
+            continue;
+        }
+        let selected = selected_region == Some(region.id.as_str());
+        let color = if selected {
+            Color::srgb(1.0, 0.82, 0.42)
+        } else {
+            armour_color(region.armor)
+        };
+        let mut points: Vec<Vec2> = region
+            .polygon
+            .iter()
+            .map(|point| rotate_point(*point))
+            .collect();
+        points.push(points[0]);
+        gizmos.linestrip_2d(points, color);
+    }
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn draw_weapon_arc(
+    hull: &ShipDef,
+    mount: &MountDef,
+    rotate_point: &impl Fn(Vec2) -> Vec2,
+    gizmos: &mut Gizmos,
+) {
+    let center = rotate_point(mount.offset);
+    let facing = mount.angle + SHIP_ROTATION;
+    let half_arc = mount.arc().clamp(0.0, std::f32::consts::PI);
+    let radius = (hull.length * 0.18).max(8.0);
+    let steps = 24;
+    let color = Color::srgba(0.95, 0.62, 0.28, 0.75);
+    let mut previous = center + Vec2::from_angle(facing + half_arc) * radius;
+    for index in 1..=steps {
+        let t = index as f32 / steps as f32;
+        let angle = facing + half_arc - 2.0 * half_arc * t;
+        let point = center + Vec2::from_angle(angle) * radius;
+        gizmos.line_2d(previous, point, color);
+        previous = point;
+    }
+    gizmos.line_2d(
+        center,
+        center + Vec2::from_angle(facing) * radius,
+        Color::srgba(1.0, 0.78, 0.4, 0.7),
+    );
+    for edge in [facing - half_arc, facing + half_arc] {
+        gizmos.line_2d(
+            center,
+            center + Vec2::from_angle(edge) * radius,
+            Color::srgba(0.9, 0.55, 0.24, 0.4),
+        );
+    }
+}
+
+fn draw_engine_vectors(hull: &ShipDef, rotate_point: &impl Fn(Vec2) -> Vec2, gizmos: &mut Gizmos) {
+    for mount in &hull.mounts {
+        if mount.kind != MountKind::Engine {
+            continue;
+        }
+        let center = rotate_point(mount.offset);
+        let direction = Vec2::from_angle(mount.angle + SHIP_ROTATION);
+        let length = hull.length * 0.14;
+        gizmos.line_2d(
+            center,
+            center + direction * length,
+            Color::srgba(0.3, 0.75, 0.95, 0.45),
+        );
+        let tip = center + direction * length;
+        let left = Vec2::from_angle(mount.angle + SHIP_ROTATION + 2.5) * length * 0.22;
+        let right = Vec2::from_angle(mount.angle + SHIP_ROTATION - 2.5) * length * 0.22;
+        gizmos.line_2d(tip, tip + left, Color::srgba(0.3, 0.75, 0.95, 0.45));
+        gizmos.line_2d(tip, tip + right, Color::srgba(0.3, 0.75, 0.95, 0.45));
+    }
 }
 
 #[allow(clippy::cast_possible_truncation)]
@@ -614,8 +802,18 @@ fn slot_extents(mount: &MountDef) -> Vec2 {
         MountKind::Engine => Vec2::new(base * 1.0, base * 0.9),
         MountKind::Armor => Vec2::splat(base * 1.35),
         MountKind::Shield => Vec2::splat(base * 1.2),
-        MountKind::Reactor | MountKind::Utility => Vec2::splat(base),
+        MountKind::Reactor | MountKind::Battery | MountKind::Utility => Vec2::splat(base),
     }
+}
+
+fn armour_color(value: f32) -> Color {
+    let strength = (value / 20.0).clamp(0.0, 1.0);
+    Color::srgba(
+        0.42 + 0.35 * strength,
+        0.6 + 0.2 * strength,
+        0.85 - 0.1 * strength,
+        0.45,
+    )
 }
 
 fn mount_color(kind: MountKind) -> Color {
@@ -625,6 +823,7 @@ fn mount_color(kind: MountKind) -> Color {
         MountKind::Armor => Color::srgb(0.58, 0.65, 0.72),
         MountKind::Shield => Color::srgb(0.4, 0.55, 1.0),
         MountKind::Reactor => Color::srgb(0.95, 0.8, 0.3),
+        MountKind::Battery => Color::srgb(0.65, 0.9, 0.35),
         MountKind::Utility => Color::srgb(0.4, 0.85, 0.5),
     }
 }

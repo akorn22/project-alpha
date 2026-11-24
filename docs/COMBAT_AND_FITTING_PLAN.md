@@ -1,7 +1,8 @@
 # Combat and fitting plan
 
-Status: **implementation in progress.** A1, B, C and most of C2 are shipped;
-A2 is waiting on the time-to-kill tuning guard, and D/E/F remain. See
+Status: **implementation in progress.** A1, A2, B, C, C2, D and E are shipped;
+F content, weapon families, AI range discipline and the time-to-kill guard are
+in, with scenario playtest tuning still open. See
 [Implementation status](#implementation-status).
 
 Accepted in DECISIONS 0024; this document remains the design reference for the
@@ -48,18 +49,19 @@ starts.
 | Area | Status | Notes |
 |---|---|---|
 | A1 structure + armour regions | ✅ shipped (`28d7322`) | Resolver, regions, reinforcement, HUD |
-| A2 damage types + ruleset | 🚧 mostly shipped (`75c4957`, `7865018`) | Types, profiles, disabled armour, combat ruleset; TTK guard/tuning pending |
+| A2 damage types + ruleset | ✅ shipped (`75c4957`, `7865018`) | Types, profiles, disabled armour, combat ruleset, retuned health pools and a Kestrel coilgun TTK guard |
 | B mounts + projectiles | ✅ shipped (`9e6236a`, `8a040f8`) | Hardpoints/turrets, ballistic/hitscan/rocket/beam, range/drag/falloff/fuel, friendly fire, impulse, blasts, manual benchmark |
 | C ammo/modes/groups | ✅ shipped (`eb88320`, `6558085`) | Burst/ammo/reloads, groups, target selection, autofire, clear-line, group matrix UI |
-| C2 guidance + PD | 🚧 mostly shipped (`dc2cdcd`) | Guided rockets, ballistic PD, PD priorities/defaults; hitscan PD still pending |
-| D energy + shields | ⏳ not started | Next implementation milestone |
-| E refit UI pass | 🚧 partial | Fire Groups matrix exists; layers, arcs, armour overlays and extended comparison pending |
-| F content + balance | ⏳ not started | Balance pass and TTK guard pending |
+| C2 guidance + PD | ✅ shipped (`dc2cdcd`) | Guided rockets, ballistic and hitscan PD, PD priorities/defaults |
+| D energy + shields | ✅ shipped | Reactors/batteries, metered energy, shield pool, overload, bleed, manual disable, disruption, HUD and refit energy stats |
+| E refit UI pass | ✅ shipped | Layer filter, armour overlay, weapon arcs, group pips, disabled mount-type reasons, extended comparison and group/energy stats |
+| F content + balance | 🚧 mostly shipped | Weapon families, AI range discipline, retuned health, TTK guard and mechanic scenarios; playtest win/loss tuning pending |
 
-## Current state after A1-C2
+## Current state after A1-E
 
 * Ships have global structure plus regional armour, a content-driven damage
-  type table and disabled-module effects for armour.
+  type table and disabled-module effects for armour, shields, reactors and
+  batteries.
 * Weapon mounts distinguish hardpoints and turrets with arcs and tracking.
 * Projectiles support ballistic, hitscan, rocket and beam flight envelopes,
   drag/expiry, laser falloff, fuel/coast, friendly fire, earliest-hit selection,
@@ -69,9 +71,20 @@ starts.
   lead-pursuit steering.
 * The refit screen has a separate Fire Groups matrix with group-level autofire
   and priority settings.
-* Shields and energy are still parsed/planned, not simulated. The refit layer
-  filter, weapon-arc visualisation, armour-region overlay and extended comparison
-  are still pending. The A2 time-to-kill guard/balance pass is pending.
+* Energy is a metered reactor/battery budget with continuous thruster, shield
+  and beam grants, discrete per-shot costs, brownout feedback and refit stats.
+  Legacy ships without a reactor or battery stay unmetered and free.
+* Shields are a global pool with damage-type efficiency, collapse bleed,
+  overload/recharge, manual disable and deterministic system disruption.
+* The refit screen has a layer filter, armour-region overlay, weapon-arc wedges,
+  group pips, disabled mount-type explanations and extended per-module/ship
+  comparison including computed range, damage profiles, energy, ammo and groups.
+* All proposed weapon families are in base content, including spinal, plasma,
+  ion, torpedo and hitscan point-defence weapons, with two scenarios built
+  around them.
+* AI range-keeping uses the DPS-weighted mean nominal range of fitted weapons.
+* Base hull/armour health was retuned and a Kestrel-vs-coilgun TTK guard locks
+  the 25-40 s target. Scenario win/loss playtesting is still open.
 
 ## Simulation conventions
 
@@ -1064,17 +1077,17 @@ Each milestone has an exit criterion that can be checked in play or in tests.
 * **Exit:** a player ship's nose can be stripped by focused fire and the ship
   then takes full penetration through that region; old API-2 mods still load.
 
-### A2. Damage types and module damage 🚧
+### A2. Damage types and module damage ✅
 
 * `DamageType` table in the `combat` ruleset; per-weapon type.
 * Module damage from structure damage (extending 0019), disabled effects
   table, scenario reset of damage.
 * Tests: matrix lookups, disabled-module effects, time-to-kill band.
-* **Status:** damage types, ruleset and disabled armour are shipped. The
-  time-to-kill guard is not yet written; it should land with the next balance
-  pass.
+* **Status:** shipped. Base hull and regional-armour health were retuned so one
+  coilgun hardpoint kills the Kestrel in the target 25-40 s band, guarded by
+  `kestrel_coilgun_time_to_kill_stays_in_band`.
 * **Exit:** the tuning target in section 1 is met for the Kestrel and a test
-  guards it.
+  guards it. ✅
 
 ### B. Weapon mounts and projectiles ✅
 
@@ -1106,7 +1119,7 @@ Each milestone has an exit criterion that can be checked in play or in tests.
   target, `T` retargets autofire onto a chosen ship, and an empty magazine
   reloads on schedule.
 
-### C2. Guided projectiles and point defence 🚧
+### C2. Guided projectiles and point defence ✅
 
 * Rocket `health`, blind-fire and aiming stages, target resolution (selected,
   then nearest in cone, then none), heading steering limited by fuel.
@@ -1123,14 +1136,15 @@ Each milestone has an exit criterion that can be checked in play or in tests.
   shot blocked by a nearer ship, auto priority resolves to PD at 2 of 3 weapons
   but not 1 of 2, explicit priority survives a weapon change, ordinary weapon
   holds fire under `point_defence`, alpha strike skips PD weapons.
-* **Status:** guided rockets and ballistic PD are shipped. Hitscan PD is not
-  yet implemented; only ballistic anti-projectile shots sweep rockets.
+* **Status:** shipped. Both ballistic and hitscan anti-projectile shots sweep
+  hostile rockets; hitscan PD damages rocket health through
+  `projectile_damage`.
 * **Exit:** a Seeker Missile launched at the selected ship curves onto it, the
   same missile fired into empty space flies straight, a PD turret in an
   auto-priority group kills a torpedo but not a coilgun slug, and the player can
   change that group's priority in refit.
 
-### D. Energy and shields ⏳
+### D. Energy and shields ✅
 
 * Reactor/battery modules, energy pool, metered switch, brownout grants.
 * Shield pool, overload/cooldown, bleed, manual disable, system disruption.
@@ -1138,22 +1152,33 @@ Each milestone has an exit criterion that can be checked in play or in tests.
 * Tests: energy budget and priority, unmetered legacy ship, overload,
   bleed-through, disruption determinism, manual-disable regen.
 * **Exit:** a ship with an empty battery cannot fire energy weapons; a shield
-  collapse disrupts modules, and disabling first avoids it.
+  collapse disrupts modules, and disabling first avoids it. ✅ Covered by the
+  `energy`/`shield` unit tests, the weapon energy-gating test and the disruption
+  determinism test.
 
-### E. Refit UI pass 🚧
+### E. Refit UI pass ✅
 
 * Layer filter, armour region overlay, weapon arcs, and the separate Fire
   Groups matrix.
 * Extended comparison and stats (including computed range).
 * No scenario-specific text.
-* **Exit:** every new field in sections 1-7 is visible in the refit screen.
+* **Exit:** every new field in sections 1-7 is visible in the refit screen. ✅
+  Layer buttons, armour overlays, weapon arcs, group pips, mount-type reasons,
+  damage profiles, projectile/guidance/ammo/energy fields and group summaries
+  are all shown.
 
-### F. Content and balance ⏳
+### F. Content and balance 🚧
 
 * Ship the remaining weapon families; update AI fire discipline.
 * Tune armour/damage matrices against real fights.
 * Add scenarios that exercise armour regions, hardpoints, turrets, shields,
   energy and friendly fire.
+* **Status:** base content now ships the Spinal Mass Driver, Plasma Projector,
+  Ion Disruptor, Torpedo Tube and Point Defence Laser alongside the existing
+  families. AI range-keeping uses fitted weapons, hull/armour health was
+  retuned, and `storm_duel`/`torpedo_run` exercise shields, ion, torpedoes and
+  PD. Remaining: playtest each scenario for win/loss viability and do the final
+  matrix pass.
 * **Exit:** each scenario is winnable and loseable and each mechanic changes
   the outcome of at least one scenario.
 
@@ -1173,8 +1198,9 @@ Each milestone has an exit criterion that can be checked in play or in tests.
 * Per-weapon target selection, weapon-class priorities and group discipline are
   later work.
 * **Implementation status:** AI uses the same autofire, clear-line, selected-target
-  and group-priority path as the player. The DPS-weighted range-keeping change is
-  not implemented yet; AI still uses `AiParams` instead.
+  and group-priority path as the player. At spawn, its `AiParams` engagement
+  range and standoff are derived from the DPS-weighted mean nominal range of its
+  fitted weapons.
 
 ## 12. Open questions
 
@@ -1192,10 +1218,6 @@ These remain genuinely open and should be settled during implementation:
 * Whether player turrets should lead targets (proposed: no, aim at the mouse
   point).
 * Persistent damage and repair (belongs to the overworld layer, M7).
-* Hitscan point defence (ballistic PD works; add hitscan interception next).
-* A2 time-to-kill tuning and the Kestrel time-to-kill guard.
-* Refit layer filter, weapon-arc rendering, armour-region overlay and extended
-  comparison rows.
 
 Decided in this plan, with the reason:
 
@@ -1210,12 +1232,12 @@ Decided in this plan, with the reason:
   are preset payload.
 * The Fire Groups editor is a separate matrix screen, not part of the component
   picker.
-* Hitscan PD is still open; current point defence intercepts with ballistic
-  projectiles only.
+* Ballistic and hitscan point defence both intercept rockets; beams and
+  ordinary weapons do not.
 
 ## 13. Implementation slice status
 
-The first vertical slice has shipped through C2 except for the balance guard:
+The first vertical slice has shipped through E, with F content in place:
 
 1. **A1 + part of A2:** Kestrel has three armour regions, structure and the
    regional resolver. ✅
@@ -1223,9 +1245,11 @@ The first vertical slice has shipped through C2 except for the balance guard:
    projectile flight models, beams and blasts. ✅
 3. **C:** group-aware fire, burst coilgun, magazines/reloads, target selection,
    autofire and the Fire Groups matrix. ✅
-4. **C2:** seeker missiles and ballistic point defence. ✅ (hitscan PD pending)
-5. **D:** reactor/battery, energy pool and shields. ⏳
-6. **E:** layer filter, arcs, armour overlays and extended refit comparison. 🚧
+4. **C2:** seeker missiles, ballistic and hitscan point defence. ✅
+5. **D:** reactor/battery, energy pool, shields, HUD and refit energy stats. ✅
+6. **E:** layer filter, arcs, armour overlays and extended refit comparison. ✅
+7. **F:** remaining weapon families, AI range discipline, retuned health, TTK
+   guard and mechanic scenarios. 🚧 (scenario playtest tuning pending)
 
-Remaining before the slice is considered fully complete: the A2 time-to-kill
-guard/balance pass, hitscan PD, and milestone D/E.
+Remaining before the slice is considered fully complete: playtest every
+scenario for winnable/loseable outcomes and finish the final balance pass.

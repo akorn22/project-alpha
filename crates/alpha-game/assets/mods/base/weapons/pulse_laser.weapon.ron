@@ -11,6 +11,7 @@
     projectile_speed: 600.0,
     spread: 0.012,
     projectile_lifetime: 2.4,
+    energy: (per_shot: 2.5),
     projectile_radius: 4.0,
     projectile: (
         kind: hitscan,

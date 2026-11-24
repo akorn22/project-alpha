@@ -98,7 +98,7 @@ collisions are expected.
 * A weapon profile (`WeaponDef`) owns damage, cadence, projectile speed, spread,
   lifetime and projectile radius.
 * A module (`ModuleDef`) carries a weapon profile or modifies stats (armour,
-  engine, future shield/reactor). Modules also carry **fitting tags**.
+  engine, shield, reactor, battery). Modules also carry **fitting tags**.
 * A hull (`ShipDef`) declares **separate mounts**: position, angle, size, kind
   and an optional list of accepted tags. Engine mounts use the same structure as
   weapon mounts; a thruster's force direction and moment arm come from its mount.
@@ -107,8 +107,10 @@ collisions are expected.
   kinds, oversized modules and tag mismatches with a file-specific error.
 * Projectiles use **swept** segment-circle collision, so fast shots cannot
   tunnel through hulls. Damage is team-based; friendly fire is off for now.
-* Hull points are simple and visible on the HUD, as is the state of the ship's
-  systems. Shields are parsed and shown in data but not simulated yet.
+* Hull points, shields and the energy budget are visible on the HUD, as is the
+  state of the ship's systems. Shields absorb by damage type, bleed on collapse,
+  overload and disrupt systems; reactors and batteries meter thrust, shields,
+  beams and per-shot weapon costs.
 * Modules have structural health. A hit damages the system nearest the impact
   (position matters), and destroyed engines or weapons stop functioning.
 
@@ -131,8 +133,8 @@ placeholders until the art pipeline lands (see [ART.md](ART.md)).
 The data model supports the important parts today:
 
 * **Hulls** have mass, hull points, handling and a list of **mounts**.
-* **Mounts** have a kind (weapon/armor/shield/engine/reactor/utility), a size
-  (small/medium/large), a position, a facing, and optional `accepts` tags.
+* **Mounts** have a kind (weapon/armor/shield/engine/reactor/battery/utility),
+  a size (small/medium/large), a position, a facing, and optional `accepts` tags.
   Engine mounts additionally define where thrust is applied and which way it
   pushes. Exhaust points opposite to thrust, so side/turn thrusters must be
   mirrored to fire their exhaust away from the hull; the base hulls do this.
@@ -143,8 +145,10 @@ The data model supports the important parts today:
   assignment and reports unknown mounts/modules, wrong kinds, oversized modules
   and tag conflicts with file paths.
 * **Mass and inertia** accumulate; armour changes hull, engine modules add
-  thrusters, shields are resolved but not simulated. Modules have health and
-  can be disabled by fire; disabled engines/weapons stop working.
+  thrusters, shields form an energy-fed pool, and reactors/batteries define the
+  energy budget. Modules have health and can be disabled by fire; disabled
+  engines/weapons stop working and disabled power/shield modules lose their
+  contribution.
 
 The hangar milestone adds UI on top of this: a fleet list of hull and ship
 names, a pannable/zoomable ship display with clickable mount sockets, a socket
@@ -157,11 +161,10 @@ utility/weapon effect pass comes after this UI has been playtested.
 
 Deliberate simplifications for now:
 
-* No power/heat budget. `energy_cost` and reactor `power` are parsed so old
-  mods keep working when/if an energy system lands.
-* No shield simulation, no crew. Subsystem damage is implemented for engines and
-  weapons; destroyed armour/shield/reactor modules are tracked but do not remove
-  their passive effects yet.
+* No heat budget or detailed power allocation. Power is a fixed-priority pool
+  (thrusters → shields → beams, then discrete shots), not a fitting constraint.
+* No crew. Subsystem damage is implemented for weapons, engines, armour, shields,
+  reactors and batteries; utility effects remain reserved.
 * Fitting tags are an OR set of short strings. If a specific hull needs a more
   complex rule ("medium kinetic only, no missiles"), extend the data model
   explicitly rather than piling up special cases in the registry.
