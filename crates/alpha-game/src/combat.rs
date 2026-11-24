@@ -385,7 +385,9 @@ fn fire_weapons(
             }
             let group_bit = 1_u8 << (weapon.group.saturating_sub(1).min(7));
             // The player's selected groups always track the cursor, firing or
-            // not, and take priority over autofire.
+            // not, and take priority over autofire. Other autofire groups
+            // track their target whenever they have one, and fire once it is
+            // in range.
             let tracking = request.manual && request.selected_groups & group_bit != 0;
             let manual = request.manual && (request.alpha_strike || (request.trigger && tracking));
             let autofire = !tracking && request.autofire_groups & group_bit != 0;
@@ -417,14 +419,9 @@ fn fire_weapons(
                 ))
             };
             let fixed_angle = wrap_angle(body.state.heading + mount.angle);
-            if autofire
-                && !manual
-                && aim.is_some_and(|point| {
-                    (point - muzzle).length() > weapon.spec.projectile.nominal_range()
-                })
-            {
-                continue;
-            }
+            let in_range = aim.is_none_or(|point| {
+                (point - muzzle).length() <= weapon.spec.projectile.nominal_range()
+            });
             let desired_angle = aim.map_or(fixed_angle, |aim| (aim - muzzle).to_angle());
             // Every weapon slews inside its mount's arc. Hardpoints simply have
             // a small arc; turrets have a large one. The mount facing still
@@ -437,8 +434,9 @@ fn fire_weapons(
             weapon.current_angle = wrap_angle(weapon.current_angle + error.clamp(-step, step));
             let fire_angle = wrap_angle(body.state.heading + weapon.current_angle);
             let can_fire = angle_difference(fire_angle, desired_angle).abs() <= 0.05;
-            if !manual && !autofire {
-                // A selected group only tracking the cursor.
+            let firing = manual || (autofire && in_range);
+            if !firing {
+                // Only tracking: the cursor, or a target still out of range.
                 weapon.beam_timer = 0.0;
                 continue;
             }
@@ -1392,9 +1390,18 @@ mod outcome_tests {
         module
     }
 
+    /// Rounds in the test laser's magazine; fewer means it fired.
+    const MAGAZINE: u32 = 150;
+
     fn point_defence_laser() -> alpha_sim::combat::WeaponSpec {
         alpha_sim::combat::WeaponSpec {
             damage: 4.0,
+            ammo: Some(alpha_sim::combat::AmmoSpec {
+                capacity: MAGAZINE,
+                reload_time: 3.0,
+                reload_amount: MAGAZINE,
+                max_reloads: None,
+            }),
             damage_type: DamageType::Thermal,
             firing: alpha_sim::combat::FiringSpec {
                 burst: 3,
@@ -1509,7 +1516,7 @@ mod outcome_tests {
         );
         assert_eq!(
             weapon.state.rounds(),
-            u32::MAX,
+            MAGAZINE,
             "tracking alone must not fire"
         );
     }
@@ -1571,7 +1578,84 @@ mod outcome_tests {
         }
         let systems = app.world().get::<ShipSystems>(ship).unwrap();
         let rounds = systems.modules[0].weapon.as_ref().unwrap().state.rounds();
-        assert_eq!(rounds, u32::MAX, "no shot may be fired at the cursor");
+        assert_eq!(rounds, MAGAZINE, "no shot may be fired at the cursor");
+    }
+
+    #[test]
+    fn an_autofire_group_tracks_its_target_and_fires_once_in_range() {
+        let mut app = combat_app();
+        let ship = app
+            .world_mut()
+            .spawn((
+                PlayerShip,
+                ShipBody {
+                    state: alpha_sim::flight::ShipState::default(),
+                    prev: alpha_sim::flight::ShipState::default(),
+                    params: alpha_sim::flight::FlightParams::default(),
+                    hull: crate::ship::tests::square_hull(10.0),
+                    control: alpha_sim::flight::ControlInput::default(),
+                },
+                Team::Player,
+                ShipSystems {
+                    modules: vec![weapon_module("laser", point_defence_laser(), 2)],
+                    autofire_groups: 0b10,
+                    selected_groups: 0b01,
+                    ..ShipSystems::default()
+                },
+                SelectedTarget { entity: None },
+                FireRequest {
+                    aim: Some(Vec2::new(-100.0, 0.0)),
+                    manual: true,
+                    selected_groups: 0b01,
+                    autofire_groups: 0b10,
+                    ..FireRequest::default()
+                },
+            ))
+            .id();
+        // 600 units straight up: beyond the laser's 336-unit range.
+        let hostile = app
+            .world_mut()
+            .spawn((
+                ShipBody {
+                    state: alpha_sim::flight::ShipState {
+                        pos: Vec2::new(0.0, 600.0),
+                        ..Default::default()
+                    },
+                    prev: alpha_sim::flight::ShipState::default(),
+                    params: alpha_sim::flight::FlightParams::default(),
+                    hull: crate::ship::tests::square_hull(10.0),
+                    control: alpha_sim::flight::ControlInput::default(),
+                },
+                Team::Hostile,
+            ))
+            .id();
+
+        for _ in 0..60 {
+            app.update();
+        }
+        let weapon = |app: &App| {
+            app.world().get::<ShipSystems>(ship).unwrap().modules[0]
+                .weapon
+                .clone()
+                .unwrap()
+        };
+        let tracked = weapon(&app);
+        assert!(
+            (tracked.current_angle - std::f32::consts::FRAC_PI_2).abs() < 1e-3,
+            "an unselected autofire group tracks its target, got {}",
+            tracked.current_angle
+        );
+        assert_eq!(tracked.state.rounds(), MAGAZINE, "out of range: no shot");
+
+        app.world_mut()
+            .get_mut::<ShipBody>(hostile)
+            .unwrap()
+            .state
+            .pos = Vec2::new(0.0, 200.0);
+        for _ in 0..10 {
+            app.update();
+        }
+        assert!(weapon(&app).state.rounds() < MAGAZINE, "in range: it fires");
     }
 
     #[test]
