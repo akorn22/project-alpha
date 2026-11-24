@@ -23,6 +23,13 @@ use alpha_sim::shield::{ShieldState, ShieldStatus};
 use crate::ship::{AiPilot, Health, PlayerShip, ShipBody, ShipEnergy, ShipInfo, ShipSystems, Team};
 use crate::state::{AppState, Paused};
 
+/// The combat HUD palette: one grey in two strengths and one muted accent for
+/// losses, so the HUD does not pull the eye away from the fight.
+const MUTED: Color = Color::srgba(0.74, 0.79, 0.84, 0.85);
+const MUTED_DIM: Color = Color::srgba(0.55, 0.6, 0.66, 0.65);
+const ACCENT: Color = Color::srgba(0.86, 0.64, 0.42, 0.85);
+const BAR_BACK: Color = Color::srgba(0.4, 0.44, 0.5, 0.2);
+
 /// The controls, shown by the F1 help overlay.
 pub const HINTS: &str = "Mouse aim | W/S throttle | A/D strafe | Shift boost | LMB/Space fire\n\
 1-5 groups | F alpha | X shields | Z stabilize | T target under cursor | wheel zoom\n\
@@ -134,8 +141,8 @@ fn setup_hud(mut commands: Commands) {
                         ..default()
                     })
                     .with_children(|top| {
-                        top.spawn((label("", 22.0, Color::srgb(0.8, 0.95, 1.0)), HudTitle));
-                        top.spawn((label("", 15.0, Color::srgb(0.6, 0.75, 0.85)), SpeedText));
+                        top.spawn((label("", 20.0, MUTED), HudTitle));
+                        top.spawn((label("", 14.0, MUTED_DIM), SpeedText));
                         top.spawn((
                             Node {
                                 width: px(240.0),
@@ -143,7 +150,7 @@ fn setup_hud(mut commands: Commands) {
                                 margin: UiRect::vertical(px(4.0)),
                                 ..default()
                             },
-                            BackgroundColor(Color::srgba(0.05, 0.09, 0.14, 0.9)),
+                            BackgroundColor(BAR_BACK),
                         ))
                         .with_children(|bar| {
                             bar.spawn((
@@ -152,11 +159,11 @@ fn setup_hud(mut commands: Commands) {
                                     height: percent(100.0),
                                     ..default()
                                 },
-                                BackgroundColor(Color::srgb(0.35, 0.9, 0.6)),
+                                BackgroundColor(MUTED),
                                 HullFill,
                             ));
                         });
-                        top.spawn((label("", 15.0, Color::srgb(0.85, 0.9, 0.95)), HullText));
+                        top.spawn((label("", 14.0, MUTED), HullText));
                         top.spawn((
                             Node {
                                 width: px(240.0),
@@ -164,7 +171,7 @@ fn setup_hud(mut commands: Commands) {
                                 margin: UiRect::vertical(px(2.0)),
                                 ..default()
                             },
-                            BackgroundColor(Color::srgba(0.05, 0.09, 0.14, 0.9)),
+                            BackgroundColor(BAR_BACK),
                         ))
                         .with_children(|bar| {
                             bar.spawn((
@@ -173,13 +180,13 @@ fn setup_hud(mut commands: Commands) {
                                     height: percent(100.0),
                                     ..default()
                                 },
-                                BackgroundColor(Color::srgb(0.4, 0.62, 1.0)),
+                                BackgroundColor(MUTED_DIM),
                                 ShieldFill,
                             ));
                         });
-                        top.spawn((label("", 13.0, Color::srgb(0.6, 0.78, 1.0)), ShieldText));
-                        top.spawn((label("", 12.0, Color::srgb(0.7, 0.85, 0.45)), EnergyText));
-                        top.spawn((label("", 13.0, Color::srgb(0.55, 0.65, 0.75)), SystemsText));
+                        top.spawn((label("", 13.0, MUTED_DIM), ShieldText));
+                        top.spawn((label("", 12.0, MUTED_DIM), EnergyText));
+                        top.spawn((label("", 13.0, MUTED_DIM), SystemsText));
                     });
                 top_row
                     .spawn((
@@ -208,7 +215,7 @@ fn setup_hud(mut commands: Commands) {
             ))
             .with_children(|bottom| {
                 panels::spawn_own_panel(bottom);
-                bottom.spawn(label("F1 controls", 12.0, Color::srgb(0.35, 0.45, 0.55)));
+                bottom.spawn(label("F1 controls", 12.0, MUTED_DIM.with_alpha(0.4)));
                 feed::spawn_feed(bottom);
             });
 
@@ -331,6 +338,7 @@ fn update_hud(
     >,
     mut texts: Query<(
         &mut Text,
+        &mut TextColor,
         Option<&HudTitle>,
         Option<&SpeedText>,
         Option<&HullText>,
@@ -359,62 +367,90 @@ fn update_hud(
         })
         .map_or("Combat", |scenario| scenario.name.as_str());
 
-    for (mut text, title, speed, hull_text, shield_text, energy_text, systems_text) in &mut texts {
-        if title.is_some() {
-            text.0 = format!("{} - {}", scenario.to_uppercase(), info.name);
+    let shield_down = health
+        .shield
+        .as_ref()
+        .is_some_and(|shield| shield.present() && shield.status == ShieldStatus::Overloaded);
+    for (mut text, mut color, title, speed, hull_text, shield_text, energy_text, systems_text) in
+        &mut texts
+    {
+        let (line, tint) = if title.is_some() {
+            (
+                format!("{} - {}", scenario.to_uppercase(), info.name),
+                MUTED,
+            )
         } else if speed.is_some() {
-            text.0 = format!(
-                "{} | {:.0} u/s | STAB {}",
-                info.class,
-                body.state.speed(),
-                if assist.0 { "ON" } else { "OFF" }
-            );
-        } else if hull_text.is_some() {
-            text.0 = format!(
-                "STRUCTURE {:.0} / {:.0}",
-                health.structure.current, health.structure.max
-            );
-        } else if shield_text.is_some() {
-            text.0 = shield_label(health.shield.as_ref());
-        } else if energy_text.is_some() {
-            text.0 = match energy {
-                Some(energy) if energy.metered => format!(
-                    "ENERGY {:.0} / {:.0} (+{:.1}/s){}",
-                    energy.stored,
-                    energy.capacity,
-                    energy.output,
-                    if energy.brownout { "  BROWNOUT" } else { "" }
+            (
+                format!(
+                    "{} | {:.0} u/s | STAB {}",
+                    info.class,
+                    body.state.speed(),
+                    if assist.0 { "ON" } else { "OFF" }
                 ),
-                Some(_) => "ENERGY FREE".to_owned(),
-                None => String::new(),
-            };
+                MUTED_DIM,
+            )
+        } else if hull_text.is_some() {
+            (
+                format!(
+                    "STRUCTURE {:.0} / {:.0}",
+                    health.structure.current, health.structure.max
+                ),
+                MUTED,
+            )
+        } else if shield_text.is_some() {
+            (
+                shield_label(health.shield.as_ref()),
+                if shield_down { ACCENT } else { MUTED_DIM },
+            )
+        } else if energy_text.is_some() {
+            match energy {
+                Some(energy) if energy.metered => (
+                    format!(
+                        "ENERGY {:.0} / {:.0} (+{:.1}/s){}",
+                        energy.stored,
+                        energy.capacity,
+                        energy.output,
+                        if energy.brownout { "  BROWNOUT" } else { "" }
+                    ),
+                    if energy.brownout { ACCENT } else { MUTED_DIM },
+                ),
+                Some(_) => ("ENERGY FREE".to_owned(), MUTED_DIM),
+                None => (String::new(), MUTED_DIM),
+            }
         } else if systems_text.is_some() {
             let current: f32 = systems.modules.iter().map(|module| module.health).sum();
             let max: f32 = systems.modules.iter().map(|module| module.max_health).sum();
-            text.0 = format!(
-                "SYS {}/{} ({:.0}%){}",
-                systems.operational(),
-                systems.total(),
-                if max > 0.0 {
-                    100.0 * current / max
+            (
+                format!(
+                    "SYS {}/{} ({:.0}%){}",
+                    systems.operational(),
+                    systems.total(),
+                    if max > 0.0 {
+                        100.0 * current / max
+                    } else {
+                        0.0
+                    },
+                    systems_status(systems)
+                ),
+                if systems.operational() < systems.total() {
+                    ACCENT
                 } else {
-                    0.0
+                    MUTED_DIM
                 },
-                systems_status(systems)
-            );
+            )
+        } else {
+            continue;
+        };
+        if text.0 != line {
+            text.0 = line;
         }
+        color.0 = tint;
     }
 
     let fraction = health.structure.fraction();
     if let Ok((mut node, mut color)) = fills.p0().single_mut() {
         node.width = percent(fraction * 100.0);
-        let tint = if fraction > 0.6 {
-            Color::srgb(0.35, 0.9, 0.6)
-        } else if fraction > 0.25 {
-            Color::srgb(0.95, 0.75, 0.3)
-        } else {
-            Color::srgb(0.95, 0.3, 0.3)
-        };
+        let tint = if fraction > 0.25 { MUTED } else { ACCENT };
         if color.0 != tint {
             color.0 = tint;
         }
@@ -430,10 +466,11 @@ fn update_hud(
     if let Ok((mut node, mut color)) = fills.p1().single_mut() {
         node.width = percent(shield_fraction * 100.0);
         let tint = match health.shield.as_ref().map(|shield| shield.status) {
-            Some(ShieldStatus::ManuallyDisabled) => Color::srgb(0.45, 0.45, 0.55),
-            Some(ShieldStatus::Overloaded) => Color::srgb(0.9, 0.35, 0.35),
-            Some(ShieldStatus::ChargingUp) => Color::srgb(0.65, 0.8, 1.0),
-            _ => Color::srgb(0.4, 0.62, 1.0),
+            Some(ShieldStatus::Overloaded) => ACCENT.with_alpha(0.6),
+            Some(ShieldStatus::ManuallyDisabled | ShieldStatus::ChargingUp) => {
+                MUTED_DIM.with_alpha(0.35)
+            }
+            _ => MUTED_DIM,
         };
         if color.0 != tint {
             color.0 = tint;
@@ -467,12 +504,14 @@ fn shield_label(shield: Option<&ShieldState>) -> String {
     }
 }
 
-/// Offline, repairing and disrupted systems, each as ` | LABEL: names`.
+/// Offline and disrupted system counts and the module under repair, each as
+/// ` | ...`. Names of offline modules are left to the weapon panel, the
+/// schematic and the feed, so the line stays short on large ships.
 fn systems_status(systems: &ShipSystems) -> String {
     let mut message = String::new();
-    let offline = systems.offline_names();
-    if !offline.is_empty() {
-        let _ = write!(message, " | OFFLINE: {}", offline.join(", "));
+    let offline = systems.total() - systems.operational();
+    if offline > 0 {
+        let _ = write!(message, " | {offline} OFFLINE");
     }
     if let Some(module) = systems
         .repair_target
@@ -480,9 +519,9 @@ fn systems_status(systems: &ShipSystems) -> String {
     {
         let _ = write!(message, " | REPAIRING: {}", module.module.name);
     }
-    let disrupted = systems.disrupted_names();
-    if !disrupted.is_empty() {
-        let _ = write!(message, " | DISRUPTED: {}", disrupted.join(", "));
+    let disrupted = systems.disrupted_names().len();
+    if disrupted > 0 {
+        let _ = write!(message, " | {disrupted} DISRUPTED");
     }
     message
 }

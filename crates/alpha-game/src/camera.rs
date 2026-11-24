@@ -12,12 +12,16 @@ use bevy::window::PrimaryWindow;
 use crate::arena::Arena;
 use crate::fleet::Tactical;
 use crate::flight::PilotInput;
-use crate::ship::{PlayerShip, ShipBody};
+use crate::ship::{PlayerShip, ShipBody, ShipInfo};
 use crate::state::AppState;
 
 /// World units per pixel at rest. Bigger ships read better with a tighter
 /// camera; tactical view zooms out to the arena.
 const BASE_SCALE: f32 = 0.72;
+/// Hull length `BASE_SCALE` is tuned for. Longer hulls pull the camera back,
+/// a little less than proportionally so big ships still look big.
+const REFERENCE_LENGTH: f32 = 56.0;
+const LENGTH_EXPONENT: f32 = 0.7;
 /// Speed at which the camera reaches its maximum zoom-out.
 const REFERENCE_SPEED: f32 = 320.0;
 /// Player zoom range, as a multiple of the chase camera's scale.
@@ -91,7 +95,7 @@ pub(crate) fn follow_camera(
     tactical: Res<Tactical>,
     zoom: Res<CameraZoom>,
     arena: Option<Res<Arena>>,
-    player: Query<(&Transform, &ShipBody), (With<PlayerShip>, Without<Camera2d>)>,
+    player: Query<(&Transform, &ShipBody, &ShipInfo), (With<PlayerShip>, Without<Camera2d>)>,
     mut camera: Query<(&mut Transform, &mut Projection), (With<Camera2d>, Without<PlayerShip>)>,
 ) {
     let Ok((mut camera_transform, mut projection)) = camera.single_mut() else {
@@ -110,7 +114,7 @@ pub(crate) fn follow_camera(
         let fit = (half.x * 2.0 / width.max(1.0)).max(half.y * 2.0 / height.max(1.0));
         (Vec2::ZERO, (fit * 1.12).max(0.2), 9.0, 9.0)
     } else {
-        let Ok((player_transform, body)) = player.single() else {
+        let Ok((player_transform, body, info)) = player.single() else {
             return;
         };
         let position = player_transform.translation.truncate();
@@ -122,7 +126,12 @@ pub(crate) fn follow_camera(
         let speed = (body.state.speed() / REFERENCE_SPEED).clamp(0.0, 1.0);
         (
             position + body.state.vel * 0.3 + aim_offset,
-            BASE_SCALE * (1.0 + 0.16 * speed) * zoom.0,
+            BASE_SCALE
+                * (info.length / REFERENCE_LENGTH)
+                    .max(1.0)
+                    .powf(LENGTH_EXPONENT)
+                * (1.0 + 0.16 * speed)
+                * zoom.0,
             7.0,
             3.0,
         )

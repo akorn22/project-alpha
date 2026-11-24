@@ -20,9 +20,9 @@ const ROWS: usize = 7;
 const HOLD: f32 = 8.0;
 const FADE: f32 = 2.0;
 
-const BAD: Color = Color::srgb(1.0, 0.5, 0.35);
-const GOOD: Color = Color::srgb(0.5, 0.95, 0.55);
-const NEUTRAL: Color = Color::srgb(0.6, 0.78, 0.92);
+const BAD: Color = super::ACCENT;
+const GOOD: Color = super::MUTED;
+const NEUTRAL: Color = super::MUTED_DIM;
 
 #[derive(Resource, Default)]
 pub(super) struct CombatFeed {

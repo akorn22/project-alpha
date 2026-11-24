@@ -3,10 +3,8 @@
 //!
 //! Schematics are drawn with gizmos in world space, placed over an empty UI
 //! slot, because UI is drawn on top of the world and cannot draw polygons.
-//! The target panel is muted: one grey and one accent for losses, so it does
-//! not pull the eye away from the fight.
+//! Both use the muted HUD palette: grey, and one accent for losses.
 
-use alpha_content::defs::MountKind;
 use alpha_sim::damage::ArmorRegion;
 use alpha_sim::shield::{ShieldState, ShieldStatus};
 use bevy::math::Isometry2d;
@@ -14,11 +12,10 @@ use bevy::prelude::*;
 use bevy::ui::UiGlobalTransform;
 use bevy::window::PrimaryWindow;
 
-use super::label;
+use super::{ACCENT, MUTED, MUTED_DIM, label};
 use crate::fleet::Tactical;
 use crate::ship::{
-    Health, PlayerShip, SelectedTarget, ShipBody, ShipInfo, ShipSystems, group_color,
-    priority_label,
+    Health, PlayerShip, SelectedTarget, ShipBody, ShipInfo, ShipSystems, priority_label,
 };
 
 const WEAPON_ROWS: usize = 16;
@@ -31,17 +28,6 @@ const TARGET_GAP: f32 = 8.0;
 const TARGET_OFFSET: f32 = 22.0;
 /// Keeps the panel this far from the window edges.
 const SCREEN_MARGIN: f32 = 8.0;
-
-const DIM: Color = Color::srgb(0.45, 0.55, 0.65);
-const READY: Color = Color::srgb(0.75, 0.88, 0.95);
-const WARN: Color = Color::srgb(0.95, 0.78, 0.35);
-const ALERT: Color = Color::srgb(1.0, 0.4, 0.35);
-const DISRUPT: Color = Color::srgb(0.5, 0.7, 1.0);
-
-/// The target panel's palette.
-const MUTED: Color = Color::srgba(0.74, 0.79, 0.84, 0.85);
-const MUTED_DIM: Color = Color::srgba(0.55, 0.6, 0.66, 0.6);
-const ACCENT: Color = Color::srgba(0.86, 0.64, 0.42, 0.85);
 
 #[derive(Component)]
 pub(super) struct WeaponRow(usize);
@@ -68,7 +54,7 @@ pub(super) struct TargetHullFill;
 #[derive(Resource, Default)]
 pub(super) struct TargetAnchor(Option<Vec2>);
 
-fn schematic_slot(size: f32, border: Color) -> (Node, BorderColor) {
+fn schematic_slot(size: f32) -> (Node, BorderColor) {
     (
         Node {
             width: px(size),
@@ -76,7 +62,7 @@ fn schematic_slot(size: f32, border: Color) -> (Node, BorderColor) {
             border: UiRect::all(px(1.0)),
             ..default()
         },
-        BorderColor::all(border),
+        BorderColor::all(MUTED_DIM.with_alpha(0.2)),
     )
 }
 
@@ -89,10 +75,7 @@ pub(super) fn spawn_own_panel(parent: &mut ChildSpawnerCommands) {
             ..default()
         })
         .with_children(|panel| {
-            panel.spawn((
-                schematic_slot(OWN_SCHEMATIC, Color::srgba(0.25, 0.45, 0.7, 0.35)),
-                OwnSchematic,
-            ));
+            panel.spawn((schematic_slot(OWN_SCHEMATIC), OwnSchematic));
             panel
                 .spawn((
                     Node {
@@ -101,11 +84,11 @@ pub(super) fn spawn_own_panel(parent: &mut ChildSpawnerCommands) {
                         row_gap: px(1.0),
                         ..default()
                     },
-                    BackgroundColor(Color::srgba(0.02, 0.04, 0.08, 0.6)),
+                    BackgroundColor(Color::srgba(0.02, 0.03, 0.05, 0.45)),
                 ))
                 .with_children(|rows| {
                     for index in 0..WEAPON_ROWS {
-                        rows.spawn((label("", 12.0, READY), WeaponRow(index)));
+                        rows.spawn((label("", 12.0, MUTED_DIM), WeaponRow(index)));
                     }
                 });
         });
@@ -127,10 +110,7 @@ pub(super) fn spawn_target_panel(parent: &mut ChildSpawnerCommands) {
             TargetPanel,
         ))
         .with_children(|panel| {
-            panel.spawn((
-                schematic_slot(TARGET_SCHEMATIC, MUTED_DIM.with_alpha(0.2)),
-                TargetSchematic,
-            ));
+            panel.spawn((schematic_slot(TARGET_SCHEMATIC), TargetSchematic));
             panel
                 .spawn((
                     Node {
@@ -179,16 +159,13 @@ pub(super) fn spawn_target_panel(parent: &mut ChildSpawnerCommands) {
 /// Status text and colour of one weapon.
 fn weapon_status(module: &crate::ship::ModuleRuntime) -> (String, Color) {
     let Some(weapon) = &module.weapon else {
-        return (String::new(), DIM);
+        return (String::new(), MUTED_DIM);
     };
     if !module.operational {
-        return ("OFFLINE".to_owned(), ALERT);
+        return ("OFFLINE".to_owned(), ACCENT);
     }
     if module.disrupted > 0.0 {
-        return (
-            format!("DISRUPTED {:.0}s", module.disrupted.ceil()),
-            DISRUPT,
-        );
+        return (format!("DISRUPTED {:.0}s", module.disrupted.ceil()), MUTED);
     }
     let ammo = weapon.spec.ammo.map(|ammo| {
         let reloads = weapon.state.reloads_left();
@@ -205,11 +182,11 @@ fn weapon_status(module: &crate::ship::ModuleRuntime) -> (String, Color) {
                 weapon.state.reload_remaining(),
                 ammo.unwrap_or_default()
             ),
-            WARN,
+            MUTED,
         );
     }
     if weapon.spec.ammo.is_some() && weapon.state.rounds() == 0 {
-        return ("EMPTY".to_owned(), ALERT);
+        return ("EMPTY".to_owned(), ACCENT);
     }
     let cadence = if weapon.state.ready() {
         "READY".to_owned()
@@ -217,8 +194,8 @@ fn weapon_status(module: &crate::ship::ModuleRuntime) -> (String, Color) {
         format!("{:.1}s", weapon.state.cooldown())
     };
     match ammo {
-        Some(ammo) => (format!("{cadence}  {ammo}"), READY),
-        None => (cadence, READY),
+        Some(ammo) => (format!("{cadence}  {ammo}"), MUTED_DIM),
+        None => (cadence, MUTED_DIM),
     }
 }
 
@@ -253,11 +230,7 @@ fn weapon_lines(systems: &ShipSystems) -> Vec<(String, Color)> {
                 systems.group_priorities[usize::from(group - 1)],
             ));
         }
-        let color = if selected {
-            group_color(group)
-        } else {
-            group_color(group).with_alpha(0.55)
-        };
+        let color = if selected { MUTED } else { MUTED_DIM };
         lines.push((header, color));
         for module in weapons {
             let (status, color) = weapon_status(module);
@@ -265,7 +238,7 @@ fn weapon_lines(systems: &ShipSystems) -> Vec<(String, Color)> {
         }
     }
     if lines.is_empty() {
-        lines.push(("NO WEAPONS".to_owned(), DIM));
+        lines.push(("NO WEAPONS".to_owned(), MUTED_DIM));
     }
     lines
 }
@@ -472,45 +445,6 @@ fn armour_fraction(regions: &[ArmorRegion]) -> f32 {
     regions.iter().map(|region| region.health).sum::<f32>() / max
 }
 
-/// Green at full health, through yellow, to red when gone.
-fn health_color(fraction: f32) -> Color {
-    let fraction = fraction.clamp(0.0, 1.0);
-    let full = Vec3::new(0.35, 0.9, 0.6);
-    let half = Vec3::new(0.95, 0.8, 0.3);
-    let empty = Vec3::new(0.95, 0.3, 0.3);
-    let rgb = if fraction > 0.5 {
-        half.lerp(full, (fraction - 0.5) * 2.0)
-    } else {
-        empty.lerp(half, fraction * 2.0)
-    };
-    Color::srgb(rgb.x, rgb.y, rgb.z)
-}
-
-fn module_color(module: &crate::ship::ModuleRuntime) -> Color {
-    if !module.operational {
-        ALERT
-    } else if module.disrupted > 0.0 {
-        DISRUPT
-    } else if module.health < module.max_health {
-        WARN
-    } else {
-        match module.mount.kind {
-            MountKind::Weapon => Color::srgb(0.95, 0.62, 0.3),
-            MountKind::Engine => Color::srgb(0.35, 0.75, 0.95),
-            _ => Color::srgb(0.6, 0.7, 0.78),
-        }
-    }
-}
-
-fn shield_color(shield: &ShieldState) -> Color {
-    match shield.status {
-        ShieldStatus::Up => Color::srgba(0.45, 0.68, 1.0, 0.8),
-        ShieldStatus::ChargingUp => Color::srgba(0.7, 0.85, 1.0, 0.6),
-        ShieldStatus::Overloaded => Color::srgba(1.0, 0.4, 0.35, 0.7),
-        ShieldStatus::ManuallyDisabled => Color::srgba(0.5, 0.5, 0.6, 0.5),
-    }
-}
-
 /// Centre and size of a UI slot in world space, or `None` when it is hidden.
 fn slot_in_world(
     node: &ComputedNode,
@@ -527,59 +461,28 @@ fn slot_in_world(
     Some((screen_to_world(screen, window, camera, scale), size * scale))
 }
 
-/// Schematic colours: the full palette for the own ship, or grey plus one
-/// accent for losses for the target.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Style {
-    Full,
-    Muted,
-}
-
-impl Style {
-    fn hull(self) -> Color {
-        match self {
-            Style::Full => Color::srgba(0.55, 0.65, 0.75, 0.6),
-            Style::Muted => MUTED_DIM.with_alpha(0.35),
-        }
-    }
-
-    fn region(self, region: &ArmorRegion) -> Color {
-        match (self, region.stripped) {
-            (Style::Full, true) => Color::srgba(0.6, 0.15, 0.15, 0.8),
-            (Style::Full, false) => health_color(region.fraction()),
-            (Style::Muted, true) => ACCENT.with_alpha(0.55),
-            (Style::Muted, false) => MUTED.with_alpha(0.2 + 0.6 * region.fraction()),
-        }
-    }
-
-    fn module(self, module: &crate::ship::ModuleRuntime) -> Color {
-        match self {
-            Style::Full => module_color(module),
-            Style::Muted if !module.operational => ACCENT,
-            Style::Muted if module.disrupted > 0.0 || module.health < module.max_health => MUTED,
-            Style::Muted => MUTED_DIM,
-        }
-    }
-
-    fn shield(self, shield: &ShieldState) -> Color {
-        match (self, shield.status) {
-            (Style::Full, _) => shield_color(shield),
-            (Style::Muted, ShieldStatus::Overloaded) => ACCENT.with_alpha(0.5),
-            (Style::Muted, _) => MUTED.with_alpha(0.5),
-        }
-    }
-
-    fn structure(self, fraction: f32) -> Color {
-        match self {
-            Style::Full => health_color(fraction),
-            Style::Muted => MUTED,
-        }
+fn region_color(region: &ArmorRegion) -> Color {
+    if region.stripped {
+        ACCENT.with_alpha(0.55)
+    } else {
+        MUTED.with_alpha(0.2 + 0.6 * region.fraction())
     }
 }
 
-/// One ship, nose up, fitted into a box: hull outline, armour regions coloured
-/// by health, modules coloured by state, the shield as a ring whose length is
-/// its charge, and a circle on the module the crew is repairing.
+fn module_color(module: &crate::ship::ModuleRuntime) -> Color {
+    if !module.operational {
+        ACCENT
+    } else if module.disrupted > 0.0 || module.health < module.max_health {
+        MUTED
+    } else {
+        MUTED_DIM
+    }
+}
+
+/// One ship, nose up, fitted into a box: hull outline, armour regions that
+/// fade with health, damaged modules brighter and offline ones in the accent,
+/// the shield as a ring whose length is its charge, and a circle on the module
+/// the crew is repairing.
 #[allow(
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
@@ -594,7 +497,6 @@ fn draw_schematic(
     info: &ShipInfo,
     health: &Health,
     systems: &ShipSystems,
-    style: Style,
 ) {
     let length = info.length.max(1.0);
     let hull = [
@@ -614,14 +516,14 @@ fn draw_schematic(
         hull.iter()
             .chain(std::iter::once(&hull[0]))
             .map(|point| map(*point)),
-        style.hull(),
+        MUTED_DIM.with_alpha(0.35),
     );
 
     for region in &health.armor {
         if region.polygon.len() < 3 {
             continue;
         }
-        let color = style.region(region);
+        let color = region_color(region);
         let centroid = region.polygon.iter().copied().sum::<Vec2>() / region.polygon.len() as f32;
         for inset in [1.0, 0.8] {
             let outline = region
@@ -638,16 +540,20 @@ fn draw_schematic(
         gizmos.rect_2d(
             Isometry2d::from_translation(at),
             Vec2::splat(5.0 * pixel),
-            style.module(module),
+            module_color(module),
         );
         if systems.repair_target == Some(index) {
-            gizmos.circle_2d(at, 6.0 * pixel, style.structure(1.0).with_alpha(0.8));
+            gizmos.circle_2d(at, 6.0 * pixel, MUTED.with_alpha(0.8));
         }
     }
 
     if let Some(shield) = health.shield.as_ref().filter(|shield| shield.present()) {
         let radius = size.min_element() * 0.47;
-        let color = style.shield(shield);
+        let color = if shield.status == ShieldStatus::Overloaded {
+            ACCENT.with_alpha(0.5)
+        } else {
+            MUTED.with_alpha(0.5)
+        };
         gizmos.circle_2d(center, radius, color.with_alpha(0.12));
         let sweep = shield.fraction() * std::f32::consts::TAU;
         let steps = ((sweep / 0.08).ceil() as usize).max(1);
@@ -670,7 +576,7 @@ fn draw_schematic(
     gizmos.line_2d(
         Vec2::new(bar_left, bar_y),
         Vec2::new(bar_left + bar_width * structure, bar_y),
-        style.structure(structure),
+        if structure > 0.25 { MUTED } else { ACCENT },
     );
 }
 
@@ -700,32 +606,14 @@ pub(super) fn draw_schematics(
     if let Ok((node, ui)) = own_slot.single()
         && let Some((center, size)) = slot_in_world(node, ui, window, camera, pixel)
     {
-        draw_schematic(
-            &mut gizmos,
-            center,
-            size,
-            pixel,
-            info,
-            health,
-            systems,
-            Style::Full,
-        );
+        draw_schematic(&mut gizmos, center, size, pixel, info, health, systems);
     }
     if let Some((info, health, systems)) = selected.entity.and_then(|entity| ships.get(entity).ok())
         && let Some(screen) = anchor.0
     {
         let center = screen_to_world(screen, window, camera, pixel);
         let size = Vec2::splat(TARGET_SCHEMATIC * pixel);
-        draw_schematic(
-            &mut gizmos,
-            center,
-            size,
-            pixel,
-            info,
-            health,
-            systems,
-            Style::Muted,
-        );
+        draw_schematic(&mut gizmos, center, size, pixel, info, health, systems);
     }
 }
 
@@ -803,11 +691,5 @@ mod tests {
             pinned,
             Vec2::new(SCREEN_MARGIN, 720.0 - 100.0 - SCREEN_MARGIN)
         );
-    }
-
-    #[test]
-    fn health_colour_runs_from_green_to_red() {
-        assert_eq!(health_color(1.0), Color::srgb(0.35, 0.9, 0.6));
-        assert_eq!(health_color(0.0), Color::srgb(0.95, 0.3, 0.3));
     }
 }
