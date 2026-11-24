@@ -384,18 +384,19 @@ fn fire_weapons(
                 continue;
             }
             let group_bit = 1_u8 << (weapon.group.saturating_sub(1).min(7));
-            let manual = request.manual
-                && (request.alpha_strike
-                    || (request.trigger && request.selected_groups & group_bit != 0));
-            let autofire = request.autofire_groups & group_bit != 0;
-            if !manual && !autofire {
+            // The player's selected groups always track the cursor, firing or
+            // not, and take priority over autofire.
+            let tracking = request.manual && request.selected_groups & group_bit != 0;
+            let manual = request.manual && (request.alpha_strike || (request.trigger && tracking));
+            let autofire = !tracking && request.autofire_groups & group_bit != 0;
+            if !manual && !autofire && !tracking {
                 continue;
             }
             let group_index = usize::from(weapon.group.saturating_sub(1).min(4));
             let mount = module.mount.clone();
             let muzzle = body.state.pos + mount.offset.rotate(Vec2::from_angle(body.state.heading));
             let autofire_target = request.autofire_targets[group_index];
-            let aim = if manual {
+            let aim = if manual || tracking {
                 request.aim
             } else {
                 // Autofire only shoots at its own target, led for this weapon.
@@ -436,6 +437,11 @@ fn fire_weapons(
             weapon.current_angle = wrap_angle(weapon.current_angle + error.clamp(-step, step));
             let fire_angle = wrap_angle(body.state.heading + weapon.current_angle);
             let can_fire = angle_difference(fire_angle, desired_angle).abs() <= 0.05;
+            if !manual && !autofire {
+                // A selected group only tracking the cursor.
+                weapon.beam_timer = 0.0;
+                continue;
+            }
 
             if weapon.spec.projectile.kind == ProjectileKind::Beam {
                 if !can_fire {
@@ -1457,6 +1463,55 @@ mod outcome_tests {
                     .chain(),
             );
         app
+    }
+
+    #[test]
+    fn a_selected_group_tracks_the_cursor_without_firing() {
+        let mut app = combat_app();
+        let mut pd = weapon_module("pd", point_defence_laser(), 1);
+        pd.mount.angle = 0.0;
+        let ship = app
+            .world_mut()
+            .spawn((
+                PlayerShip,
+                ShipBody {
+                    state: alpha_sim::flight::ShipState::default(),
+                    prev: alpha_sim::flight::ShipState::default(),
+                    params: alpha_sim::flight::FlightParams::default(),
+                    hull: crate::ship::tests::square_hull(10.0),
+                    control: alpha_sim::flight::ControlInput::default(),
+                },
+                Team::Player,
+                ShipSystems {
+                    modules: vec![pd],
+                    selected_groups: 0b01,
+                    ..ShipSystems::default()
+                },
+                SelectedTarget { entity: None },
+                FireRequest {
+                    aim: Some(Vec2::new(0.0, 100.0)),
+                    manual: true,
+                    selected_groups: 0b01,
+                    ..FireRequest::default()
+                },
+            ))
+            .id();
+
+        for _ in 0..60 {
+            app.update();
+        }
+        let systems = app.world().get::<ShipSystems>(ship).unwrap();
+        let weapon = systems.modules[0].weapon.as_ref().unwrap();
+        assert!(
+            (weapon.current_angle - std::f32::consts::FRAC_PI_2).abs() < 1e-3,
+            "the turret should point at the cursor, got {}",
+            weapon.current_angle
+        );
+        assert_eq!(
+            weapon.state.rounds(),
+            u32::MAX,
+            "tracking alone must not fire"
+        );
     }
 
     #[test]
