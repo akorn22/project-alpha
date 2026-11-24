@@ -320,16 +320,24 @@ pub struct RigidBody {
     pub inertia: f32,
 }
 
+/// What a resolved contact did.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ContactResponse {
+    /// Closing speed at the contact point; 0 if already moving apart.
+    pub closing_speed: f32,
+    /// Magnitude of the impulse applied to each body (equal and opposite).
+    pub impulse: f32,
+}
+
 /// Separate two bodies along the contact normal (weighted by inverse mass) and
 /// apply a restitution impulse at the contact point, including its spin.
-/// `restitution` 0 is a dead stop, 1 is perfectly elastic. Returns the closing
-/// speed at the contact point, 0 if they were already moving apart.
+/// `restitution` 0 is a dead stop, 1 is perfectly elastic.
 pub fn resolve_contact(
     a: &mut RigidBody,
     b: &mut RigidBody,
     contact: &Contact,
     restitution: f32,
-) -> f32 {
+) -> ContactResponse {
     let inv_mass_a = 1.0 / a.mass.max(f32::EPSILON);
     let inv_mass_b = 1.0 / b.mass.max(f32::EPSILON);
     let inv_inertia_a = 1.0 / a.inertia.max(f32::EPSILON);
@@ -346,7 +354,7 @@ pub fn resolve_contact(
     let point_vel_b = b.vel + arm_b.perp() * b.angular_vel;
     let approach = (point_vel_b - point_vel_a).dot(normal);
     if approach >= 0.0 {
-        return 0.0;
+        return ContactResponse::default();
     }
 
     let turn_a = arm_a.perp_dot(normal);
@@ -359,7 +367,10 @@ pub fn resolve_contact(
     a.angular_vel -= arm_a.perp_dot(impulse) * inv_inertia_a;
     b.vel += impulse * inv_mass_b;
     b.angular_vel += arm_b.perp_dot(impulse) * inv_inertia_b;
-    -approach
+    ContactResponse {
+        closing_speed: -approach,
+        impulse: magnitude,
+    }
 }
 
 #[cfg(test)]
@@ -498,8 +509,10 @@ mod tests {
         let mut a = body(Vec2::ZERO, Vec2::new(100.0, 0.0), 10.0);
         let mut b = body(Vec2::new(8.0, 0.0), Vec2::new(-100.0, 0.0), 10.0);
         let contact = hull_contact(a.pos, 0.0, &shape, b.pos, 0.0, &shape).unwrap();
-        let closing = resolve_contact(&mut a, &mut b, &contact, 0.5);
-        assert!((closing - 200.0).abs() < 1e-3);
+        let response = resolve_contact(&mut a, &mut b, &contact, 0.5);
+        assert!((response.closing_speed - 200.0).abs() < 1e-3);
+        // Equal masses, head on: (1 + e) · closing / (1/m + 1/m).
+        assert!((response.impulse - 1.5 * 200.0 / 0.2).abs() < 1e-2);
         assert!((b.pos.x - a.pos.x - 10.0).abs() < 1e-4, "separated");
         assert!(a.vel.x < 0.0 && b.vel.x > 0.0, "bounced");
         assert!(a.angular_vel.abs() < 1e-5 && b.angular_vel.abs() < 1e-5);

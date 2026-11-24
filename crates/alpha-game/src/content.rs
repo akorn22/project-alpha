@@ -27,8 +27,14 @@ impl Plugin for ContentPlugin {
 pub struct CombatRules {
     pub damage: DamageRules,
     pub impulse_gain: f32,
-    /// Largest change in angular speed one impact may cause, in rad/s.
+    /// Largest change in speed one hit may cause, in u/s.
+    pub max_hit_delta_v: f32,
+    /// Largest change in angular speed one hit or collision may cause, in rad/s.
     pub max_hit_spin: f32,
+    /// Collision damage per unit of impulse above `collision_min_impulse`.
+    pub collision_damage_scale: f32,
+    /// Collision impulse below which ships only bump.
+    pub collision_min_impulse: f32,
     pub beam_pulse_interval: f32,
     pub shield_disruption_count: u32,
     pub shield_disruption_time: f32,
@@ -41,7 +47,10 @@ impl Default for CombatRules {
         Self {
             damage: DamageRules::default(),
             impulse_gain: 1.0,
+            max_hit_delta_v: 60.0,
             max_hit_spin: 2.0,
+            collision_damage_scale: 0.013,
+            collision_min_impulse: 1550.0,
             beam_pulse_interval: 0.1,
             shield_disruption_count: 2,
             shield_disruption_time: 3.0,
@@ -91,7 +100,10 @@ fn combat_rules(db: &ContentDb) -> CombatRules {
                 ion: damage_profile(&table.ion),
             },
             impulse_gain: combat.impulse_gain,
+            max_hit_delta_v: combat.max_hit_delta_v,
             max_hit_spin: combat.max_hit_spin,
+            collision_damage_scale: combat.collision_damage_scale,
+            collision_min_impulse: combat.collision_min_impulse,
             beam_pulse_interval: combat.beam_pulse_interval,
             shield_disruption_count: combat.shield_disruption_count,
             shield_disruption_time: combat.shield_disruption_time,

@@ -297,9 +297,19 @@ used, so a mod overrides `base.combat.default` by reusing that ID.
 )
 ```
 
-Omitted fields keep the code defaults. The tuning constants for impulse,
-collision damage and beam pulse interval are also fields on this definition;
-they will be wired into their respective systems as those milestones land.
+Omitted fields keep the code defaults. The other fields, with their defaults:
+
+| Field | Default | Effect |
+|---|---|---|
+| `impulse_gain` | 1.0 | scales the shove projectiles give |
+| `max_hit_delta_v` | 60 | largest change in speed one hit may cause (u/s) |
+| `max_hit_spin` | 2.0 | largest change in angular speed one hit or ship collision may cause (rad/s) |
+| `beam_pulse_interval` | 0.1 | seconds between beam damage pulses |
+| `shield_chargeup_time` | 0.5 | seconds from switching a shield on until it absorbs |
+| `shield_disruption_count` / `shield_disruption_time` | 2 / 3.0 | systems disrupted by a shield collapse, and for how long |
+| `module_repair_rate` | 0.05 | share of a module's max health the crew repairs per second |
+| `module_online_fraction` | 0.5 | share of max health at which a disabled module comes back online |
+| `collision_damage_scale` / `collision_min_impulse` | 0.013 / 1550 | collision damage per unit of impulse above the minimum; both ships take it at the contact point. Two Kestrels meeting head on start taking damage at about 40 u/s closing speed; heavier ships hit harder |
 
 ### Module
 
@@ -317,8 +327,8 @@ they will be wired into their respective systems as those milestones land.
 ```
 
 Every fitted module is an independent system with its own health. Projectile
-hits damage the module nearest the impact; at zero health it becomes
-**disabled/destroyed**:
+hits damage the module nearest the impact; at zero health it is **disabled**
+until the crew repairs it:
 
 * weapon modules stop firing,
 * engine modules stop producing thrust (their thruster is disabled),

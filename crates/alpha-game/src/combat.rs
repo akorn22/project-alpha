@@ -935,7 +935,12 @@ fn apply_impacts(
             &rules.damage,
         );
         if impact.impulse.length_squared() > f32::EPSILON {
-            body.apply_impulse(local_impact, impact.impulse);
+            body.apply_impulse(
+                local_impact,
+                impact.impulse,
+                rules.max_hit_delta_v,
+                rules.max_hit_spin,
+            );
         }
 
         if result.structure_damage > 0.0

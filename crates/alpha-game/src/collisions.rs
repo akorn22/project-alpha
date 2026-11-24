@@ -1,10 +1,12 @@
 //! Ship-vs-ship collision: hulls overlap where their armour regions do. The
 //! ships are separated, bounced with an impulse at the contact point (so an
 //! off-centre impact spins them), and both hulls and a nearby module take
-//! damage. High closing speeds are meant to hurt; the AI gets a matching
+//! damage that grows with the impact's impulse (`collision_damage_scale` per
+//! unit above `collision_min_impulse`), so heavy ships and high closing speeds
+//! hurt. Ramming is meant to be dangerous; the AI gets a matching
 //! avoidance nudge in `flight::apply_ai_input`.
 
-use alpha_sim::collision::{HullShape, RigidBody, hull_contact, resolve_contact};
+use alpha_sim::collision::{ContactResponse, HullShape, RigidBody, hull_contact, resolve_contact};
 use alpha_sim::damage::DamageType;
 use bevy::ecs::system::ParamSet;
 use bevy::prelude::*;
@@ -14,11 +16,6 @@ use crate::content::CombatRules;
 use crate::ship::{Health, PlayerShip, ShipBody, ShipEnergy, ShipSystems, set_module_online};
 use crate::state::AppState;
 use crate::visuals::{self, FxRng};
-
-/// Closing speed below this is a bump, not damage.
-const DAMAGE_THRESHOLD: f32 = 40.0;
-const DAMAGE_PER_SPEED: f32 = 0.5;
-const MAX_COLLISION_DAMAGE: f32 = 140.0;
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn burst_count(closing: f32) -> usize {
@@ -72,7 +69,7 @@ pub fn ship_collisions(
         .as_ref()
         .map_or_else(CombatRules::default, |rules| **rules);
     let max_spin = rules.max_hit_spin.max(0.0);
-    let mut impacts: Vec<(Entity, Entity, f32, Vec2)> = Vec::new();
+    let mut impacts: Vec<(Entity, Entity, ContactResponse, Vec2)> = Vec::new();
     for i in 0..bodies.len() {
         for j in (i + 1)..bodies.len() {
             let (head, tail) = bodies.split_at_mut(j);
@@ -82,12 +79,12 @@ pub fn ship_collisions(
                 hull_contact(a.pos, *heading_a, hull_a, b.pos, *heading_b, hull_b)
             {
                 let spin = (a.angular_vel, b.angular_vel);
-                let closing = resolve_contact(a, b, &contact, 0.55);
+                let response = resolve_contact(a, b, &contact, 0.55);
                 // Hull inertia is tuned for responsive flight, which would let
                 // one impact spin a ship wildly; cap the spin it adds.
                 a.angular_vel = spin.0 + (a.angular_vel - spin.0).clamp(-max_spin, max_spin);
                 b.angular_vel = spin.1 + (b.angular_vel - spin.1).clamp(-max_spin, max_spin);
-                impacts.push((*entity_a, *entity_b, closing, contact.point));
+                impacts.push((*entity_a, *entity_b, response, contact.point));
             }
         }
     }
@@ -106,11 +103,16 @@ pub fn ship_collisions(
     }
 
     let mut damage: BTreeMap<Entity, (f32, Vec2)> = BTreeMap::new();
-    for (a, b, closing, point) in &impacts {
-        let amount =
-            ((closing - DAMAGE_THRESHOLD).max(0.0) * DAMAGE_PER_SPEED).min(MAX_COLLISION_DAMAGE);
+    for (a, b, response, point) in &impacts {
+        let amount = rules.collision_damage_scale.max(0.0)
+            * (response.impulse - rules.collision_min_impulse).max(0.0);
         if amount > 0.0 {
-            info!(closing = closing, damage = amount, "ship collision");
+            info!(
+                closing = response.closing_speed,
+                impulse = response.impulse,
+                damage = amount,
+                "ship collision"
+            );
             damage
                 .entry(*a)
                 .and_modify(|entry| entry.0 += amount)
@@ -124,7 +126,7 @@ pub fn ship_collisions(
                 &mut fx.0,
                 *point,
                 Color::srgb(1.0, 0.8, 0.45),
-                burst_count(*closing),
+                burst_count(response.closing_speed),
             );
         }
     }
@@ -194,7 +196,7 @@ mod tests {
                 },
                 prev: ShipState::default(),
                 params: FlightParams {
-                    mass: 10.0,
+                    mass: 50.0,
                     ..Default::default()
                 },
                 hull: crate::ship::tests::square_hull(10.0),
@@ -263,5 +265,38 @@ mod tests {
             assert!(spin.abs() > 0.01, "a glancing hit should spin the ship");
             assert!(spin.abs() <= max_spin + 1e-4, "spin {spin} exceeds the cap");
         }
+    }
+
+    /// Collision damage taken by ship `a` when two ships of `mass` meet head
+    /// on at `closing` speed.
+    fn head_on_damage(mass: f32, closing: f32) -> f32 {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<FxRng>()
+            .init_resource::<NextState<AppState>>()
+            .add_systems(Update, ship_collisions);
+        let (mut a_body, a_health, a_systems) =
+            test_ship(Vec2::ZERO, Vec2::new(closing * 0.5, 0.0), 1000.0);
+        let (mut b_body, b_health, b_systems) =
+            test_ship(Vec2::new(19.0, 0.0), Vec2::new(-closing * 0.5, 0.0), 1000.0);
+        a_body.params.mass = mass;
+        b_body.params.mass = mass;
+        let a = app.world_mut().spawn((a_body, a_health, a_systems)).id();
+        app.world_mut().spawn((b_body, b_health, b_systems));
+        app.update();
+        1000.0 - app.world().get::<Health>(a).unwrap().structure.current
+    }
+
+    #[test]
+    fn collision_damage_follows_the_impulse() {
+        assert_eq!(
+            head_on_damage(50.0, 20.0),
+            0.0,
+            "a slow bump does no damage"
+        );
+        let light = head_on_damage(50.0, 200.0);
+        let heavy = head_on_damage(400.0, 200.0);
+        assert!(light > 0.0);
+        assert!(heavy > light * 4.0, "light {light}, heavy {heavy}");
     }
 }

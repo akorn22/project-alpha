@@ -107,13 +107,23 @@ impl ShipBody {
     }
 
     /// Apply a world-space impulse at a hull-local point. Uses the ship's mass
-    /// and inertia, so off-centre hits spin as well as push.
-    pub fn apply_impulse(&mut self, local_point: Vec2, impulse: Vec2) {
+    /// and inertia, so off-centre hits spin as well as push. The change in
+    /// speed is capped at `max_delta_v` and the change in angular speed at
+    /// `max_spin`, so a heavy hit shoves a small ship without launching it.
+    pub fn apply_impulse(
+        &mut self,
+        local_point: Vec2,
+        impulse: Vec2,
+        max_delta_v: f32,
+        max_spin: f32,
+    ) {
         let inverse_mass = 1.0 / self.params.mass.max(f32::EPSILON);
-        self.state.vel += impulse * inverse_mass;
+        self.state.vel += (impulse * inverse_mass).clamp_length_max(max_delta_v.max(0.0));
         let local_impulse = impulse.rotate(Vec2::from_angle(-self.state.heading));
         let inverse_inertia = 1.0 / self.params.inertia.max(f32::EPSILON);
-        self.state.angular_vel += local_point.perp_dot(local_impulse) * inverse_inertia;
+        let spin = local_point.perp_dot(local_impulse) * inverse_inertia;
+        let max_spin = max_spin.max(0.0);
+        self.state.angular_vel += spin.clamp(-max_spin, max_spin);
     }
 }
 
@@ -1163,9 +1173,29 @@ pub(crate) mod tests {
             hull: crate::ship::tests::square_hull(10.0),
             control: ControlInput::default(),
         };
-        body.apply_impulse(Vec2::new(0.0, 10.0), Vec2::new(10.0, 0.0));
+        body.apply_impulse(Vec2::new(0.0, 10.0), Vec2::new(10.0, 0.0), 60.0, 2.0);
         assert!((body.state.vel.x - 1.0).abs() < 1e-5);
         assert!(body.state.angular_vel < 0.0, "off-centre hit should spin");
+    }
+
+    #[test]
+    fn a_heavy_hit_is_capped_in_shove_and_spin() {
+        let mut body = ShipBody {
+            state: ShipState::default(),
+            prev: ShipState::default(),
+            params: FlightParams {
+                mass: 10.0,
+                inertia: 100.0,
+                ..Default::default()
+            },
+            hull: crate::ship::tests::square_hull(10.0),
+            control: ControlInput::default(),
+        };
+        // Uncapped this would be 500 u/s and -500 rad/s.
+        body.apply_impulse(Vec2::new(0.0, 10.0), Vec2::new(5000.0, 0.0), 60.0, 2.0);
+        assert!((body.state.vel.length() - 60.0).abs() < 1e-3);
+        assert!(body.state.vel.x > 0.0, "the shove keeps its direction");
+        assert!((body.state.angular_vel + 2.0).abs() < 1e-5);
     }
 
     #[test]

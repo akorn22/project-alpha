@@ -745,12 +745,17 @@ pub struct CombatDef {
     pub damage_types: DamageTypeTableDef,
     #[serde(default = "default_impulse_gain")]
     pub impulse_gain: f32,
+    /// Largest change in speed a single hit may cause.
     #[serde(default = "default_max_hit_delta_v")]
     pub max_hit_delta_v: f32,
+    /// Largest change in angular speed (rad/s) a single hit or ship collision
+    /// may cause.
     #[serde(default = "default_max_hit_spin")]
     pub max_hit_spin: f32,
+    /// Collision damage per unit of impulse above `collision_min_impulse`.
     #[serde(default = "default_collision_damage_scale")]
     pub collision_damage_scale: f32,
+    /// Collision impulse below which ships only bump.
     #[serde(default = "default_collision_min_impulse")]
     pub collision_min_impulse: f32,
     #[serde(default = "default_beam_pulse_interval")]
@@ -782,11 +787,13 @@ fn default_max_hit_delta_v() -> f32 {
 fn default_max_hit_spin() -> f32 {
     2.0
 }
+// Two Kestrels meeting head on start taking damage at about 40 u/s closing
+// speed and take about 0.5 per u/s above that; heavier ships hit harder.
 fn default_collision_damage_scale() -> f32 {
-    0.5
+    0.013
 }
 fn default_collision_min_impulse() -> f32 {
-    40.0
+    1550.0
 }
 fn default_beam_pulse_interval() -> f32 {
     0.1
