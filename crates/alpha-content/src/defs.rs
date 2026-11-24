@@ -475,10 +475,6 @@ pub struct FuelDef {
     pub fuel_time: f32,
 }
 
-fn default_hardpoint_mounts() -> Vec<MountType> {
-    vec![MountType::Hardpoint]
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WeaponDef {
@@ -491,12 +487,9 @@ pub struct WeaponDef {
     /// Damage family used by armour/shield/module resolution.
     #[serde(default)]
     pub damage_type: DamageType,
-    /// Mount types this weapon can use. Old weapons default to hardpoint-only.
-    #[serde(default = "default_hardpoint_mounts")]
-    pub mounts: Vec<MountType>,
-    /// Turret tracking rate in rad/s. Required when `mounts` contains `turret`.
-    #[serde(default)]
-    pub turn_rate: Option<f32>,
+    /// Tracking rate in rad/s. Every weapon slews within its mount's arc at
+    /// this rate; a hardpoint simply has a much smaller arc than a turret.
+    pub turn_rate: f32,
     /// Projectile/hitscan behaviour. If omitted, the flat speed/lifetime/radius
     /// fields below define a ballistic projectile.
     #[serde(default)]
@@ -522,12 +515,7 @@ pub struct WeaponDef {
     pub projectile_lifetime: f32,
     #[serde(default = "default_radius")]
     pub projectile_radius: f32,
-    /// Legacy flat per-shot energy cost. Prefer the `energy` block; this stays
-    /// as an API-2-compatible alias for `energy.per_shot`.
-    #[serde(default)]
-    pub energy_cost: f32,
-    /// Energy cost block. Omitted means the legacy `energy_cost` is the whole
-    /// per-shot price and beams draw nothing.
+    /// Energy cost block. Omitted means the weapon is free to fire.
     #[serde(default)]
     pub energy: Option<EnergyCostDef>,
 }
@@ -587,8 +575,8 @@ pub enum ModuleKind {
         /// Additional armour hit points for the region.
         #[serde(default)]
         health_bonus: f32,
-        /// Additional structure hit points. `hull_bonus` is the API-2 alias.
-        #[serde(default, alias = "hull_bonus")]
+        /// Additional structure hit points.
+        #[serde(default)]
         structure_bonus: f32,
     },
     Shield {
@@ -1019,37 +1007,40 @@ mod tests {
     }
 
     #[test]
+    fn weapons_require_turn_rate_and_reject_mounts() {
+        let base = r#"(
+            kind: "weapon",
+            id: "test.weapon.repeater",
+            name: "Repeater",
+            damage: 1.0,
+            cooldown: 1.0,
+            projectile_speed: 100.0,
+            projectile_lifetime: 1.0,
+            projectile_radius: 2.0,
+            turn_rate: 2.0,
+        )"#;
+        let Definition::Weapon(weapon) = ron::from_str(base).expect("weapon parses") else {
+            panic!("expected a weapon");
+        };
+        assert_eq!(weapon.turn_rate, 2.0);
+
+        let without_turn_rate = base.replace("            turn_rate: 2.0,\n", "");
+        let err = ron::from_str::<Definition>(&without_turn_rate).unwrap_err();
+        assert!(err.to_string().contains("turn_rate"), "{err}");
+
+        let with_mounts = base.replace(
+            "            turn_rate: 2.0,",
+            "            turn_rate: 2.0,\n            mounts: [hardpoint],",
+        );
+        let err = ron::from_str::<Definition>(&with_mounts).unwrap_err();
+        assert!(err.to_string().contains("mounts"), "{err}");
+    }
+
+    #[test]
     fn unknown_fields_are_rejected() {
         let bad = SHIP.replace("name: \"Kestrel\",", "name: \"Kestrel\", hack: true,");
         let err = ron::from_str::<Definition>(&bad).unwrap_err();
         assert!(err.to_string().contains("hack"), "{err}");
-    }
-
-    #[test]
-    fn the_old_armor_hull_bonus_is_read_as_structure_bonus() {
-        let text = r#"(
-            kind: "module",
-            id: "test.module.plate",
-            name: "Plate",
-            effect: (type: "armor", hull_bonus: 25.0),
-        )"#;
-        let def: Definition = ron::from_str(text).unwrap();
-        let Definition::Module(module) = &def else {
-            panic!("expected module, got {def:?}");
-        };
-        let ModuleKind::Armor {
-            region,
-            armor_bonus,
-            health_bonus,
-            structure_bonus,
-        } = &module.effect
-        else {
-            panic!("expected armour, got {:?}", module.effect);
-        };
-        assert_eq!(region, &None);
-        assert_eq!(*armor_bonus, 0.0);
-        assert_eq!(*health_bonus, 0.0);
-        assert_eq!(*structure_bonus, 25.0);
     }
 
     #[test]

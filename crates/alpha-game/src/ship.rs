@@ -520,9 +520,9 @@ pub fn weapon_spec(def: &alpha_content::defs::WeaponDef) -> WeaponSpec {
         spread: def.spread,
         projectile,
         beam_dps: def.beam_dps,
-        energy_per_shot: def.energy.map_or(def.energy_cost, |energy| energy.per_shot),
+        energy_per_shot: def.energy.map_or(0.0, |energy| energy.per_shot),
         energy_per_second: def.energy.map_or(0.0, |energy| energy.per_second),
-        turret_turn_rate: def.turn_rate,
+        turn_rate: def.turn_rate,
     }
 }
 

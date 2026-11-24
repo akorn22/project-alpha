@@ -516,3 +516,30 @@ aware. Old mods and hulls without regions still behave as global-hull ships.
 The remaining milestones (damage-type tuning, weapons, projectiles, groups,
 energy, shields and the refit layer UI) are still pending and tracked in the
 plan.
+
+---
+
+## 0025 — Weapon fitting ignores hardpoint/turret mount type
+
+**Context:** the combat plan made weapon fitting depend on a weapon's `mounts`
+list containing the mount's `mount_type`. That meant a hardpoint-only weapon
+could not be placed on a turret mount and a turret-only weapon could not be
+placed on a hardpoint, even when kind, size and tags matched. In the refit UI
+this showed up as disabled entries and prevented otherwise sensible fits.
+
+**Decision:**
+
+* Weapon fitting is limited by mount **kind, size and tags** only.
+* `mount_type` remains a mount property and affects behaviour through its arc:
+  hardpoints have a small arc, turrets a large one.
+* Every weapon has a required `turn_rate > 0` and slews inside its mount's arc.
+* The weapon-level `mounts` field is removed entirely. There is no compatibility
+  path: all content lives in this repository and is updated with the game.
+* The picker no longer lists otherwise-fitting weapons as disabled for mount
+  type; `BuildError::WrongMountType` is removed.
+* The content API is bumped to 4 and the minimum accepted API becomes 4.
+* The old `hull_bonus` armour alias is removed; use `structure_bonus`.
+
+**Consequences:** players can choose a weapon for its role, size, tags, tracking
+rate and arc rather than a separate hardpoint/turret compatibility list. The
+weapon `mounts` field no longer exists.

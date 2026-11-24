@@ -5,7 +5,7 @@
     description: "A compact kinetic hardpoint. Slow slugs, strong armour penetration.",
     damage: 12.0,
     damage_type: kinetic,
-    mounts: [hardpoint],
+    turn_rate: 1.5,
     cooldown: 0.30,
     firing: (burst: 3, interval: 0.08, cooldown: 0.40),
     ammo: (capacity: 30, reload_time: 3.0, reload_amount: 30, max_reloads: 10),

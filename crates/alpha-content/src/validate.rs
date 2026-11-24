@@ -266,48 +266,26 @@ fn check_weapon(problems: &mut Vec<ContentError>, weapon: &Sourced<WeaponDef>) {
             format!("spread must be >= 0, got {}", weapon.spread),
         ));
     }
-    let mut energy_values = vec![
-        ("energy_cost", weapon.energy_cost),
-        ("energy.per_shot", 0.0),
-        ("energy.per_second", 0.0),
-    ];
     if let Some(energy) = &weapon.energy {
-        energy_values[1].1 = energy.per_shot;
-        energy_values[2].1 = energy.per_second;
-    } else {
-        energy_values.remove(2);
-        energy_values[1].1 = weapon.energy_cost;
-    }
-    for (field, value) in energy_values {
-        if !non_negative(value) {
-            problems.push(invalid(
-                weapon,
-                key.clone(),
-                format!("{field} must be >= 0, got {value}"),
-            ));
+        for (field, value) in [
+            ("energy.per_shot", energy.per_shot),
+            ("energy.per_second", energy.per_second),
+        ] {
+            if !non_negative(value) {
+                problems.push(invalid(
+                    weapon,
+                    key.clone(),
+                    format!("{field} must be >= 0, got {value}"),
+                ));
+            }
         }
     }
-    if weapon.mounts.is_empty() {
-        problems.push(invalid(weapon, key.clone(), "mounts must not be empty"));
-    }
-    let has_turret = weapon.mounts.contains(&crate::defs::MountType::Turret);
-    match weapon.turn_rate {
-        Some(turn_rate) if !positive(turn_rate) => problems.push(invalid(
+    if !positive(weapon.turn_rate) {
+        problems.push(invalid(
             weapon,
             key.clone(),
-            format!("turn_rate must be > 0, got {turn_rate}"),
-        )),
-        Some(_) if !has_turret => problems.push(invalid(
-            weapon,
-            key.clone(),
-            "turn_rate is set, but mounts does not contain turret",
-        )),
-        None if has_turret => problems.push(invalid(
-            weapon,
-            key.clone(),
-            "mounts contains turret, but turn_rate is missing",
-        )),
-        _ => {}
+            format!("turn_rate must be > 0, got {}", weapon.turn_rate),
+        ));
     }
     if let Some(projectile) = &weapon.projectile {
         if let Some(speed) = projectile.speed
@@ -466,24 +444,17 @@ fn check_weapon(problems: &mut Vec<ContentError>, weapon: &Sourced<WeaponDef>) {
                 format!("projectile.blast_radius must be > 0, got {blast}"),
             ));
         }
-        if projectile.anti_projectile {
-            if weapon.mounts.as_slice() != [crate::defs::MountType::Turret] {
-                problems.push(invalid(
-                    weapon,
-                    key.clone(),
-                    "anti_projectile weapons must be turret-only",
-                ));
-            }
-            if !matches!(
+        if projectile.anti_projectile
+            && !matches!(
                 projectile.kind,
                 crate::defs::ProjectileKind::Ballistic | crate::defs::ProjectileKind::Hitscan
-            ) {
-                problems.push(invalid(
-                    weapon,
-                    key.clone(),
-                    "anti_projectile is only valid on ballistic or hitscan projectiles",
-                ));
-            }
+            )
+        {
+            problems.push(invalid(
+                weapon,
+                key.clone(),
+                "anti_projectile is only valid on ballistic or hitscan projectiles",
+            ));
         }
         if projectile.health.is_some() && projectile.kind != crate::defs::ProjectileKind::Rocket {
             problems.push(invalid(

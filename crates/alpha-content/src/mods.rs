@@ -371,7 +371,7 @@ mod tests {
 
     const WEAPON: &str = r#"(
         kind: "weapon", id: "test.weapon.pulse", name: "Pulse",
-        damage: 6.0, cooldown: 0.15, projectile_speed: 700.0,
+        damage: 6.0, turn_rate: 2.0, cooldown: 0.15, projectile_speed: 700.0,
     )"#;
 
     const MODULE: &str = r#"(
@@ -455,7 +455,7 @@ mod tests {
             &root.join("patch/weapons/pulse.ron"),
             r#"(
                 kind: "weapon", id: "test.weapon.pulse", name: "Pulse Mk2",
-                damage: 9.0, cooldown: 0.1, projectile_speed: 900.0,
+                damage: 9.0, turn_rate: 2.0, cooldown: 0.1, projectile_speed: 900.0,
             )"#,
         );
 
@@ -569,7 +569,7 @@ mod tests {
             &root.join("test/weapons/gun.ron"),
             r#"(
                 kind: "weapon", id: "test.weapon.gun", name: "Gun",
-                damage: 1.0, cooldown: 0.1, projectile_speed: 100.0,
+                damage: 1.0, turn_rate: 2.0, cooldown: 0.1, projectile_speed: 100.0,
             )"#,
         );
         write(

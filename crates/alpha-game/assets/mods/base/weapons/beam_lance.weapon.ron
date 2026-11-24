@@ -5,7 +5,7 @@
     description: "A short-range held thermal beam. Cuts armour, drains energy.",
     damage: 1.0,
     damage_type: thermal,
-    mounts: [hardpoint],
+    turn_rate: 1.2,
     cooldown: 0.10,
     beam_dps: 45.0,
     energy: (per_second: 12.0),

@@ -23,8 +23,7 @@ use bevy::ui_widgets::ScrollArea;
 use std::fmt::Write as _;
 
 use super::refit::{
-    FleetRefit, RefitShip, ShipStats, loadout_differs, loadout_module, picker_modules,
-    visible_modules,
+    FleetRefit, RefitShip, ShipStats, loadout_differs, loadout_module, visible_modules,
 };
 use super::scene::Slot;
 use crate::content::GameContent;
@@ -143,7 +142,6 @@ enum FleetRowText {
 #[derive(Component)]
 struct ModuleOption {
     id: ModuleId,
-    enabled: bool,
 }
 
 #[derive(Component)]
@@ -1090,7 +1088,7 @@ fn spawn_selection_overlay(
         .as_ref()
         .and_then(|id| db.module(id))
         .map(|module| &module.def);
-    let options = picker_modules(db, &ship.spawn.ship, mount);
+    let options = visible_modules(db, &ship.spawn.ship, mount, false);
     let rows = comparison_rows(db, ship, mount, candidate, equipped);
 
     commands
@@ -1139,7 +1137,7 @@ fn spawn_option_list(
     parent: &mut ChildSpawnerCommands,
     db: &ContentDb,
     selection: &SlotSelection,
-    options: &[(ModuleId, Option<String>)],
+    options: &[ModuleId],
     mount: &MountDef,
 ) {
     parent
@@ -1180,8 +1178,8 @@ fn spawn_option_list(
                             Color::srgb(0.5, 0.58, 0.66),
                         ));
                     }
-                    for (id, disabled) in options {
-                        spawn_module_option(list, db, id, disabled.as_deref(), selection);
+                    for id in options {
+                        spawn_module_option(list, db, id, selection);
                     }
                 });
         });
@@ -1191,21 +1189,17 @@ fn spawn_module_option(
     parent: &mut ChildSpawnerCommands,
     db: &ContentDb,
     id: &ModuleId,
-    disabled: Option<&str>,
     selection: &SlotSelection,
 ) {
     let Some(module) = db.module(id) else {
         return;
     };
-    let enabled = disabled.is_none();
     let is_candidate = selection.candidate.as_ref() == Some(id);
     let is_equipped = selection.equipped.as_ref() == Some(id);
     let background = if is_candidate {
         Color::srgba(0.15, 0.28, 0.42, 0.95)
     } else if is_equipped {
         Color::srgba(0.08, 0.22, 0.16, 0.8)
-    } else if !enabled {
-        Color::srgba(0.08, 0.05, 0.05, 0.55)
     } else {
         Color::NONE
     };
@@ -1213,8 +1207,6 @@ fn spawn_module_option(
         Color::srgba(0.4, 0.8, 1.0, 0.9)
     } else if is_equipped {
         Color::srgba(0.35, 0.8, 0.55, 0.6)
-    } else if !enabled {
-        Color::srgba(0.45, 0.25, 0.22, 0.5)
     } else {
         Color::NONE
     };
@@ -1230,18 +1222,13 @@ fn spawn_module_option(
             },
             BackgroundColor(background),
             Outline::new(px(1.0), px(0.0), outline),
-            ModuleOption {
-                id: id.clone(),
-                enabled,
-            },
+            ModuleOption { id: id.clone() },
         ))
         .with_children(|row| {
             row.spawn(label(
                 module.name.clone(),
                 11.5,
-                if !enabled {
-                    Color::srgb(0.62, 0.48, 0.46)
-                } else if is_candidate {
+                if is_candidate {
                     Color::srgb(0.98, 0.99, 1.0)
                 } else {
                     Color::srgb(0.78, 0.86, 0.94)
@@ -1257,9 +1244,6 @@ fn spawn_module_option(
                 9.0,
                 Color::srgb(0.5, 0.62, 0.72),
             ));
-            if let Some(reason) = disabled {
-                row.spawn(label(reason.to_owned(), 8.5, Color::srgb(0.95, 0.5, 0.42)));
-            }
         });
 }
 
@@ -1679,7 +1663,6 @@ fn on_hangar_click(
     }
 
     if let Ok(option) = module_options.get(target)
-        && option.enabled
         && let Some(selection) = ui.selection.as_mut()
     {
         selection.candidate = Some(option.id.clone());
@@ -2113,12 +2096,6 @@ fn comparison_rows(
             candidate_weapon.map(|weapon| damage_type_label(weapon.damage_type).to_owned()),
             equipped_weapon.map(|weapon| damage_type_label(weapon.damage_type).to_owned()),
         );
-        push_text(
-            &mut rows,
-            "Mounts",
-            candidate_weapon.map(weapon_mounts),
-            equipped_weapon.map(weapon_mounts),
-        );
         let group = effective_group(db, ship, mount);
         let group_text = Some(group.to_string());
         push_text(&mut rows, "Group", group_text.clone(), group_text);
@@ -2182,8 +2159,8 @@ fn comparison_rows(
         push_numeric(
             &mut rows,
             "Tracking",
-            candidate_weapon.and_then(|weapon| weapon.turn_rate),
-            equipped_weapon.and_then(|weapon| weapon.turn_rate),
+            candidate_weapon.map(|weapon| weapon.turn_rate),
+            equipped_weapon.map(|weapon| weapon.turn_rate),
             2,
             "rad/s",
             true,
@@ -3037,15 +3014,6 @@ fn projectile_kind_label(kind: ProjectileKind) -> &'static str {
     }
 }
 
-fn weapon_mounts(weapon: &WeaponDef) -> String {
-    weapon
-        .mounts
-        .iter()
-        .map(|mount| mount.label())
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
 fn weapon_impulse(db: &ContentDb, weapon: &WeaponDef) -> f32 {
     db.combat().map_or(1.0, |combat| match weapon.damage_type {
         DamageType::Kinetic => combat.damage_types.kinetic.impulse,
@@ -3118,9 +3086,7 @@ fn weapon_anti_projectile(weapon: &WeaponDef) -> bool {
 }
 
 fn weapon_energy_per_shot(weapon: &WeaponDef) -> f32 {
-    weapon
-        .energy
-        .map_or(weapon.energy_cost, |energy| energy.per_shot)
+    weapon.energy.map_or(0.0, |energy| energy.per_shot)
 }
 
 fn weapon_energy_per_second(weapon: &WeaponDef) -> f32 {

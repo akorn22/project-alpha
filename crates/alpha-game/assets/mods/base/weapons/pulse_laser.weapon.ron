@@ -5,7 +5,6 @@
     description: "Cheap, reliable, light damage. The standard dogfight gun.",
     damage: 8.0,
     damage_type: thermal,
-    mounts: [hardpoint, turret],
     turn_rate: 2.5,
     cooldown: 0.22,
     projectile_speed: 600.0,

@@ -221,8 +221,8 @@ pub struct WeaponSpec {
     /// Energy drawn per second while a beam is firing. Also scales its DPS by
     /// the beam energy grant.
     pub energy_per_second: f32,
-    /// Turret tracking rate. `None` means the weapon is hardpoint-only.
-    pub turret_turn_rate: Option<f32>,
+    /// Tracking rate used while slewing inside the mount's arc.
+    pub turn_rate: f32,
 }
 
 impl Default for WeaponSpec {
@@ -238,7 +238,7 @@ impl Default for WeaponSpec {
             beam_dps: None,
             energy_per_shot: 0.0,
             energy_per_second: 0.0,
-            turret_turn_rate: None,
+            turn_rate: 0.0,
         }
     }
 }

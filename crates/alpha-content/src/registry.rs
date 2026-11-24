@@ -11,8 +11,8 @@
 
 use crate::defs::{
     ArmorRegionDef, CombatDef, Definition, DefinitionKey, FactionDef, GroupSettingDef, HandlingDef,
-    ModManifest, ModuleDef, ModuleKind, MountDef, MountFitting, MountKind, MountSize, MountType,
-    ScenarioDef, ShipClass, ShipDef, ShipSpawn, WeaponDef,
+    ModManifest, ModuleDef, ModuleKind, MountDef, MountFitting, MountKind, MountSize, ScenarioDef,
+    ShipClass, ShipDef, ShipSpawn, WeaponDef,
 };
 use crate::id::{CombatId, FactionId, ModId, ModuleId, ScenarioId, ShipId, WeaponId};
 use std::collections::BTreeMap;
@@ -223,8 +223,7 @@ impl ContentDb {
             .ok_or_else(|| BuildError::UnknownModule {
                 module: module_id.clone(),
             })?;
-        check_fit(ship, mount, module)?;
-        check_weapon_mount(self, ship, mount, module)
+        check_fit(ship, mount, module)
     }
 
     #[allow(clippy::too_many_lines)]
@@ -259,7 +258,6 @@ impl ContentDb {
             })?;
 
         check_fit(ship, mount, module)?;
-        check_weapon_mount(self, ship, mount, module)?;
 
         build.mass += module.mass;
         let mut fitted_weapon = None;
@@ -309,8 +307,8 @@ impl ContentDb {
                             });
                         }
                     }
-                    // API-2 compatibility: a `hull_bonus` module reads as a
-                    // structure brace even if it is fitted to a region mount.
+                    // A structure brace may sit in a region mount; only the
+                    // structure bonus applies.
                     (Some(_), None) if *structure_bonus > 0.0 => {}
                     _ => {
                         return Err(BuildError::ArmorRegionMismatch {
@@ -443,31 +441,6 @@ pub struct FittedModule {
     pub autofire: Option<bool>,
 }
 
-fn check_weapon_mount(
-    db: &ContentDb,
-    ship: &ShipDef,
-    mount: &MountDef,
-    module: &ModuleDef,
-) -> Result<(), BuildError> {
-    let ModuleKind::Weapon { weapon } = &module.effect else {
-        return Ok(());
-    };
-    let weapon = db.weapon(weapon).ok_or_else(|| BuildError::UnknownWeapon {
-        module: module.id.clone(),
-        weapon: weapon.clone(),
-    })?;
-    if !weapon.mounts.contains(&mount.mount_type) {
-        return Err(BuildError::WrongMountType {
-            ship: ship.id.clone(),
-            mount: mount.id.clone(),
-            mount_type: mount.mount_type,
-            module: module.id.clone(),
-            allowed: weapon.mounts.clone(),
-        });
-    }
-    Ok(())
-}
-
 fn check_fit(ship: &ShipDef, mount: &MountDef, module: &ModuleDef) -> Result<(), BuildError> {
     if mount.kind != module.effect.mount_kind() {
         return Err(BuildError::WrongKind {
@@ -511,16 +484,6 @@ pub enum BuildError {
     UnknownModule { module: ModuleId },
     #[error("unknown weapon `{weapon}` (needed by module `{module}`)")]
     UnknownWeapon { module: ModuleId, weapon: WeaponId },
-    #[error(
-        "ship `{ship}` mount `{mount}` is a {mount_type} mount, but module `{module}` only fits {allowed:?}"
-    )]
-    WrongMountType {
-        ship: ShipId,
-        mount: String,
-        mount_type: MountType,
-        module: ModuleId,
-        allowed: Vec<MountType>,
-    },
     #[error("unknown armour region `{region}` on ship `{ship}`")]
     UnknownArmorRegion { ship: ShipId, region: String },
     #[error(

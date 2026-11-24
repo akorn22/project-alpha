@@ -139,18 +139,20 @@ fn shipped_weapons_declare_their_damage_type() {
 }
 
 #[test]
-fn weapon_mount_types_are_enforced() {
+fn turret_and_hardpoint_mounts_do_not_limit_weapon_fitting() {
     let report = load_mods(&mods_root());
     let kestrel = "base.ship.kestrel".parse().unwrap();
     let pulse = "base.module.pulse_laser".parse().unwrap();
     let coilgun = "base.module.coilgun".parse().unwrap();
+    let beam = "base.module.beam_lance".parse().unwrap();
+    let pd = "base.module.point_defence".parse().unwrap();
 
     assert!(
         report
             .db
             .check_fitting(&kestrel, "left_wing", &pulse)
             .is_ok(),
-        "the pulse laser is turret-capable"
+        "the pulse laser fits a turret"
     );
     assert!(
         report.db.check_fitting(&kestrel, "nose", &coilgun).is_ok(),
@@ -159,9 +161,13 @@ fn weapon_mount_types_are_enforced() {
     assert!(
         report
             .db
-            .check_fitting(&kestrel, "left_wing", &coilgun)
-            .is_err(),
-        "the coilgun is hardpoint-only"
+            .check_fitting(&kestrel, "left_wing", &beam)
+            .is_ok(),
+        "a previously hardpoint-only weapon may still be fitted to a turret"
+    );
+    assert!(
+        report.db.check_fitting(&kestrel, "nose", &pd).is_ok(),
+        "a turret weapon may still be fitted to a hardpoint"
     );
 }
 

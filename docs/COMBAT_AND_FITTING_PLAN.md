@@ -29,7 +29,8 @@ starts.
   family in one untestable step.
 * The refit screen is a future station/overworld screen. No scenario-specific
   UI should creep back in.
-* Defaults keep old content loadable (see [section 9](#9-data-and-migration)).
+* Breaking content changes bump the content API and update repo content (see
+  [section 9](#9-data-and-migration)).
 
 ## Relationship to existing decisions
 
@@ -170,8 +171,6 @@ effect: (
   `armor_region: "nose"` field. A plate in a mount without `armor_region` may
   only have `region` unset and `structure_bonus > 0` (a structure brace). The
   validator checks the region id exists on the hull (cross-check, section 9).
-* Old `Armor { hull_bonus }` content is read as `structure_bonus` (an alias), so
-  it behaves as it does today.
 
 ### Hit resolution
 
@@ -468,8 +467,8 @@ Rockets that PD can hit carry `health` in their projectile block (a rocket may
 have a small value, a torpedo a larger one). A rocket without `health` cannot be
 shot down. Ordinary weapons never collide with projectiles.
 
-* A PD weapon is a turret (`mounts: [turret]`) whose projectile has
-  `anti_projectile: true` and a short range. It is a normal weapon in every
+* A PD weapon has `anti_projectile: true` and a short range. A turret mount is
+  the natural choice because it can track, but hardpoints accept it too. It is a normal weapon in every
   other respect: it is **grouped**, can be fired **manually** with the trigger,
   can **autofire**, and pays ammo and energy like any weapon. Manual fire aims
   at the aim point (section 3) like any turret.
@@ -519,26 +518,25 @@ fitting rules and add:
 )
 ```
 
-Weapons declare which mount types they can use:
+Every weapon declares a tracking rate:
 
 ```ron
-mounts: [hardpoint, turret],   // default for existing weapons: [hardpoint]
-turn_rate: 1.8,                // rad/s; required when "turret" is listed
+turn_rate: 1.8,                // rad/s; required and > 0
 ```
 
-Rules (this is the single compatibility rule; there is no "normal mount" and no
-range bonus for either type):
+Rules:
 
-* A weapon fits a mount only if kind, size and tags match **and** the mount's
-  `mount_type` is in the weapon's `mounts`.
+* A weapon fits a mount when kind, size and tags match. `mount_type` does **not**
+  limit fitting: any weapon that fits may use a hardpoint or a turret.
 * `arc` is a **mount property**, authored per hull and centred on the mount's
   `angle`. `turn_rate` is a **weapon property**. Hulls author arcs explicitly in
-  base content; defaults exist only for old content.
+  base content; defaults remain conservative for omitted explicit arcs.
 * Defaults: `mount_type: hardpoint`, `arc: 0.10` (about 6° half-angle) for
   hardpoints and `arc: 2.1` (about 120° half-angle) for turrets.
-* Hardpoints do not rotate; turrets slew within their arc.
-* A weapon that lists `turret` must have `turn_rate > 0`; a weapon with `mounts`
-  not containing `turret` must not set `turn_rate` (validated).
+* Every weapon slews inside its mount's arc at `turn_rate`. Hardpoints have a
+  small arc, turrets a large one; mount type does not gate fitting.
+* `turn_rate` is required and must be positive. There is no weapon-level
+  `mounts` field.
 
 ### Aiming
 
@@ -713,7 +711,7 @@ energy: (
 This is a starting set for a hard-ish science-fiction feel, not final balance.
 All values are placeholders to establish roles and interactions.
 
-| Weapon | Allowed mounts | Firing | Ammo | Projectile | Type | Role |
+| Weapon | Suggested mount | Firing | Ammo | Projectile | Type | Role |
 |---|---|---|---|---|---|---|
 | Spinal Mass Driver | hardpoint | single | capacity 1, reloads | fast heavy slug | kinetic | Nose-on armour killer; huge impulse, slow reload. |
 | Coilgun Autocannon | hardpoint, turret | burst 3 | magazine | fast slug | kinetic | General-purpose sustained damage, low impulse per shot. |
@@ -961,8 +959,8 @@ The layer choice is refit UI state, not loadout data.
 * Show group badges on sockets and a group assignment bar in the picker.
 * Show `AUTOFIRE` state for the selected weapon.
 * The right-hand panel lists group composition and aggregate ammo/energy draw.
-* A weapon that cannot use the selected mount's `mount_type` is shown disabled
-  in the picker with the reason.
+* Weapons are never rejected for hardpoint/turret mount type; the picker only
+  enforces mount kind, size and tags.
 
 ### Armour regions
 
@@ -976,7 +974,7 @@ The layer choice is refit UI state, not loadout data.
 Extend the comparison table with:
 
 * damage type,
-* mount type compatibility and arc,
+* mount type and arc,
 * tracking rate,
 * firing pattern (burst, interval, cooldown),
 * magazine/reload/total rounds,
@@ -1007,17 +1005,15 @@ a mod file.
 * Everything new is additive with serde defaults:
   * absent armour regions: structure-only hull (identical to today),
   * absent `mount_type`: hardpoint with a conservative arc,
-  * absent `mounts` on a weapon: `[hardpoint]`,
   * absent `firing`: single shot using the old `cooldown`,
   * absent `ammo`: unlimited,
   * absent energy block: free,
   * no reactor or battery: unmetered energy,
   * absent groups: group 1, autofire AI-only.
-* `Armor { hull_bonus }` is read as `structure_bonus`, so API-2 mods keep their
-  behaviour.
-* `CONTENT_API_VERSION` is **3** and `MIN_CONTENT_API_VERSION` stays **2**, so
-  old mods load unchanged. New fields are available to API-3 mods.
-* Document the new fields and the `hull_bonus` alias in `docs/MODDING.md`.
+* `CONTENT_API_VERSION` and `MIN_CONTENT_API_VERSION` are **4**. API 4 removes
+  the weapon-level `mounts` field and requires `turn_rate`; all repo content is
+  updated to it.
+* Document the new fields in `docs/MODDING.md`.
 * Update base ships with explicit armour regions, arcs and mount types; update
   base weapons/loadouts with at least one example of every mechanic.
 
@@ -1046,11 +1042,11 @@ Cross-checks:
 * a weapon's projectile block is coherent: `thrust` only on rockets,
   `damage_distance` only on hitscan/beam, `blast` only meaningful with an
   explosive damage type, beams have `dps > 0`,
-* every fitted weapon's `mounts` contains its mount's `mount_type`,
+* a fitted weapon's module kind, size and tags match the mount; `mount_type` is not a fitting constraint,
 * `guidance` and `health` only on `kind: rocket` projectiles; guidance requires
   `thrust` (steering needs fuel),
-* `anti_projectile` only on weapons whose `mounts` is exactly `[turret]` and
-  whose projectile kind is ballistic or hitscan (not beam or rocket),
+* `anti_projectile` only on ballistic or hitscan projectiles (not beam or
+  rocket); it does not restrict which mount type the weapon can use,
 * `group_settings` entries: group in 1..=5, unique per ship, `priority` one of
   the four values, and optional `autofire`.
 
@@ -1070,12 +1066,12 @@ Each milestone has an exit criterion that can be checked in play or in tests.
 
 * `Structure`, `ArmourRegionDef`, the resolver with a single kinetic damage
   type, impact point and region selection, stripping, death.
-* Armour module region reinforcement; `hull_bonus` alias.
+* Armour module region reinforcement.
 * Migrate base ships to regions; HUD shows structure.
 * Tests: region selection (inside, gap, none), penetration, stripping,
   death, reinforcement, collisions through the resolver.
 * **Exit:** a player ship's nose can be stripped by focused fire and the ship
-  then takes full penetration through that region; old API-2 mods still load.
+  then takes full penetration through that region.
 
 ### A2. Damage types and module damage ✅
 
@@ -1091,7 +1087,7 @@ Each milestone has an exit criterion that can be checked in play or in tests.
 
 ### B. Weapon mounts and projectiles ✅
 
-* `mount_type`, arcs, turret tracking, weapon `mounts`/`turn_rate`.
+* `mount_type`, arcs, turret tracking and optional weapon `turn_rate`.
 * Hitscan, beams, ballistic and rocket projectiles; friendly fire, earliest
   hit, deterministic ordering.
 * Computed nominal range, drag/expiry, laser falloff, rocket fuel/coast.
@@ -1224,8 +1220,8 @@ Decided in this plan, with the reason:
 * Armour value is fixed until stripped (simplest, testable).
 * Shield collapse bleeds overflow (a heavy hit is not erased by a near-empty
   shield).
-* Hardpoint/turret fit is decided by the weapon's `mounts` list (one rule, no
-  separate classes, no range bonus).
+* Mount type affects aiming only (fixed hardpoint vs tracking turret); it never
+  limits which weapon can be fitted.
 * Polygon regions, convex and non-overlapping (exact tests, authoring detail).
 * Five groups with number keys, `Shift` to multi-select and `Alt` for autofire.
 * Autofire and priority are group-level settings; group assignment and settings

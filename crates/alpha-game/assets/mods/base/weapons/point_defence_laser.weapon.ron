@@ -5,7 +5,6 @@
     description: "A short-range hitscan turret that burns down hostile rockets and torpedoes.",
     damage: 4.0,
     damage_type: thermal,
-    mounts: [turret],
     turn_rate: 5.0,
     cooldown: 0.15,
     firing: (burst: 3, interval: 0.02, cooldown: 0.15),

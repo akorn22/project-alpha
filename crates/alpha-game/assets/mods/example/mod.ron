@@ -6,7 +6,7 @@
     name: "Example: Raider Pack",
     description: "Shows how to add a hull and a scenario without touching base data.",
     version: "0.1.0",
-    api_version: 3,
+    api_version: 4,
     authors: ["You"],
     depends_on: ["base"],
 )

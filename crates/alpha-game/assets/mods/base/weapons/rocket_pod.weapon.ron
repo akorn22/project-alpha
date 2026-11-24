@@ -5,7 +5,7 @@
     description: "A salvo of slow, heavy unguided rockets. High impulse, limited ammo.",
     damage: 30.0,
     damage_type: explosive,
-    mounts: [hardpoint],
+    turn_rate: 1.0,
     cooldown: 1.2,
     firing: (burst: 6, interval: 0.15, cooldown: 4.0),
     ammo: (capacity: 6, reload_time: 5.0, reload_amount: 6, max_reloads: 2),

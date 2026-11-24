@@ -5,7 +5,7 @@
     description: "A very slow guided torpedo with a large blast. Anti-large-ship finisher, limited rounds.",
     damage: 120.0,
     damage_type: explosive,
-    mounts: [hardpoint],
+    turn_rate: 0.5,
     cooldown: 6.0,
     firing: (burst: 1, interval: 0.0, cooldown: 6.0),
     ammo: (capacity: 1, reload_time: 8.0, reload_amount: 1, max_reloads: 2),

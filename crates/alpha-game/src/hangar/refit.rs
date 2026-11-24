@@ -406,8 +406,6 @@ impl ShipStats {
                 if let Some(energy) = &weapon.energy {
                     stats.sustained_draw += energy.per_second;
                     stats.alpha_draw += energy.per_shot;
-                } else {
-                    stats.alpha_draw += weapon.energy_cost;
                 }
             }
             if let ModuleKind::Engine {
@@ -484,27 +482,6 @@ pub(super) fn visible_modules(
         .filter(|module| show_all || db.check_fitting(ship, &mount.id, &module.id).is_ok())
         .map(|module| module.id.clone())
         .collect()
-}
-
-/// Modules the picker should list. Everything that fits is enabled; a weapon
-/// that is otherwise compatible but only disagrees on `mount_type` is listed
-/// disabled with the reason, so the player can see why it is not usable.
-pub(super) fn picker_modules(
-    db: &ContentDb,
-    ship: &ShipId,
-    mount: &MountDef,
-) -> Vec<(ModuleId, Option<String>)> {
-    let mut choices = Vec::new();
-    for module in db.modules() {
-        match db.check_fitting(ship, &mount.id, &module.id) {
-            Ok(()) => choices.push((module.id.clone(), None)),
-            Err(error @ BuildError::WrongMountType { .. }) => {
-                choices.push((module.id.clone(), Some(error.to_string())));
-            }
-            Err(_) => {}
-        }
-    }
-    choices
 }
 
 // --------------------------------------------------------------------------
@@ -631,31 +608,6 @@ mod tests {
         assert!(stats.accel().is_finite() && stats.accel() > 0.0);
         assert!(stats.top_speed().is_finite() && stats.top_speed() > 0.0);
         assert!(stats.turn_rate() > 0.0);
-    }
-
-    #[test]
-    fn the_picker_lists_wrong_mount_types_as_disabled() {
-        let report = content();
-        let scenario = default_scenario(&report);
-        let refit = FleetRefit::from_scenario(&report.db, scenario);
-        let hull = report.db.ship(&refit.ships[0].spawn.ship).unwrap();
-        let nose = hull.mounts.iter().find(|mount| mount.id == "nose").unwrap();
-        let choices = picker_modules(&report.db, &refit.ships[0].spawn.ship, nose);
-        let pd: ModuleId = "base.module.point_defence".parse().unwrap();
-        let pulse: ModuleId = "base.module.pulse_laser".parse().unwrap();
-        let pd_choice = choices
-            .iter()
-            .find(|(id, _)| *id == pd)
-            .expect("PD is listed");
-        assert!(
-            pd_choice.1.is_some(),
-            "PD needs a turret, so it is disabled"
-        );
-        let pulse_choice = choices
-            .iter()
-            .find(|(id, _)| *id == pulse)
-            .expect("pulse laser is listed");
-        assert!(pulse_choice.1.is_none(), "pulse laser fits the nose");
     }
 
     #[test]

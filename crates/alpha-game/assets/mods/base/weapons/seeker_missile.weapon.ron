@@ -5,7 +5,6 @@
     description: "A limited guided rocket. Blind-fired, then turns onto the selected or nearest target.",
     damage: 22.0,
     damage_type: explosive,
-    mounts: [hardpoint, turret],
     turn_rate: 2.0,
     cooldown: 3.0,
     firing: (burst: 2, interval: 0.2, cooldown: 3.0),

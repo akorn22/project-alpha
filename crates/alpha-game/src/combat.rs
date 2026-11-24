@@ -5,7 +5,7 @@
 //! except their owner, including allies. A hit is queued as a
 //! [`ProjectileImpact`] and applied in deterministic spawn order.
 
-use alpha_content::defs::{ModuleKind, MountType};
+use alpha_content::defs::ModuleKind;
 use alpha_sim::collision::segment_circle_entry;
 use alpha_sim::combat::{Projectile, ProjectileKind, ProjectileSpec};
 use alpha_sim::damage::DamageType;
@@ -365,32 +365,17 @@ fn fire_weapons(
                 continue;
             }
             let desired_angle = aim.map_or(fixed_angle, |aim| (aim - muzzle).to_angle());
-            let mut fire_angle = fixed_angle;
-            let mut can_fire = true;
-
-            if mount.mount_type == MountType::Turret {
-                let Some(turn_rate) = weapon.spec.turret_turn_rate.filter(|rate| *rate > 0.0)
-                else {
-                    continue;
-                };
-                let desired_local = wrap_angle(desired_angle - body.state.heading);
-                let relative = angle_difference(mount.angle, desired_local);
-                let target_local =
-                    wrap_angle(mount.angle + relative.clamp(-mount.arc(), mount.arc()));
-                let error = angle_difference(weapon.current_angle, target_local);
-                let step = turn_rate * alpha_sim::FIXED_DT;
-                weapon.current_angle = wrap_angle(weapon.current_angle + error.clamp(-step, step));
-                fire_angle = wrap_angle(body.state.heading + weapon.current_angle);
-                can_fire = angle_difference(fire_angle, desired_angle).abs() <= 0.05;
-            } else {
-                weapon.current_angle = mount.angle;
-                // AI/autofire must keep a hardpoint target in its narrow arc.
-                if !request.manual
-                    && angle_difference(fixed_angle, desired_angle).abs() > mount.arc()
-                {
-                    can_fire = false;
-                }
-            }
+            // Every weapon slews inside its mount's arc. Hardpoints simply have
+            // a small arc; turrets have a large one. The mount facing still
+            // bounds the servo travel.
+            let desired_local = wrap_angle(desired_angle - body.state.heading);
+            let relative = angle_difference(mount.angle, desired_local);
+            let target_local = wrap_angle(mount.angle + relative.clamp(-mount.arc(), mount.arc()));
+            let error = angle_difference(weapon.current_angle, target_local);
+            let step = weapon.spec.turn_rate * alpha_sim::FIXED_DT;
+            weapon.current_angle = wrap_angle(weapon.current_angle + error.clamp(-step, step));
+            let fire_angle = wrap_angle(body.state.heading + weapon.current_angle);
+            let can_fire = angle_difference(fire_angle, desired_angle).abs() <= 0.05;
 
             if weapon.spec.projectile.kind == ProjectileKind::Beam {
                 if !can_fire {

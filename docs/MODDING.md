@@ -55,7 +55,7 @@ assets/mods/
     name: "My Mod",
     description: "What it changes.",
     version: "0.1.0",
-    api_version: 3,
+    api_version: 4,
     authors: ["you"],
     depends_on: ["base"],     // hard requirement: load before this mod
     load_after: [],           // soft ordering if the mod is present
@@ -106,11 +106,10 @@ with defaults do not bump it. `MIN_CONTENT_API_VERSION` is raised when an old
 data shape is no longer understood; the game rejects both too-new and too-old
 mods with an explanation.
 
-Current version: **3** (minimum **2**). Version 2 replaced the abstract handling
-numbers with real engine modules and rectangular arenas. Version 3 adds regional
-armour, weapon mount types, shields, reactors, batteries and the combat/energy
-fields from [COMBAT_AND_FITTING_PLAN.md](COMBAT_AND_FITTING_PLAN.md); API-2 mods
-still load with defaults.
+Current version: **4** (minimum **4**). Version 4 removes the weapon-level
+`mounts` field, makes `turn_rate` required, and keeps mount type as an aiming
+property rather than a fitting constraint. All content shipped in this repo is
+on API 4.
 
 ## Definition reference
 
@@ -218,15 +217,13 @@ scale everything, and `inertia_multiplier` is the per-hull feel knob.
     name: "Repeater",
     damage: 8.0,
     damage_type: thermal,        // kinetic | thermal | explosive | ion
-    mounts: [hardpoint, turret], // default: [hardpoint]
-    turn_rate: 2.5,              // required for turret-capable weapons
+    turn_rate: 2.5,              // required: slew rate inside the mount arc
     cooldown: 0.22,              // seconds between shots
     projectile_speed: 600.0,
     spread: 0.012,               // random cone half-angle, radians
     projectile_lifetime: 2.4,    // seconds
     projectile_radius: 4.0,
     energy: (per_shot: 2.5, per_second: 0.0), // per_second is for beams
-    // energy_cost: 2.5,         // legacy alias for energy.per_shot
     // Optional nested projectile block. If omitted, a ballistic projectile is
     // built from speed/lifetime/radius above.
     projectile: (
@@ -244,10 +241,14 @@ scale everything, and `inertia_multiplier` is the per-hull feel knob.
     ammo: (capacity: 30, reload_time: 3.0, reload_amount: 30, max_reloads: 10), // optional
 )
 ```
-Weapons with `mounts` containing `turret` must set `turn_rate > 0`; hardpoint-only
-weapons must not set it. `mount_type` is a mount property (`hardpoint` or
-`turret`); `arc` is the mount's half-angle in radians and defaults to about 6°
-for hardpoints and 120° for turrets. The projectile `kind` controls range:
+Weapon fitting is limited by mount **kind, size and tags**, not by whether the
+mount is a hardpoint or turret. Any weapon that fits may be placed on either.
+`mount_type` is a mount property (`hardpoint` or `turret`); `arc` is the mount's
+half-angle in radians and defaults to about 6° for hardpoints and 120° for
+turrets. Every weapon has a required `turn_rate > 0` and slews inside its
+mount's arc; a hardpoint simply has a much smaller arc than a turret. It is
+required and must be positive. There is no weapon-level `mounts` field. The
+projectile `kind` controls range:
 ballistic shots slow with drag and expire, rockets thrust for `fuel_time` then
 coast, and hitscan/beam weapons use `damage_distance` plus the falloff tail.
 Beam weapons use `beam_dps` and apply damage in pulses at the combat ruleset's
@@ -364,7 +365,7 @@ and duplicates.
 | Effect | Fields | Applied today |
 |---|---|---|
 | `weapon` | `weapon` | yes, fires if the module is operational |
-| `armor` | `region`, `armor_bonus`, `health_bonus`, `structure_bonus` | yes; reinforces a hull region or adds structure. The API-2 `hull_bonus` alias maps to `structure_bonus`. |
+| `armor` | `region`, `armor_bonus`, `health_bonus`, `structure_bonus` | yes; reinforces a hull region or adds structure. |
 | `engine` | `thrust`, `control`, `energy_per_thrust` | yes, becomes a thruster and optionally draws energy |
 | `shield` | `capacity`, `regen`, `upkeep`, `regen_cost`, `recharge_delay` | yes, a global shield pool with overload and manual disable |
 | `reactor` | `power` | yes, continuous energy output |
