@@ -165,7 +165,9 @@ fn apply_player_input(
             body.control.throttle = correction.throttle;
             body.control.strafe = correction.strafe;
         }
-        fire.0 = pilot.fire;
+        fire.trigger = pilot.fire;
+        fire.aim = pilot.cursor;
+        fire.manual = true;
     }
 }
 
@@ -360,7 +362,16 @@ fn apply_ai_input(
         }
 
         body.control = control;
-        fire.0 = fire_wanted;
+        fire.trigger = fire_wanted;
+        fire.manual = false;
+        fire.aim = has_target.then(|| {
+            let lead_time = if pilot.params.projectile_speed > 1.0 {
+                body.state.pos.distance(target.position) / pilot.params.projectile_speed
+            } else {
+                0.0
+            };
+            target.position + target.velocity * lead_time
+        });
     }
 }
 

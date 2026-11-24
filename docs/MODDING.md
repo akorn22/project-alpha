@@ -167,7 +167,8 @@ strings.
          size: small, kind: engine, accepts: ["retro"]),
         // Weapons and armour.
         (id: "nose", offset: (28.0, 0.0), size: small, kind: weapon, accepts: ["laser"]),
-        (id: "left_wing", offset: (8.0, 16.0), size: small, kind: weapon, accepts: ["laser"]),
+        (id: "left_wing", offset: (8.0, 16.0), size: small, kind: weapon,
+         accepts: ["laser"], mount_type: turret, arc: 2.1),
         (id: "plating", offset: (0.0, 0.0), size: small, kind: armor,
          armor_region: "core"),
     ],
@@ -217,14 +218,29 @@ scale everything, and `inertia_multiplier` is the per-hull feel knob.
     name: "Repeater",
     damage: 8.0,
     damage_type: thermal,        // kinetic | thermal | explosive | ion
+    mounts: [hardpoint, turret], // default: [hardpoint]
+    turn_rate: 2.5,              // required for turret-capable weapons
     cooldown: 0.22,              // seconds between shots
     projectile_speed: 600.0,
     spread: 0.012,               // random cone half-angle, radians
     projectile_lifetime: 2.4,    // seconds
     projectile_radius: 4.0,
     energy_cost: 0.0,            // reserved for the energy system
+    // Optional nested projectile block. If omitted, a ballistic projectile is
+    // built from speed/lifetime/radius above.
+    projectile: (
+        kind: hitscan,            // ballistic | hitscan | rocket | beam
+        damage_distance: 600.0,   // full damage out to here
+        falloff_fraction: 0.05,   // laser falloff tail
+    ),
 )
 ```
+Weapons with `mounts` containing `turret` must set `turn_rate > 0`; hardpoint-only
+weapons must not set it. `mount_type` is a mount property (`hardpoint` or
+`turret`); `arc` is the mount's half-angle in radians and defaults to about 6°
+for hardpoints and 120° for turrets. The projectile `kind` controls range:
+ballistic shots slow with drag and expire, rockets thrust for `fuel_time` then
+coast, and hitscan/beam weapons use `damage_distance` plus the falloff tail.
 
 ### Combat rules
 

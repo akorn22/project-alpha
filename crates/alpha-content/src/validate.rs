@@ -235,6 +235,7 @@ fn check_combat(problems: &mut Vec<ContentError>, combat: &Sourced<CombatDef>) {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn check_weapon(problems: &mut Vec<ContentError>, weapon: &Sourced<WeaponDef>) {
     let key = DefinitionKey::Weapon(weapon.id.clone());
     if weapon.name.trim().is_empty() {
@@ -261,6 +262,90 @@ fn check_weapon(problems: &mut Vec<ContentError>, weapon: &Sourced<WeaponDef>) {
             key.clone(),
             format!("spread must be >= 0, got {}", weapon.spread),
         ));
+    }
+    if weapon.mounts.is_empty() {
+        problems.push(invalid(weapon, key.clone(), "mounts must not be empty"));
+    }
+    let has_turret = weapon.mounts.contains(&crate::defs::MountType::Turret);
+    match weapon.turn_rate {
+        Some(turn_rate) if !positive(turn_rate) => problems.push(invalid(
+            weapon,
+            key.clone(),
+            format!("turn_rate must be > 0, got {turn_rate}"),
+        )),
+        Some(_) if !has_turret => problems.push(invalid(
+            weapon,
+            key.clone(),
+            "turn_rate is set, but mounts does not contain turret",
+        )),
+        None if has_turret => problems.push(invalid(
+            weapon,
+            key.clone(),
+            "mounts contains turret, but turn_rate is missing",
+        )),
+        _ => {}
+    }
+    if let Some(projectile) = &weapon.projectile {
+        if let Some(speed) = projectile.speed
+            && !positive(speed)
+        {
+            problems.push(invalid(
+                weapon,
+                key.clone(),
+                format!("projectile.speed must be > 0, got {speed}"),
+            ));
+        }
+        if let Some(radius) = projectile.radius
+            && !positive(radius)
+        {
+            problems.push(invalid(
+                weapon,
+                key.clone(),
+                format!("projectile.radius must be > 0, got {radius}"),
+            ));
+        }
+        if let Some(lifetime) = projectile.lifetime
+            && !positive(lifetime)
+        {
+            problems.push(invalid(
+                weapon,
+                key.clone(),
+                format!("projectile.lifetime must be > 0, got {lifetime}"),
+            ));
+        }
+        for (field, value) in [
+            ("mass", projectile.mass),
+            ("drag", projectile.drag),
+            ("falloff_fraction", projectile.falloff_fraction),
+        ] {
+            if !non_negative(value) {
+                problems.push(invalid(
+                    weapon,
+                    key.clone(),
+                    format!("projectile.{field} must be >= 0, got {value}"),
+                ));
+            }
+        }
+        if let Some(fuel) = projectile.thrust {
+            for (field, value) in [("accel", fuel.accel), ("fuel_time", fuel.fuel_time)] {
+                if !non_negative(value) {
+                    problems.push(invalid(
+                        weapon,
+                        key.clone(),
+                        format!("projectile.thrust.{field} must be >= 0, got {value}"),
+                    ));
+                }
+            }
+        }
+        if let Some(distance) = projectile.damage_distance
+            && !positive(distance)
+        {
+            problems.push(invalid(
+                weapon,
+                key.clone(),
+                format!("projectile.damage_distance must be > 0, got {distance}"),
+            ));
+        }
     }
     if let Some(problem) = prefix_problem(weapon, key, weapon.id.as_str()) {
         problems.push(problem);
@@ -527,6 +612,15 @@ fn check_ship(problems: &mut Vec<ContentError>, ship: &Sourced<ShipDef>) {
                 ship,
                 key.clone(),
                 format!("mount `{}` has a non-finite angle", mount.id),
+            ));
+        }
+        if let Some(arc) = mount.arc
+            && (!arc.is_finite() || arc <= 0.0 || arc > std::f32::consts::PI)
+        {
+            problems.push(invalid(
+                ship,
+                key.clone(),
+                format!("mount `{}` arc must be in (0, PI], got {arc}", mount.id),
             ));
         }
         if let Some(region) = &mount.armor_region

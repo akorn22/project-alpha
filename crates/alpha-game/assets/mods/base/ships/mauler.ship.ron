@@ -45,8 +45,8 @@
         (id: "retro_left", offset: (36.0, 8.0), angle: 3.14159, size: medium, kind: engine, accepts: ["retro"]),
         (id: "retro_right", offset: (36.0, -8.0), angle: 3.14159, size: medium, kind: engine, accepts: ["retro"]),
         (id: "nose", offset: (39.0, 0.0), size: medium, kind: weapon, accepts: ["kinetic"]),
-        (id: "left_wing", offset: (12.0, 22.0), size: small, kind: weapon, accepts: ["laser"]),
-        (id: "right_wing", offset: (12.0, -22.0), size: small, kind: weapon, accepts: ["laser"]),
+        (id: "left_wing", offset: (12.0, 22.0), size: small, kind: weapon, accepts: ["laser"], mount_type: turret, arc: 2.1),
+        (id: "right_wing", offset: (12.0, -22.0), size: small, kind: weapon, accepts: ["laser"], mount_type: turret, arc: 2.1),
         (id: "plating", offset: (0.0, 0.0), size: medium, kind: armor, armor_region: "core"),
     ],
 )

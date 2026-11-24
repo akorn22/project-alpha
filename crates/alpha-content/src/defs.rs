@@ -247,6 +247,19 @@ pub struct MountDef {
     /// on the hull.
     #[serde(default)]
     pub armor_region: Option<String>,
+    /// Weapon mount behaviour. Ignored for non-weapon mounts.
+    #[serde(default)]
+    pub mount_type: MountType,
+    /// Half-angle in radians. Defaults from `mount_type` when omitted.
+    #[serde(default)]
+    pub arc: Option<f32>,
+}
+
+impl MountDef {
+    #[must_use]
+    pub fn arc(&self) -> f32 {
+        self.arc.unwrap_or_else(|| self.mount_type.default_arc())
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -323,6 +336,96 @@ pub enum DamageType {
     Ion,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MountType {
+    #[default]
+    Hardpoint,
+    Turret,
+}
+
+impl std::fmt::Display for MountType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.label())
+    }
+}
+
+impl MountType {
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            MountType::Hardpoint => "hardpoint",
+            MountType::Turret => "turret",
+        }
+    }
+
+    #[must_use]
+    pub fn default_arc(self) -> f32 {
+        match self {
+            MountType::Hardpoint => 0.10,
+            MountType::Turret => 2.1,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectileKind {
+    #[default]
+    Ballistic,
+    Hitscan,
+    Rocket,
+    Beam,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectileDef {
+    #[serde(default)]
+    pub kind: ProjectileKind,
+    /// Muzzle speed relative to the shooter. Falls back to the flat weapon field.
+    #[serde(default)]
+    pub speed: Option<f32>,
+    #[serde(default = "default_projectile_mass")]
+    pub mass: f32,
+    #[serde(default)]
+    pub radius: Option<f32>,
+    #[serde(default)]
+    pub lifetime: Option<f32>,
+    #[serde(default)]
+    pub drag: f32,
+    #[serde(default)]
+    pub thrust: Option<FuelDef>,
+    #[serde(default)]
+    pub damage_distance: Option<f32>,
+    #[serde(default = "default_falloff_fraction")]
+    pub falloff_fraction: f32,
+    #[serde(default)]
+    pub blast_radius: Option<f32>,
+    #[serde(default)]
+    pub health: Option<f32>,
+    #[serde(default)]
+    pub anti_projectile: bool,
+}
+
+fn default_projectile_mass() -> f32 {
+    0.02
+}
+fn default_falloff_fraction() -> f32 {
+    0.05
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FuelDef {
+    pub accel: f32,
+    pub fuel_time: f32,
+}
+
+fn default_hardpoint_mounts() -> Vec<MountType> {
+    vec![MountType::Hardpoint]
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WeaponDef {
@@ -335,6 +438,16 @@ pub struct WeaponDef {
     /// Damage family used by armour/shield/module resolution.
     #[serde(default)]
     pub damage_type: DamageType,
+    /// Mount types this weapon can use. Old weapons default to hardpoint-only.
+    #[serde(default = "default_hardpoint_mounts")]
+    pub mounts: Vec<MountType>,
+    /// Turret tracking rate in rad/s. Required when `mounts` contains `turret`.
+    #[serde(default)]
+    pub turn_rate: Option<f32>,
+    /// Projectile/hitscan behaviour. If omitted, the flat speed/lifetime/radius
+    /// fields below define a ballistic projectile.
+    #[serde(default)]
+    pub projectile: Option<ProjectileDef>,
     /// Seconds between shots.
     pub cooldown: f32,
     /// Projectile muzzle speed, relative to the firing ship.

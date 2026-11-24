@@ -13,7 +13,54 @@ use crate::collision::closest_point_on_segment;
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
-pub use crate::combat::{Damage, Hull as Structure};
+/// The ship's global structural hit points.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Structure {
+    pub current: f32,
+    pub max: f32,
+}
+
+impl Structure {
+    #[must_use]
+    pub fn new(max: f32) -> Self {
+        let max = max.max(0.0);
+        Self { current: max, max }
+    }
+
+    #[must_use]
+    pub fn fraction(&self) -> f32 {
+        if self.max <= 0.0 {
+            0.0
+        } else {
+            (self.current / self.max).clamp(0.0, 1.0)
+        }
+    }
+
+    #[must_use]
+    pub fn is_destroyed(&self) -> bool {
+        self.current <= 0.0
+    }
+
+    pub fn damage(&mut self, amount: f32) -> Damage {
+        if amount <= 0.0 || self.is_destroyed() {
+            return Damage::Ignored;
+        }
+        self.current = (self.current - amount).max(0.0);
+        if self.is_destroyed() {
+            Damage::Destroyed
+        } else {
+            Damage::Damaged
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Damage {
+    /// Nothing happened (already dead, or zero damage).
+    Ignored,
+    Damaged,
+    Destroyed,
+}
 
 /// A weapon's damage family. The multipliers are placeholders that can be
 /// tuned without changing the resolver.

@@ -17,7 +17,7 @@ use alpha_content::defs::{
 };
 use alpha_content::{ContentDb, ShipBuild};
 use alpha_sim::ai::AiParams;
-use alpha_sim::combat::{WeaponSpec, WeaponState};
+use alpha_sim::combat::{FuelSpec, ProjectileKind, ProjectileSpec, WeaponSpec, WeaponState};
 use alpha_sim::damage::{ArmorRegion, DamageRules, DamageType, ShipHealth, Structure};
 use alpha_sim::flight::{ControlInput, FlightParams, ShipState, Thruster, ThrusterControl};
 use alpha_sim::math::lerp_angle;
@@ -61,6 +61,18 @@ pub struct ShipBody {
     pub radius: f32,
     /// Control filled in by the player or AI systems, consumed by the step.
     pub control: ControlInput,
+}
+
+impl ShipBody {
+    /// Apply a world-space impulse at a hull-local point. Uses the ship's mass
+    /// and inertia, so off-centre hits spin as well as push.
+    pub fn apply_impulse(&mut self, local_point: Vec2, impulse: Vec2) {
+        let inverse_mass = 1.0 / self.params.mass.max(f32::EPSILON);
+        self.state.vel += impulse * inverse_mass;
+        let local_impulse = impulse.rotate(Vec2::from_angle(-self.state.heading));
+        let inverse_inertia = 1.0 / self.params.inertia.max(f32::EPSILON);
+        self.state.angular_vel += local_point.perp_dot(local_impulse) * inverse_inertia;
+    }
 }
 
 /// Structure plus regional armour. The actual resolver lives in `alpha-sim`.
@@ -149,10 +161,6 @@ pub enum Team {
 }
 
 impl Team {
-    pub fn is_hostile_to(self, other: Team) -> bool {
-        self != other
-    }
-
     pub fn bullet_color(self) -> Color {
         match self {
             Team::Player => Color::srgb(0.45, 0.95, 1.0),
@@ -209,7 +217,14 @@ impl Default for AiTarget {
 
 /// Set by the pilot systems each tick and cleared by the firing system.
 #[derive(Component, Default, Debug)]
-pub struct FireRequest(pub bool);
+pub struct FireRequest {
+    pub trigger: bool,
+    /// World-space aim point for turrets and arc checks.
+    pub aim: Option<Vec2>,
+    /// Player trigger: hardpoints fire on their mount axis even if the aim
+    /// point is outside the arc. AI/autofire must keep the target in arc.
+    pub manual: bool,
+}
 
 #[derive(Component, Debug)]
 pub struct ShipInfo {
@@ -222,6 +237,8 @@ pub struct ShipInfo {
 pub struct WeaponRuntime {
     pub spec: WeaponSpec,
     pub state: WeaponState,
+    /// Hull-local angle of a turret. Hardpoints keep their mount angle.
+    pub current_angle: f32,
 }
 
 /// One fitted module instance. The mount keeps the position/facing, the module
@@ -302,15 +319,50 @@ impl ShipSystems {
 }
 
 pub fn weapon_spec(def: &alpha_content::defs::WeaponDef) -> WeaponSpec {
+    let projectile = def.projectile.as_ref().map_or_else(
+        || ProjectileSpec {
+            kind: ProjectileKind::Ballistic,
+            speed: def.projectile_speed,
+            mass: 0.02,
+            radius: def.projectile_radius,
+            lifetime: def.projectile_lifetime,
+            ..Default::default()
+        },
+        |projectile| ProjectileSpec {
+            kind: projectile_kind(projectile.kind),
+            speed: projectile.speed.unwrap_or(def.projectile_speed),
+            mass: projectile.mass,
+            radius: projectile.radius.unwrap_or(def.projectile_radius),
+            lifetime: projectile.lifetime.unwrap_or(def.projectile_lifetime),
+            drag: projectile.drag,
+            thrust: projectile.thrust.map(|fuel| FuelSpec {
+                accel: fuel.accel,
+                fuel_time: fuel.fuel_time,
+            }),
+            damage_distance: projectile.damage_distance,
+            falloff_fraction: projectile.falloff_fraction,
+            blast_radius: projectile.blast_radius,
+            health: projectile.health,
+            anti_projectile: projectile.anti_projectile,
+        },
+    );
     WeaponSpec {
         damage: def.damage,
         damage_type: damage_type(def.damage_type),
         cooldown: def.cooldown,
-        projectile_speed: def.projectile_speed,
         spread: def.spread,
-        projectile_lifetime: def.projectile_lifetime,
-        projectile_radius: def.projectile_radius,
+        projectile,
         energy_cost: def.energy_cost,
+        turret_turn_rate: def.turn_rate,
+    }
+}
+
+fn projectile_kind(kind: alpha_content::defs::ProjectileKind) -> ProjectileKind {
+    match kind {
+        alpha_content::defs::ProjectileKind::Ballistic => ProjectileKind::Ballistic,
+        alpha_content::defs::ProjectileKind::Hitscan => ProjectileKind::Hitscan,
+        alpha_content::defs::ProjectileKind::Rocket => ProjectileKind::Rocket,
+        alpha_content::defs::ProjectileKind::Beam => ProjectileKind::Beam,
     }
 }
 
@@ -362,6 +414,7 @@ fn build_systems(build: &ShipBuild) -> (FlightParams, ShipSystems) {
                     weapon = Some(WeaponRuntime {
                         spec: weapon_spec(def),
                         state: WeaponState::default(),
+                        current_angle: mount.angle,
                     });
                 }
             }
@@ -520,6 +573,8 @@ mod tests {
                 kind: MountKind::Utility,
                 accepts: Vec::new(),
                 armor_region: None,
+                mount_type: alpha_content::defs::MountType::Hardpoint,
+                arc: None,
             },
             module: ModuleDef {
                 id: ModuleId::new(format!("test.module.{name}")).unwrap(),
@@ -537,6 +592,24 @@ mod tests {
             thruster: None,
             weapon: None,
         }
+    }
+
+    #[test]
+    fn an_off_centre_impulse_pushes_and_spins() {
+        let mut body = ShipBody {
+            state: ShipState::default(),
+            prev: ShipState::default(),
+            params: FlightParams {
+                mass: 10.0,
+                inertia: 100.0,
+                ..Default::default()
+            },
+            radius: 10.0,
+            control: ControlInput::default(),
+        };
+        body.apply_impulse(Vec2::new(0.0, 10.0), Vec2::new(10.0, 0.0));
+        assert!((body.state.vel.x - 1.0).abs() < 1e-5);
+        assert!(body.state.angular_vel < 0.0, "off-centre hit should spin");
     }
 
     #[test]

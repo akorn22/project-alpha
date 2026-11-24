@@ -1,0 +1,11 @@
+(
+    kind: "module",
+    id: "base.module.coilgun",
+    name: "Coilgun",
+    description: "A small kinetic hardpoint weapon with a narrow firing arc.",
+    size: small,
+    tags: ["kinetic"],
+    mass: 1.5,
+    health: 30.0,
+    effect: (type: "weapon", weapon: "base.weapon.coilgun"),
+)

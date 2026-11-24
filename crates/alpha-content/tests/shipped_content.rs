@@ -139,6 +139,33 @@ fn shipped_weapons_declare_their_damage_type() {
 }
 
 #[test]
+fn weapon_mount_types_are_enforced() {
+    let report = load_mods(&mods_root());
+    let kestrel = "base.ship.kestrel".parse().unwrap();
+    let pulse = "base.module.pulse_laser".parse().unwrap();
+    let coilgun = "base.module.coilgun".parse().unwrap();
+
+    assert!(
+        report
+            .db
+            .check_fitting(&kestrel, "left_wing", &pulse)
+            .is_ok(),
+        "the pulse laser is turret-capable"
+    );
+    assert!(
+        report.db.check_fitting(&kestrel, "nose", &coilgun).is_ok(),
+        "the coilgun fits the nose hardpoint"
+    );
+    assert!(
+        report
+            .db
+            .check_fitting(&kestrel, "left_wing", &coilgun)
+            .is_err(),
+        "the coilgun is hardpoint-only"
+    );
+}
+
+#[test]
 fn base_ships_are_built_from_engines_and_inertia() {
     use alpha_content::defs::ModuleKind;
 

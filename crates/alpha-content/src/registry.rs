@@ -11,8 +11,8 @@
 
 use crate::defs::{
     ArmorRegionDef, CombatDef, Definition, DefinitionKey, FactionDef, HandlingDef, ModManifest,
-    ModuleDef, ModuleKind, MountDef, MountFitting, MountKind, MountSize, ScenarioDef, ShipClass,
-    ShipDef, ShipSpawn, WeaponDef,
+    ModuleDef, ModuleKind, MountDef, MountFitting, MountKind, MountSize, MountType, ScenarioDef,
+    ShipClass, ShipDef, ShipSpawn, WeaponDef,
 };
 use crate::id::{CombatId, FactionId, ModId, ModuleId, ScenarioId, ShipId, WeaponId};
 use std::collections::BTreeMap;
@@ -217,7 +217,8 @@ impl ContentDb {
             .ok_or_else(|| BuildError::UnknownModule {
                 module: module_id.clone(),
             })?;
-        check_fit(ship, mount, module)
+        check_fit(ship, mount, module)?;
+        check_weapon_mount(self, ship, mount, module)
     }
 
     fn apply_fitting(
@@ -251,6 +252,7 @@ impl ContentDb {
             })?;
 
         check_fit(ship, mount, module)?;
+        check_weapon_mount(self, ship, mount, module)?;
 
         build.mass += module.mass;
         let mut fitted_weapon = None;
@@ -401,6 +403,31 @@ pub struct FittedModule {
     pub weapon: Option<WeaponDef>,
 }
 
+fn check_weapon_mount(
+    db: &ContentDb,
+    ship: &ShipDef,
+    mount: &MountDef,
+    module: &ModuleDef,
+) -> Result<(), BuildError> {
+    let ModuleKind::Weapon { weapon } = &module.effect else {
+        return Ok(());
+    };
+    let weapon = db.weapon(weapon).ok_or_else(|| BuildError::UnknownWeapon {
+        module: module.id.clone(),
+        weapon: weapon.clone(),
+    })?;
+    if !weapon.mounts.contains(&mount.mount_type) {
+        return Err(BuildError::WrongMountType {
+            ship: ship.id.clone(),
+            mount: mount.id.clone(),
+            mount_type: mount.mount_type,
+            module: module.id.clone(),
+            allowed: weapon.mounts.clone(),
+        });
+    }
+    Ok(())
+}
+
 fn check_fit(ship: &ShipDef, mount: &MountDef, module: &ModuleDef) -> Result<(), BuildError> {
     if mount.kind != module.effect.mount_kind() {
         return Err(BuildError::WrongKind {
@@ -444,6 +471,16 @@ pub enum BuildError {
     UnknownModule { module: ModuleId },
     #[error("unknown weapon `{weapon}` (needed by module `{module}`)")]
     UnknownWeapon { module: ModuleId, weapon: WeaponId },
+    #[error(
+        "ship `{ship}` mount `{mount}` is a {mount_type} mount, but module `{module}` only fits {allowed:?}"
+    )]
+    WrongMountType {
+        ship: ShipId,
+        mount: String,
+        mount_type: MountType,
+        module: ModuleId,
+        allowed: Vec<MountType>,
+    },
     #[error("unknown armour region `{region}` on ship `{ship}`")]
     UnknownArmorRegion { ship: ShipId, region: String },
     #[error(
