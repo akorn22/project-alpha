@@ -53,7 +53,8 @@ In the **fleet refit** screen (between scenario select and combat), the scenario
 fixes each hull; you change the modules fitted to the player ship and every AI
 wingman. The selected ship is shown in the background and can be panned by
 dragging and zoomed with the mouse wheel. Click a ship in the fleet list, click a
-mount socket on the ship, then pick a component and equip or remove it.
+mount socket on the ship (or, in the ARMOUR layer, an armour region), then pick
+a component and equip or remove it.
 
 | Refit input | Action |
 |---|---|
@@ -61,6 +62,7 @@ mount socket on the ship, then pick a component and equip or remove it.
 | mouse wheel | zoom the ship display |
 | click fleet row | select that ship |
 | click mount socket | open its component picker |
+| click armour region (ARMOUR layer) | open the plating picker for that region |
 | picker list | choose a component to compare with the equipped one |
 | `EQUIP` / `REMOVE` | apply the chosen component / empty the socket |
 | `Esc` | close the picker, or return to scenario select |

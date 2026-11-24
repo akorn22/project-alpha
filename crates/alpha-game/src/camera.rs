@@ -6,6 +6,7 @@
 
 use alpha_sim::math::{damp, damp_vec2};
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
+use bevy::picking::mesh_picking::MeshPickingCamera;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
@@ -82,6 +83,8 @@ fn spawn_camera(mut commands: Commands) {
             ..OrthographicProjection::default_2d()
         }),
         Transform::from_xyz(0.0, 0.0, 0.0),
+        // Lets the refit screen pick armour regions as meshes.
+        MeshPickingCamera,
     ));
 }
 

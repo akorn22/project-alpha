@@ -48,5 +48,7 @@
         (id: "battery", offset: (-10.0, -7.0), size: small, kind: battery, accepts: ["battery"]),
         (id: "shield", offset: (0.0, 0.0), size: small, kind: shield, accepts: ["shield"]),
         (id: "plating", offset: (0.0, 0.0), size: small, kind: armor, armor_region: "core"),
+        (id: "plating_nose", offset: (13.0, 0.0), size: small, kind: armor, armor_region: "nose"),
+        (id: "plating_rear", offset: (-17.0, 0.0), size: small, kind: armor, armor_region: "rear"),
     ],
 )

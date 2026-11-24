@@ -681,4 +681,71 @@ mod tests {
             "the mount on the border is fine"
         );
     }
+
+    #[test]
+    fn plating_goes_to_its_mount_region_unless_it_is_restricted() {
+        use crate::defs::ShipSpawn;
+        use crate::registry::BuildError;
+
+        let root = scratch_dir("plating-regions");
+        write_test_mod(&root, "test", "");
+        write(
+            &root.join("test/ships/kestrel.ron"),
+            r#"(
+                kind: "ship", id: "test.ship.kestrel", name: "Kestrel",
+                hull: 90.0, length: 20.0,
+                handling: (linear_drag: 0.3, angular_drag: 0.5),
+                armor_regions: [
+                    (id: "nose", armor: 5.0, health: 50.0,
+                     polygon: [(0.0, -6.0), (10.0, -6.0), (10.0, 6.0), (0.0, 6.0)]),
+                    (id: "core", armor: 5.0, health: 50.0,
+                     polygon: [(-10.0, -6.0), (0.0, -6.0), (0.0, 6.0), (-10.0, 6.0)]),
+                ],
+                mounts: [
+                    (id: "nose", offset: (10.0, 0.0), kind: weapon, size: small),
+                    (id: "plating_nose", offset: (5.0, 0.0), kind: armor, size: small, armor_region: "nose"),
+                    (id: "plating_core", offset: (-5.0, 0.0), kind: armor, size: small, armor_region: "core"),
+                ],
+            )"#,
+        );
+        write(
+            &root.join("test/modules/plate.ron"),
+            r#"(
+                kind: "module", id: "test.module.plate", name: "Plate", size: small,
+                effect: (type: "armor", armor_bonus: 2.0, health_bonus: 10.0),
+            )"#,
+        );
+        write(
+            &root.join("test/modules/core_plate.ron"),
+            r#"(
+                kind: "module", id: "test.module.core_plate", name: "Core Plate", size: small,
+                effect: (type: "armor", region: "core", armor_bonus: 4.0, health_bonus: 20.0),
+            )"#,
+        );
+        let report = load_mods(&root);
+        assert!(report.errors.is_empty(), "{:#?}", report.errors);
+        let spawn = |mount: &str, module: &str| -> ShipSpawn {
+            ron::from_str(&format!(
+                r#"(ship: "test.ship.kestrel", loadout: [(mount: "{mount}", module: "{module}")])"#
+            ))
+            .unwrap()
+        };
+        let armour = |spawn: &ShipSpawn, id: &str| {
+            let build = report.db.build_ship(spawn).unwrap();
+            let region = build.armor_regions.iter().find(|r| r.id == id).unwrap();
+            (region.armor, region.health)
+        };
+
+        let nose = spawn("plating_nose", "test.module.plate");
+        assert_eq!(armour(&nose, "nose"), (7.0, 60.0));
+        assert_eq!(armour(&nose, "core"), (5.0, 50.0));
+        let core = spawn("plating_core", "test.module.core_plate");
+        assert_eq!(armour(&core, "core"), (9.0, 70.0));
+        assert!(matches!(
+            report
+                .db
+                .build_ship(&spawn("plating_nose", "test.module.core_plate")),
+            Err(BuildError::ArmorRegionMismatch { .. })
+        ));
+    }
 }

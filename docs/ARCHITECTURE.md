@@ -163,7 +163,11 @@ its mount sockets in world space, with the regular 2D camera repurposed for
 zoom and pan; `hangar::ui` draws the fleet list, statistics and component picker
 as floating UI nodes above it. Sockets are picked with `bevy_picking`
 (`PointerClick`/`PointerOver` observers), and the picker lists only modules that
-fit the clicked socket. Every interaction goes through `FleetRefit`, and the
+fit the clicked socket. Armour mounts have no socket: in the armour layer each
+armour region is an invisible mesh carrying the `Slot` of the mount that plates
+it, picked through `MeshPickingPlugin` (restricted to entities with `Pickable`
+and the camera marked `MeshPickingCamera`). A click that ends a pan drag is
+ignored. Every interaction goes through `FleetRefit`, and the
 drawing systems redraw from that single resource.
 
 `RunStats` is reset by the arena and snapshotted while the player exists

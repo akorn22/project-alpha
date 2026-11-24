@@ -330,3 +330,57 @@ fn base_ships_are_built_from_engines_and_inertia() {
             >= 3
     );
 }
+
+#[test]
+fn plating_reinforces_the_region_of_its_mount() {
+    use alpha_content::defs::MountFitting;
+
+    let report = load_mods(&mods_root());
+    let db = &report.db;
+    let scenario = db.default_scenario().expect("a default scenario");
+    let region = |spawn: &alpha_content::defs::ShipSpawn, id: &str| {
+        let build = db.build_ship(spawn).expect("the loadout builds");
+        let region = build
+            .armor_regions
+            .iter()
+            .find(|region| region.id == id)
+            .expect("the region exists")
+            .clone();
+        (region.armor, region.health)
+    };
+    let fit = |mount: &str, module: &str| MountFitting {
+        mount: mount.to_owned(),
+        module: module.parse().unwrap(),
+        group: None,
+        autofire: None,
+    };
+
+    let base = scenario.player.clone();
+    let (nose_armor, nose_health) = region(&base, "nose");
+    let (rear_armor, rear_health) = region(&base, "rear");
+    let core_before = region(&base, "core");
+
+    let mut plated = base.clone();
+    plated
+        .loadout
+        .retain(|fitting| !fitting.mount.starts_with("plating_"));
+    plated
+        .loadout
+        .push(fit("plating_nose", "base.module.composite_plating"));
+    plated
+        .loadout
+        .push(fit("plating_rear", "base.module.light_plating"));
+    assert_eq!(
+        region(&plated, "nose"),
+        (nose_armor + 6.0, nose_health + 60.0)
+    );
+    assert_eq!(
+        region(&plated, "rear"),
+        (rear_armor + 3.0, rear_health + 135.0)
+    );
+    assert_eq!(
+        region(&plated, "core"),
+        core_before,
+        "other regions are untouched"
+    );
+}

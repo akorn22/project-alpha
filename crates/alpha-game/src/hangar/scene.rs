@@ -1,17 +1,19 @@
 //! The world-space part of the hangar: a ship display that can be zoomed and
-//! panned, with clickable mount sockets.
+//! panned, with clickable mount sockets. In the armour layer the armour regions
+//! themselves are the click targets; armour mounts have no socket.
 //!
 //! The hangar deliberately draws the same kind of vector hull as combat, just
 //! much larger and with the sockets exposed. The UI panels are ordinary Bevy UI
 //! nodes and therefore float above this scene. Everything here despawns with
 //! [`AppState::Hangar`].
 
-use alpha_content::ContentDb;
 use alpha_content::defs::{
     ModuleDef, ModuleKind, MountDef, MountFitting, MountKind, MountSize, ShipDef,
 };
 use alpha_content::id::ShipId;
+use alpha_content::{ContentDb, ShipBuild};
 use bevy::input::mouse::MouseScrollUnit;
+use bevy::picking::mesh_picking::{MeshPickingPlugin, MeshPickingSettings};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
@@ -19,7 +21,7 @@ use super::refit::{FleetRefit, RefitShip, loadout_module};
 use super::ui::{HangarUi, RefitLayer};
 use crate::content::GameContent;
 use crate::flight::cursor_world;
-use crate::ship::{group_color, hull_mesh, hull_polygons};
+use crate::ship::{group_color, hull_mesh, hull_polygons, polygon_mesh};
 use crate::state::AppState;
 
 /// The ship is displayed nose-up, so it fits between the left and right panels.
@@ -37,12 +39,26 @@ pub(super) struct HangarScenePlugin;
 
 impl Plugin for HangarScenePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<HangarView>()
+        // Armour regions are picked as meshes. Only entities with `Pickable`
+        // and cameras marked `MeshPickingCamera` take part, so combat hulls
+        // are never ray cast.
+        app.add_plugins(MeshPickingPlugin)
+            .insert_resource(MeshPickingSettings {
+                require_markers: true,
+                ..default()
+            })
+            .init_resource::<HangarView>()
             .init_resource::<HangarScene>()
             .add_systems(OnEnter(AppState::Hangar), setup_scene)
             .add_systems(
                 Update,
-                (sync_scene, apply_camera, update_slot_visuals, draw_scene)
+                (
+                    sync_scene,
+                    apply_camera,
+                    update_slot_visuals,
+                    update_region_slots,
+                    draw_scene,
+                )
                     .chain()
                     .run_if(in_state(AppState::Hangar)),
             )
@@ -55,6 +71,9 @@ impl Plugin for HangarScenePlugin {
 pub(super) struct HangarView {
     pub(super) center: Vec2,
     pub(super) scale: f32,
+    /// Pixels the pointer has dragged since the last press, so a click that
+    /// ends a pan does not open the picker.
+    pub(super) drag_travel: f32,
 }
 
 impl Default for HangarView {
@@ -62,9 +81,13 @@ impl Default for HangarView {
         Self {
             center: Vec2::ZERO,
             scale: 0.11,
+            drag_travel: 0.0,
         }
     }
 }
+
+/// Pointer travel beyond which a press counts as a drag, not a click.
+pub(super) const CLICK_SLOP: f32 = 4.0;
 
 #[derive(Resource, Default)]
 struct HangarScene {
@@ -89,6 +112,15 @@ struct ShipDisplay;
 pub(super) struct Slot {
     pub(super) ship: usize,
     pub(super) mount: usize,
+}
+
+/// An armour region's click target; it also carries the [`Slot`] of the
+/// armour mount that plates the region. Filled faintly when hovered or
+/// selected.
+#[derive(Component)]
+struct RegionSlot {
+    ship: usize,
+    mount: usize,
 }
 
 #[derive(Component)]
@@ -123,6 +155,7 @@ fn setup_scene(
     *view = HangarView {
         center: Vec2::ZERO,
         scale: fit_scale(content.as_deref(), &refit),
+        drag_travel: 0.0,
     };
 
     let root = commands
@@ -146,6 +179,7 @@ fn setup_scene(
     });
     commands
         .entity(root)
+        .observe(on_press)
         .observe(on_pan_drag)
         .observe(on_scroll);
 }
@@ -269,6 +303,33 @@ fn spawn_ship_display(
                         .and_then(|id| db.module(id))
                         .map(|module| &module.def);
                     spawn_slot(display, ship_index, mount_index, mount, module);
+                }
+
+                // Each armour region opens the picker of the mount that
+                // plates it.
+                for region in &hull.armor_regions {
+                    let Some(mount_index) = hull.mounts.iter().position(|mount| {
+                        mount.kind == MountKind::Armor
+                            && mount.armor_region.as_deref() == Some(region.id.as_str())
+                    }) else {
+                        continue;
+                    };
+                    display.spawn((
+                        Name::new("armour region"),
+                        RegionSlot {
+                            ship: ship_index,
+                            mount: mount_index,
+                        },
+                        Slot {
+                            ship: ship_index,
+                            mount: mount_index,
+                        },
+                        Mesh2d(meshes.add(polygon_mesh(std::slice::from_ref(&region.polygon)))),
+                        MeshMaterial2d(materials.add(Color::NONE)),
+                        Transform::from_xyz(0.0, 0.0, 1.5),
+                        Visibility::Hidden,
+                        Pickable::IGNORE,
+                    ));
                 }
             });
     });
@@ -430,10 +491,15 @@ fn apply_camera(
     }
 }
 
+fn on_press(_press: On<PointerPress>, mut view: ResMut<HangarView>) {
+    view.drag_travel = 0.0;
+}
+
 fn on_pan_drag(drag: On<PointerDrag>, mut view: ResMut<HangarView>) {
     if drag.button != PointerButton::Primary && drag.button != PointerButton::Middle {
         return;
     }
+    view.drag_travel += drag.delta.length();
     view.center.x -= drag.delta.x * view.scale;
     view.center.y += drag.delta.y * view.scale;
     view.center = view
@@ -521,7 +587,9 @@ fn update_slot_visuals(
     for (body, mut sprite, mut visibility, mut pickable) in &mut bodies {
         let selected = refit.selected == body.ship && refit.selected_mount == body.mount;
         let hovered = refit.selected == body.ship && ui.hovered_slot == Some(body.mount);
-        let on_layer = ui.layer.matches(body.kind);
+        // Armour is fitted by clicking its region, so armour mounts have no
+        // socket.
+        let on_layer = body.kind != MountKind::Armor && ui.layer.matches(body.kind);
         *visibility = if on_layer {
             Visibility::Inherited
         } else {
@@ -532,7 +600,13 @@ fn update_slot_visuals(
         } else {
             Pickable::IGNORE
         };
-        if !on_layer && hovered && ui.hovered_slot == Some(body.mount) {
+        // Armour mounts are hovered through their region in the armour layer.
+        let hoverable = if body.kind == MountKind::Armor {
+            ui.layer == RefitLayer::Armour
+        } else {
+            on_layer
+        };
+        if !hoverable && hovered {
             ui.hovered_slot = None;
         }
         sprite.color = if body.filled {
@@ -571,6 +645,47 @@ fn update_slot_visuals(
 }
 
 #[allow(clippy::too_many_lines)]
+/// Region click targets exist only in the armour layer.
+fn update_region_slots(
+    refit: Res<FleetRefit>,
+    ui: Res<HangarUi>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+    mut regions: Query<(
+        &RegionSlot,
+        &MeshMaterial2d<ColorMaterial>,
+        &mut Visibility,
+        &mut Pickable,
+    )>,
+) {
+    let active = ui.layer == RefitLayer::Armour;
+    for (region, material, mut visibility, mut pickable) in &mut regions {
+        let current = refit.selected == region.ship;
+        let fill = if current && refit.selected_mount == region.mount {
+            Color::srgba(1.0, 0.82, 0.42, 0.16)
+        } else if current && ui.hovered_slot == Some(region.mount) {
+            Color::srgba(0.85, 0.92, 1.0, 0.12)
+        } else {
+            Color::NONE
+        };
+        if let Some(mut material) = materials.get_mut(&material.0)
+            && material.color != fill
+        {
+            material.color = fill;
+        }
+        let (shown, pick) = if active {
+            (Visibility::Inherited, Pickable::default())
+        } else {
+            (Visibility::Hidden, Pickable::IGNORE)
+        };
+        if *visibility != shown {
+            *visibility = shown;
+        }
+        if *pickable != pick {
+            *pickable = pick;
+        }
+    }
+}
+
 fn draw_scene(
     view: Res<HangarView>,
     content: Option<Res<GameContent>>,
@@ -603,7 +718,8 @@ fn draw_scene(
     }
 
     if matches!(ui.layer, RefitLayer::All | RefitLayer::Armour) {
-        draw_armor_regions(hull, &refit, &rotate_point, &mut gizmos);
+        let build = content.db().build_ship(&ship.spawn).ok();
+        draw_armor_regions(hull, build.as_ref(), &refit, &rotate_point, &mut gizmos);
     }
     if matches!(ui.layer, RefitLayer::All | RefitLayer::Weapons)
         && let Some(mount) = hull.mounts.get(refit.selected_mount)
@@ -646,8 +762,11 @@ fn draw_group_badges(
     }
 }
 
+/// Region outlines, coloured by their armour with the current plating fitted
+/// (the hull's base armour if the loadout does not build).
 fn draw_armor_regions(
     hull: &ShipDef,
+    build: Option<&ShipBuild>,
     refit: &FleetRefit,
     rotate_point: &impl Fn(Vec2) -> Vec2,
     gizmos: &mut Gizmos,
@@ -662,10 +781,18 @@ fn draw_armor_regions(
             continue;
         }
         let selected = selected_region == Some(region.id.as_str());
+        let armor = build
+            .and_then(|build| {
+                build
+                    .armor_regions
+                    .iter()
+                    .find(|fitted| fitted.id == region.id)
+            })
+            .map_or(region.armor, |fitted| fitted.armor);
         let color = if selected {
             Color::srgb(1.0, 0.82, 0.42)
         } else {
-            armour_color(region.armor)
+            armour_color(armor)
         };
         let mut points: Vec<Vec2> = region
             .polygon

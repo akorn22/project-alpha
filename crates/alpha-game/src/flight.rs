@@ -521,14 +521,14 @@ pub(crate) fn tick_power(
         if let Some(index) =
             systems.repair(dt, rules.module_repair_rate, rules.module_online_fraction)
         {
-            let module = systems.modules[index].module.clone();
+            let module = systems.modules[index].clone();
             crate::ship::set_module_online(
                 &mut health,
                 energy.as_deref_mut().map(|energy| &mut energy.0),
                 &module,
                 true,
             );
-            info!("module back online: {}", module.name);
+            info!("module back online: {}", module.module.name);
         }
     }
 }

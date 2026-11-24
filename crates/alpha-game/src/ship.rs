@@ -63,12 +63,17 @@ pub fn hull_polygons(hull: &ShipDef) -> Vec<Vec<Vec2>> {
         .collect()
 }
 
-/// A filled mesh of [`hull_polygons`]. Every polygon is convex (validated for
-/// armour regions), so each is a triangle fan from its first vertex.
+/// A filled mesh of [`hull_polygons`].
 pub fn hull_mesh(hull: &ShipDef) -> Mesh {
+    polygon_mesh(&hull_polygons(hull))
+}
+
+/// A filled mesh of convex polygons; each is a triangle fan from its first
+/// vertex (armour regions are validated convex).
+pub fn polygon_mesh(polygons: &[Vec<Vec2>]) -> Mesh {
     let mut positions: Vec<[f32; 3]> = Vec::new();
     let mut indices: Vec<u32> = Vec::new();
-    for polygon in hull_polygons(hull) {
+    for polygon in polygons {
         let base = u32::try_from(positions.len()).unwrap_or(u32::MAX);
         positions.extend(polygon.iter().map(|point| [point.x, point.y, 0.0]));
         for corner in 1..u32::try_from(polygon.len()).unwrap_or(0).saturating_sub(1) {
@@ -196,14 +201,17 @@ impl Health {
 
     /// Remove or restore a module's armour and shield bonuses when it goes
     /// offline or comes back online.
-    fn set_module_bonus(&mut self, module: &ModuleDef, online: bool) {
+    fn set_module_bonus(&mut self, fitted: &ModuleRuntime, online: bool) {
+        let module = &fitted.module;
         match &module.effect {
             ModuleKind::Armor {
-                region: Some(region),
                 armor_bonus,
                 health_bonus,
                 ..
             } => {
+                let Some(region) = module.armor_region(&fitted.mount) else {
+                    return;
+                };
                 if online {
                     self.restore_armor_bonus(region, *armor_bonus, *health_bonus);
                 } else {
@@ -264,14 +272,14 @@ impl Health {
 pub fn set_module_online(
     health: &mut Health,
     energy: Option<&mut EnergyState>,
-    module: &ModuleDef,
+    fitted: &ModuleRuntime,
     online: bool,
 ) {
-    health.set_module_bonus(module, online);
+    health.set_module_bonus(fitted, online);
     let Some(energy) = energy else {
         return;
     };
-    match module.effect {
+    match fitted.module.effect {
         ModuleKind::Reactor { power } if online => energy.restore_reactor(power),
         ModuleKind::Reactor { power } => energy.disable_reactor(power),
         ModuleKind::Battery { capacity } if online => energy.restore_battery(capacity),
@@ -1213,7 +1221,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn an_armour_plate_loses_its_bonus_offline_and_regains_it_online() {
+    fn a_plate_on_a_region_mount_loses_its_bonus_offline_and_regains_it_online() {
         let mut health = Health(ShipHealth::new(
             Structure::new(100.0),
             vec![ArmorRegion::new(
@@ -1228,21 +1236,15 @@ pub(crate) mod tests {
                 100.0,
             )],
         ));
-        let module = ModuleDef {
-            id: ModuleId::new("test.module.plate").unwrap(),
-            name: "plate".into(),
-            description: String::new(),
-            size: MountSize::Small,
-            mass: 1.0,
-            health: 1.0,
-            tags: Vec::new(),
-            effect: ModuleKind::Armor {
-                region: Some("core".into()),
-                armor_bonus: 3.0,
-                health_bonus: 30.0,
-                structure_bonus: 0.0,
-            },
+        // The plate names no region; it reinforces its mount's.
+        let mut module = module("plate", Vec2::ZERO, 1.0);
+        module.module.effect = ModuleKind::Armor {
+            region: None,
+            armor_bonus: 3.0,
+            health_bonus: 30.0,
+            structure_bonus: 0.0,
         };
+        module.mount.armor_region = Some("core".into());
         set_module_online(&mut health, None, &module, false);
         assert_eq!(health.armor[0].armor, 5.0);
         assert_eq!(health.armor[0].max_health, 70.0);
@@ -1256,10 +1258,8 @@ pub(crate) mod tests {
 
     #[test]
     fn a_repaired_reactor_gives_its_output_back() {
-        let reactor = ModuleDef {
-            effect: ModuleKind::Reactor { power: 6.0 },
-            ..module("reactor", Vec2::ZERO, 10.0).module
-        };
+        let mut reactor = module("reactor", Vec2::ZERO, 10.0);
+        reactor.module.effect = ModuleKind::Reactor { power: 6.0 };
         let mut health = Health(ShipHealth::new(Structure::new(100.0), Vec::new()));
         let mut energy = EnergyState::new(10.0, 6.0, true);
         set_module_online(&mut health, Some(&mut energy), &reactor, false);

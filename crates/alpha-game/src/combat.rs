@@ -950,7 +950,7 @@ fn apply_impacts(
             let mount = systems.modules[index].mount.clone();
             let damage =
                 result.structure_damage * rules.damage.profile(impact.damage_type).module_damage;
-            let disabled_module = systems.modules[index].module.clone();
+            let disabled_module = systems.modules[index].clone();
             if systems.damage_module(index, damage) {
                 set_module_online(
                     &mut health,

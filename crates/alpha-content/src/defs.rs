@@ -551,6 +551,19 @@ pub struct ModuleDef {
     pub effect: ModuleKind,
 }
 
+impl ModuleDef {
+    /// The armour region this module reinforces when fitted to `mount`: its
+    /// own region if it names one, otherwise the mount's. `None` for
+    /// non-armour modules and for a brace in a mount without a region.
+    #[must_use]
+    pub fn armor_region<'a>(&'a self, mount: &'a MountDef) -> Option<&'a str> {
+        match &self.effect {
+            ModuleKind::Armor { region, .. } => region.as_deref().or(mount.armor_region.as_deref()),
+            _ => None,
+        }
+    }
+}
+
 /// What a module does, picked with a `type` field inside `effect`:
 ///
 /// ```ron
@@ -563,7 +576,9 @@ pub enum ModuleKind {
         weapon: WeaponId,
     },
     Armor {
-        /// Armour region reinforced by this module. Omit for a structure brace.
+        /// Armour region this module is restricted to. Omit it for plating
+        /// that reinforces whichever region its mount covers (or, in a mount
+        /// without a region, for a structure brace).
         #[serde(default)]
         region: Option<String>,
         /// Additional mitigation value for the region.

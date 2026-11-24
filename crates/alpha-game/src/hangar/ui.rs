@@ -10,12 +10,12 @@
 //! hotkey hints or instruction blocks, only labels and controls that describe
 //! what they do.
 
-use alpha_content::ContentDb;
 use alpha_content::defs::{
     AutofirePriority, DamageProfileDef, DamageType, EngineControl, ModuleDef, ModuleKind, MountDef,
     MountFitting, ProjectileKind, ShipDef, WeaponDef,
 };
 use alpha_content::id::ModuleId;
+use alpha_content::{ContentDb, ShipBuild};
 use bevy::prelude::*;
 use bevy::text::FontSize;
 use bevy::ui::RepeatedGridTrack;
@@ -25,7 +25,7 @@ use std::fmt::Write as _;
 use super::refit::{
     FleetRefit, RefitShip, ShipStats, loadout_differs, loadout_module, visible_modules,
 };
-use super::scene::Slot;
+use super::scene::{CLICK_SLOP, HangarView, Slot};
 use crate::content::GameContent;
 use crate::menu::SelectedScenario;
 use crate::ship::priority_label;
@@ -1558,6 +1558,7 @@ fn on_hangar_click(
     fleet_rows: Query<&FleetRow>,
     module_options: Query<&ModuleOption>,
     slots: Query<&Slot>,
+    view: Res<HangarView>,
 ) {
     if *state.get() != AppState::Hangar || click.button != PointerButton::Primary {
         return;
@@ -1646,6 +1647,7 @@ fn on_hangar_click(
     }
 
     if let Ok(slot) = slots.get(target)
+        && view.drag_travel <= CLICK_SLOP
         && let Some(content) = content
     {
         let selection = {
@@ -2422,7 +2424,15 @@ fn comparison_rows(
     let candidate_armor = armor_of(candidate);
     let equipped_armor = armor_of(equipped);
     if candidate_armor.is_some() || equipped_armor.is_some() {
-        push_text_rows(&mut rows, candidate, equipped, &[("Region", armor_region)]);
+        let region = |module: Option<&ModuleDef>| {
+            module.and_then(|module| match module.effect {
+                ModuleKind::Armor { .. } => {
+                    Some(module.armor_region(mount).unwrap_or("structure").to_owned())
+                }
+                _ => None,
+            })
+        };
+        push_text(&mut rows, "Region", region(candidate), region(equipped));
         push_numeric_rows(
             &mut rows,
             candidate_armor,
@@ -2493,11 +2503,8 @@ fn comparison_rows(
         &[("Tags", |module| tags_of(Some(module)))],
     );
 
-    let current_stats = db
-        .build_ship(&ship.spawn)
-        .ok()
-        .map(|build| ShipStats::from_build(&build));
-    let candidate_stats = candidate.and_then(|module| {
+    let current_build = db.build_ship(&ship.spawn).ok();
+    let candidate_build = candidate.and_then(|module| {
         let mut spawn = ship.spawn.clone();
         spawn.loadout.retain(|fitting| fitting.mount != mount.id);
         spawn.loadout.push(MountFitting {
@@ -2506,10 +2513,10 @@ fn comparison_rows(
             group: None,
             autofire: None,
         });
-        db.build_ship(&spawn)
-            .ok()
-            .map(|build| ShipStats::from_build(&build))
+        db.build_ship(&spawn).ok()
     });
+    let current_stats = current_build.as_ref().map(ShipStats::from_build);
+    let candidate_stats = candidate_build.as_ref().map(ShipStats::from_build);
 
     push_section(&mut rows, "PROJECTED SHIP");
     push_numeric_rows(
@@ -2564,6 +2571,27 @@ fn comparison_rows(
         current_stats,
         &[("Systems", |stats| Some(stats.modules as f32), 0, "", true)],
     );
+    // The region this mount plates, as it would be with each module fitted.
+    if let Some(region_id) = mount.armor_region.as_deref() {
+        let region = |build: Option<&ShipBuild>| {
+            build.and_then(|build| {
+                build
+                    .armor_regions
+                    .iter()
+                    .find(|region| region.id == region_id)
+                    .map(|region| (region.armor, region.health))
+            })
+        };
+        push_numeric_rows(
+            &mut rows,
+            region(candidate_build.as_ref()),
+            region(current_build.as_ref()),
+            &[
+                ("Region armour", |(armor, _)| Some(armor), 0, "", true),
+                ("Region hp", |(_, health)| Some(health), 0, "", true),
+            ],
+        );
+    }
 
     rows
 }
@@ -2961,15 +2989,6 @@ fn engine_energy(module: &ModuleDef) -> Option<f32> {
         ModuleKind::Engine {
             energy_per_thrust, ..
         } => Some(energy_per_thrust),
-        _ => None,
-    }
-}
-
-fn armor_region(module: &ModuleDef) -> Option<String> {
-    match &module.effect {
-        ModuleKind::Armor { region, .. } => {
-            Some(region.clone().unwrap_or_else(|| "structure".to_owned()))
-        }
         _ => None,
     }
 }

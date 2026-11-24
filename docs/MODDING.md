@@ -171,8 +171,13 @@ strings.
         (id: "nose", offset: (28.0, 0.0), size: small, kind: weapon, accepts: ["laser"]),
         (id: "left_wing", offset: (8.0, 16.0), size: small, kind: weapon,
          accepts: ["laser"], mount_type: turret, arc: 2.1),
+        // One armour mount per region, so every region can be plated.
         (id: "plating", offset: (0.0, 0.0), size: small, kind: armor,
          armor_region: "core"),
+        (id: "plating_nose", offset: (15.0, 0.0), size: small, kind: armor,
+         armor_region: "nose"),
+        (id: "plating_rear", offset: (-19.0, 0.0), size: small, kind: armor,
+         armor_region: "rear"),
     ],
     sprite: "sprites/falcon.png", // optional, reserved: not rendered yet
 )
@@ -386,12 +391,21 @@ and duplicates.
 | Effect | Fields | Applied today |
 |---|---|---|
 | `weapon` | `weapon` | yes, fires if the module is operational |
-| `armor` | `region`, `armor_bonus`, `health_bonus`, `structure_bonus` | yes; reinforces a hull region or adds structure. |
+| `armor` | `region`, `armor_bonus`, `health_bonus`, `structure_bonus` | yes; reinforces the armour region of the mount it is fitted to (see below), and/or adds structure. |
 | `engine` | `thrust`, `control`, `energy_per_thrust` | yes, becomes a thruster and optionally draws energy |
 | `shield` | `capacity`, `regen`, `upkeep`, `regen_cost`, `recharge_delay` | yes, a global shield pool with overload and manual disable |
 | `reactor` | `power` | yes, continuous energy output |
 | `battery` | `capacity` | yes, energy storage |
 | `utility` | — | parsed, reserved |
+
+**Armour plating.** An armour mount names the region it covers with
+`armor_region`. A plating module without a `region` reinforces whichever region
+its mount covers, so the same plate can go on the nose or the stern. A module
+that sets `region` is restricted to mounts on that region. A plate in a mount
+without a region (or with only `structure_bonus`) is a structure brace. The base
+game ships `light_plating` (small: +3 armour, +135 hp), `composite_plating`
+(small: +6 armour, +60 hp, heavier) and `heavy_plating` (medium: +5 armour,
++300 hp, much heavier).
 
 A module fits a mount when **all** of these hold:
 

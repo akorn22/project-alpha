@@ -277,45 +277,33 @@ impl ContentDb {
                 structure_bonus,
             } => {
                 build.hull += *structure_bonus;
-                match (mount.armor_region.as_deref(), region.as_deref()) {
-                    (Some(mount_region), Some(module_region)) => {
-                        if mount_region != module_region {
-                            return Err(BuildError::ArmorRegionMismatch {
-                                mount: mount.id.clone(),
-                                mount_region: mount_region.to_owned(),
-                                module_region: module_region.to_owned(),
-                            });
-                        }
-                        let Some(armor_region) = build
-                            .armor_regions
-                            .iter_mut()
-                            .find(|candidate| candidate.id == mount_region)
-                        else {
-                            return Err(BuildError::UnknownArmorRegion {
-                                ship: ship.id.clone(),
-                                region: mount_region.to_owned(),
-                            });
-                        };
-                        armor_region.armor += *armor_bonus;
-                        armor_region.health += *health_bonus;
-                    }
-                    (None, None) => {
-                        if *structure_bonus <= 0.0 {
-                            return Err(BuildError::ArmorWithoutRegion {
-                                module: module.id.clone(),
-                            });
-                        }
-                    }
-                    // A structure brace may sit in a region mount; only the
-                    // structure bonus applies.
-                    (Some(_), None) if *structure_bonus > 0.0 => {}
-                    _ => {
-                        return Err(BuildError::ArmorRegionMismatch {
-                            mount: mount.id.clone(),
-                            mount_region: mount.armor_region.clone().unwrap_or_default(),
-                            module_region: region.clone().unwrap_or_default(),
+                // A module restricted to a region only fits a mount on it.
+                if let Some(module_region) = region.as_deref()
+                    && mount.armor_region.as_deref() != Some(module_region)
+                {
+                    return Err(BuildError::ArmorRegionMismatch {
+                        mount: mount.id.clone(),
+                        mount_region: mount.armor_region.clone().unwrap_or_default(),
+                        module_region: module_region.to_owned(),
+                    });
+                }
+                if let Some(region_id) = module.def.armor_region(mount) {
+                    let Some(armor_region) = build
+                        .armor_regions
+                        .iter_mut()
+                        .find(|candidate| candidate.id == region_id)
+                    else {
+                        return Err(BuildError::UnknownArmorRegion {
+                            ship: ship.id.clone(),
+                            region: region_id.to_owned(),
                         });
-                    }
+                    };
+                    armor_region.armor += *armor_bonus;
+                    armor_region.health += *health_bonus;
+                } else if *structure_bonus <= 0.0 {
+                    return Err(BuildError::ArmorWithoutRegion {
+                        module: module.id.clone(),
+                    });
                 }
             }
             ModuleKind::Shield {

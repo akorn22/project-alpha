@@ -85,6 +85,11 @@
         (id: "shield_fore", offset: (20.0, 0.0), size: small, kind: shield, accepts: ["shield"]),
         (id: "shield_aft", offset: (-30.0, 0.0), size: small, kind: shield, accepts: ["shield"]),
         (id: "plating_core", offset: (-50.0, 0.0), size: medium, kind: armor, armor_region: "core"),
+        (id: "plating_bow", offset: (75.0, 0.0), size: medium, kind: armor, armor_region: "bow"),
+        (id: "plating_fore", offset: (40.0, 0.0), size: medium, kind: armor, armor_region: "fore"),
+        (id: "plating_port", offset: (10.0, 44.0), size: medium, kind: armor, armor_region: "port"),
+        (id: "plating_starboard", offset: (10.0, -44.0), size: medium, kind: armor, armor_region: "starboard"),
+        (id: "plating_aft", offset: (-85.0, 0.0), size: medium, kind: armor, armor_region: "aft"),
         (id: "plating_core_2", offset: (-10.0, 0.0), size: medium, kind: armor, armor_region: "core"),
     ],
 )
