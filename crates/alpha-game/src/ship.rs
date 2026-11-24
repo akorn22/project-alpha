@@ -21,7 +21,7 @@ use alpha_sim::combat::{
     AmmoSpec, FiringSpec, FuelSpec, GuidanceSpec, ProjectileKind, ProjectileSpec, WeaponSpec,
     WeaponState,
 };
-use alpha_sim::damage::{ArmorRegion, DamageRules, DamageType, ShipHealth, Structure};
+use alpha_sim::damage::{ArmorRegion, DamageType, ShipHealth, Structure};
 use alpha_sim::energy::EnergyState;
 use alpha_sim::flight::{ControlInput, FlightParams, ShipState, Thruster, ThrusterControl};
 use alpha_sim::math::lerp_angle;
@@ -99,12 +99,22 @@ impl std::ops::DerefMut for ShipEnergy {
     }
 }
 
-/// Structure plus regional armour. The actual resolver lives in `alpha-sim`.
+/// Bevy component wrapper around the simulation health state.
 #[derive(Component, Debug, Clone)]
-pub struct Health {
-    pub structure: Structure,
-    pub armor: Vec<ArmorRegion>,
-    pub shield: Option<ShieldState>,
+pub struct Health(pub ShipHealth);
+
+impl std::ops::Deref for Health {
+    type Target = ShipHealth;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Health {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
 }
 
 impl Health {
@@ -132,35 +142,11 @@ impl Health {
             overload_time: DEFAULT_OVERLOAD_TIME,
             ..Default::default()
         });
-        Self {
-            structure: Structure::new(build.hull),
+        Self(ShipHealth::with_shield(
+            Structure::new(build.hull),
             armor,
             shield,
-        }
-    }
-
-    #[must_use]
-    pub fn is_destroyed(&self) -> bool {
-        self.structure.is_destroyed()
-    }
-
-    pub fn resolve_hit_with_rules(
-        &mut self,
-        local_point: Vec2,
-        damage: f32,
-        damage_type: DamageType,
-        rules: &DamageRules,
-    ) -> alpha_sim::damage::HitResult {
-        let mut state = ShipHealth::with_shield(
-            self.structure,
-            std::mem::take(&mut self.armor),
-            self.shield.take(),
-        );
-        let result = state.resolve_hit_with_rules(local_point, damage, damage_type, rules);
-        self.structure = state.structure;
-        self.armor = state.armor;
-        self.shield = state.shield;
-        result
+        ))
     }
 
     /// Apply the effect of a module reaching zero health.
@@ -514,7 +500,6 @@ pub fn weapon_spec(def: &alpha_content::defs::WeaponDef) -> WeaponSpec {
     WeaponSpec {
         damage: def.damage,
         damage_type: damage_type(def.damage_type),
-        cooldown: firing.cooldown,
         firing,
         ammo,
         spread: def.spread,
@@ -555,6 +540,38 @@ fn thruster_control(control: EngineControl) -> ThrusterControl {
     }
 }
 
+/// Autofire and priority a fire group falls back to when content does not set
+/// them. A group is point defence when more than half its weapons are.
+#[must_use]
+pub(crate) fn group_defaults(build: &ShipBuild, group: u8) -> (bool, AutofirePriority) {
+    let mut weapons = 0_usize;
+    let mut point_defence = 0_usize;
+    for fitted in &build.fitted {
+        if fitted.group != group {
+            continue;
+        }
+        if let Some(weapon) = &fitted.weapon {
+            weapons += 1;
+            if weapon
+                .projectile
+                .as_ref()
+                .is_some_and(|projectile| projectile.anti_projectile)
+            {
+                point_defence += 1;
+            }
+        }
+    }
+    let point_defence = point_defence * 2 > weapons;
+    (
+        point_defence,
+        if point_defence {
+            AutofirePriority::PointDefence
+        } else {
+            AutofirePriority::Target
+        },
+    )
+}
+
 /// Resolve fitted content into simulation thrusters and damageable modules.
 #[allow(clippy::too_many_lines)]
 fn build_systems(build: &ShipBuild, player: bool, seed: u64) -> (FlightParams, ShipSystems) {
@@ -562,31 +579,12 @@ fn build_systems(build: &ShipBuild, player: bool, seed: u64) -> (FlightParams, S
     let mut modules = Vec::with_capacity(build.fitted.len());
     let mut autofire_groups = 0_u8;
     let mut group_priorities = [AutofirePriority::Target; 5];
-    let mut explicit_priorities = [false; 5];
-    let mut group_weapons = [0_u8; 5];
-    let mut group_pd = [0_u8; 5];
+    for group in 1..=5 {
+        group_priorities[usize::from(group - 1)] = group_defaults(build, group).1;
+    }
     for setting in &build.group_settings {
         if let Some(slot) = group_priorities.get_mut(usize::from(setting.group.saturating_sub(1))) {
             *slot = setting.priority;
-            explicit_priorities[usize::from(setting.group.saturating_sub(1))] = true;
-        }
-    }
-    for fitted in &build.fitted {
-        if let Some(weapon) = &fitted.weapon {
-            let index = usize::from(fitted.group.saturating_sub(1).min(4));
-            group_weapons[index] = group_weapons[index].saturating_add(1);
-            if weapon
-                .projectile
-                .as_ref()
-                .is_some_and(|projectile| projectile.anti_projectile)
-            {
-                group_pd[index] = group_pd[index].saturating_add(1);
-            }
-        }
-    }
-    for index in 0..5 {
-        if !explicit_priorities[index] && group_pd[index] * 2 > group_weapons[index] {
-            group_priorities[index] = AutofirePriority::PointDefence;
         }
     }
 
@@ -617,16 +615,13 @@ fn build_systems(build: &ShipBuild, player: bool, seed: u64) -> (FlightParams, S
                 if let Some(def) = &fitted.weapon {
                     let spec = weapon_spec(def);
                     let bit = 1_u8 << (fitted.group.saturating_sub(1).min(7));
-                    let group_index = usize::from(fitted.group.saturating_sub(1).min(4));
                     let group_autofire = build
                         .group_settings
                         .iter()
                         .find(|setting| setting.group == fitted.group)
                         .and_then(|setting| setting.autofire)
                         .or(fitted.autofire)
-                        .unwrap_or(
-                            !player || group_pd[group_index] * 2 > group_weapons[group_index],
-                        );
+                        .unwrap_or(!player || group_defaults(build, fitted.group).0);
                     if group_autofire {
                         autofire_groups |= bit;
                     }
@@ -689,10 +684,7 @@ fn ai_params_for_build(build: &ShipBuild) -> AiParams {
             continue;
         };
         let spec = weapon_spec(weapon);
-        let dps = spec
-            .beam_dps
-            .unwrap_or_else(|| weapon.damage / weapon.cooldown.max(0.01));
-        let weight = dps.max(0.1);
+        let weight = spec.sustained_dps().max(0.1);
         weighted_range += spec.projectile.nominal_range() * weight;
         total_weight += weight;
         if projectile_speed.is_none() && !spec.projectile.anti_projectile {
@@ -704,9 +696,10 @@ fn ai_params_for_build(build: &ShipBuild) -> AiParams {
         return defaults;
     }
     let engage_range = weighted_range / total_weight;
+    let standoff_limit = engage_range * 0.8;
     AiParams {
         engage_range,
-        standoff: (engage_range * 0.45).clamp(80.0, engage_range * 0.8),
+        standoff: (engage_range * 0.45).clamp(80.0_f32.min(standoff_limit), standoff_limit),
         projectile_speed: projectile_speed.unwrap_or(defaults.projectile_speed),
         ..defaults
     }
@@ -894,6 +887,69 @@ mod tests {
     }
 
     #[test]
+    fn short_range_weapons_keep_the_standoff_inside_the_engage_range() {
+        use alpha_content::load_mods;
+        use std::path::Path;
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/mods");
+        let report = load_mods(&root);
+        let scenario = report
+            .db
+            .scenario(&"base.scenario.skirmish".parse().unwrap())
+            .expect("base skirmish");
+        let mut build = report
+            .db
+            .build_ship(&scenario.player)
+            .expect("Kestrel builds");
+        let index = build
+            .fitted
+            .iter()
+            .position(|fitted| fitted.weapon.is_some())
+            .expect("the Kestrel carries a weapon");
+        let mut fitted = build.fitted.remove(index);
+        let weapon = fitted.weapon.as_mut().expect("a fitted weapon");
+        weapon.projectile = None;
+        weapon.projectile_speed = 50.0;
+        weapon.projectile_lifetime = 1.0;
+        build.fitted.clear();
+        build.fitted.push(fitted);
+
+        let params = ai_params_for_build(&build);
+        assert!((params.engage_range - 50.0).abs() < 1e-4);
+        assert!(params.standoff <= params.engage_range);
+    }
+
+    #[test]
+    fn player_point_defence_groups_autofire_in_the_refit_and_at_spawn() {
+        use crate::hangar::FleetRefit;
+        use alpha_content::load_mods;
+        use std::path::Path;
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/mods");
+        let report = load_mods(&root);
+        let scenario = report
+            .db
+            .scenario(&"base.scenario.torpedo_run".parse().unwrap())
+            .expect("torpedo run");
+        let refit = FleetRefit::from_scenario(&report.db, scenario);
+        assert!(
+            refit.group_autofire(&report.db, 2),
+            "the player's point-defence group should report auto-fire on"
+        );
+
+        let build = report
+            .db
+            .build_ship(&scenario.player)
+            .expect("the Mauler builds");
+        let (_, systems) = build_systems(&build, true, 1);
+        assert_ne!(
+            systems.autofire_groups & (1 << 1),
+            0,
+            "group 2 should launch with auto-fire on"
+        );
+    }
+
+    #[test]
     fn an_off_centre_impulse_pushes_and_spins() {
         let mut body = ShipBody {
             state: ShipState::default(),
@@ -927,10 +983,9 @@ mod tests {
 
     #[test]
     fn disabling_an_armour_plate_removes_its_bonus() {
-        let mut health = Health {
-            structure: Structure::new(100.0),
-            shield: None,
-            armor: vec![ArmorRegion::new(
+        let mut health = Health(ShipHealth::new(
+            Structure::new(100.0),
+            vec![ArmorRegion::new(
                 "core",
                 vec![
                     Vec2::new(-10.0, -10.0),
@@ -941,7 +996,7 @@ mod tests {
                 8.0,
                 100.0,
             )],
-        };
+        ));
         let module = ModuleDef {
             id: ModuleId::new("test.module.plate").unwrap(),
             name: "plate".into(),

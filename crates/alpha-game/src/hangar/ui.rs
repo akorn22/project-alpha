@@ -815,7 +815,7 @@ fn spawn_groups_overlay(commands: &mut Commands, db: &ContentDb, refit: &FleetRe
                         10.5,
                         Color::srgb(0.55, 0.7, 0.84),
                     ),));
-                    spawn_group_grid(dialog, db, ship, hull);
+                    spawn_group_grid(dialog, db, refit, ship, hull);
                     dialog
                         .spawn(Node {
                             width: percent(100.0),
@@ -831,15 +831,16 @@ fn spawn_groups_overlay(commands: &mut Commands, db: &ContentDb, refit: &FleetRe
         });
 }
 
+const GROUP_LABEL_WIDTH: f32 = 270.0;
+const GROUP_CELL_WIDTH: f32 = 70.0;
+
 fn spawn_group_grid(
     parent: &mut ChildSpawnerCommands,
     db: &ContentDb,
+    refit: &FleetRefit,
     ship: &RefitShip,
     hull: &ShipDef,
 ) {
-    const LABEL_WIDTH: f32 = 270.0;
-    const CELL_WIDTH: f32 = 70.0;
-
     parent
         .spawn(Node {
             width: percent(100.0),
@@ -859,13 +860,13 @@ fn spawn_group_grid(
             })
             .with_children(|row| {
                 row.spawn(Node {
-                    width: px(LABEL_WIDTH),
+                    width: px(GROUP_LABEL_WIDTH),
                     ..default()
                 });
                 for group in 1..=5 {
                     row.spawn((
                         Node {
-                            width: px(CELL_WIDTH),
+                            width: px(GROUP_CELL_WIDTH),
                             justify_content: JustifyContent::Center,
                             ..default()
                         },
@@ -901,7 +902,7 @@ fn spawn_group_grid(
                 .with_children(|row| {
                     row.spawn((
                         Node {
-                            width: px(LABEL_WIDTH),
+                            width: px(GROUP_LABEL_WIDTH),
                             ..default()
                         },
                         label(
@@ -916,30 +917,14 @@ fn spawn_group_grid(
                             &mount.id,
                             group,
                             selected_group == group,
-                            CELL_WIDTH,
+                            GROUP_CELL_WIDTH,
                         );
                     }
                 });
             }
 
-            spawn_group_setting_row(
-                grid,
-                "AUTOFIRE",
-                LABEL_WIDTH,
-                CELL_WIDTH,
-                &ship.spawn.group_settings,
-                ship.role,
-                true,
-            );
-            spawn_group_setting_row(
-                grid,
-                "PRIORITY",
-                LABEL_WIDTH,
-                CELL_WIDTH,
-                &ship.spawn.group_settings,
-                ship.role,
-                false,
-            );
+            spawn_group_setting_row(grid, "AUTOFIRE", db, refit, ship, true);
+            spawn_group_setting_row(grid, "PRIORITY", db, refit, ship, false);
         });
 }
 
@@ -979,10 +964,9 @@ fn spawn_group_cell(
 fn spawn_group_setting_row(
     parent: &mut ChildSpawnerCommands,
     label_text: &str,
-    label_width: f32,
-    cell_width: f32,
-    settings: &[alpha_content::defs::GroupSettingDef],
-    role: super::refit::RefitRole,
+    db: &ContentDb,
+    refit: &FleetRefit,
+    ship: &RefitShip,
     autofire: bool,
 ) {
     parent
@@ -998,20 +982,17 @@ fn spawn_group_setting_row(
         .with_children(|row| {
             row.spawn((
                 Node {
-                    width: px(label_width),
+                    width: px(GROUP_LABEL_WIDTH),
                     ..default()
                 },
                 label(label_text, 9.0, Color::srgb(0.45, 0.58, 0.7)),
             ));
             for group in 1..=5 {
-                let setting = settings.iter().find(|setting| setting.group == group);
-                let on = setting
-                    .and_then(|setting| setting.autofire)
-                    .unwrap_or(role != super::refit::RefitRole::Player);
-                let priority = setting.map_or(AutofirePriority::Target, |setting| setting.priority);
+                let on = refit.group_autofire(db, group);
+                let priority = effective_priority(db, ship, group);
                 let primary = autofire && on;
                 let node = Node {
-                    width: px(cell_width),
+                    width: px(GROUP_CELL_WIDTH),
                     height: px(22.0),
                     align_items: AlignItems::Center,
                     justify_content: JustifyContent::Center,
@@ -1616,7 +1597,10 @@ fn on_hangar_click(
     }
 
     if let Ok(button) = group_autofire.get(target) {
-        let next = !refit.group_autofire(button.group);
+        let Some(content) = content.as_deref() else {
+            return;
+        };
+        let next = !refit.group_autofire(content.db(), button.group);
         refit.set_group_autofire(button.group, next);
         ui.groups_dirty = true;
         return;
@@ -2020,487 +2004,400 @@ fn comparison_rows(
 ) -> Vec<CompareRow> {
     let mut rows = Vec::new();
 
-    push_text(
+    push_text_rows(
         &mut rows,
-        "Size",
-        candidate.map(|module| module.size.label().to_owned()),
-        equipped.map(|module| module.size.label().to_owned()),
+        candidate,
+        equipped,
+        &[
+            ("Size", |module| Some(module.size.label().to_owned())),
+            ("Type", |module| {
+                Some(module.effect.mount_kind().label().to_owned())
+            }),
+        ],
     );
-    push_text(
+    push_numeric_rows(
         &mut rows,
-        "Type",
-        candidate.map(|module| module.effect.mount_kind().label().to_owned()),
-        equipped.map(|module| module.effect.mount_kind().label().to_owned()),
-    );
-    push_numeric(
-        &mut rows,
-        "Mass",
-        candidate.map(|module| module.mass),
-        equipped.map(|module| module.mass),
-        1,
-        "t",
-        false,
-    );
-    push_numeric(
-        &mut rows,
-        "Health",
-        candidate.map(|module| module.health),
-        equipped.map(|module| module.health),
-        0,
-        "",
-        true,
+        candidate,
+        equipped,
+        &[
+            ("Mass", |module| Some(module.mass), 1, "t", false),
+            ("Health", |module| Some(module.health), 0, "", true),
+        ],
     );
 
-    push_text(
+    push_text_rows(
         &mut rows,
-        "Mount kind",
-        Some(mount.kind.label().to_owned()),
-        Some(mount.kind.label().to_owned()),
+        Some(mount),
+        Some(mount),
+        &[
+            ("Mount kind", |mount| Some(mount.kind.label().to_owned())),
+            ("Mount type", |mount| {
+                Some(mount.mount_type.label().to_owned())
+            }),
+        ],
     );
-    push_text(
+    push_numeric_rows(
         &mut rows,
-        "Mount type",
-        Some(mount.mount_type.label().to_owned()),
-        Some(mount.mount_type.label().to_owned()),
+        Some(mount),
+        Some(mount),
+        &[(
+            "Arc",
+            |mount| Some(mount.arc().to_degrees()),
+            0,
+            "deg",
+            true,
+        )],
     );
-    push_numeric(
+    push_text_rows(
         &mut rows,
-        "Arc",
-        Some(mount.arc().to_degrees()),
-        Some(mount.arc().to_degrees()),
-        0,
-        "deg",
-        true,
-    );
-    push_text(
-        &mut rows,
-        "Accepts",
-        Some(if mount.accepts.is_empty() {
-            "any".to_owned()
-        } else {
-            mount.accepts.join(", ")
-        }),
-        Some(if mount.accepts.is_empty() {
-            "any".to_owned()
-        } else {
-            mount.accepts.join(", ")
-        }),
+        Some(mount),
+        Some(mount),
+        &[("Accepts", |mount| {
+            Some(if mount.accepts.is_empty() {
+                "any".to_owned()
+            } else {
+                mount.accepts.join(", ")
+            })
+        })],
     );
 
     let candidate_weapon = weapon_of(db, candidate);
     let equipped_weapon = weapon_of(db, equipped);
     if candidate_weapon.is_some() || equipped_weapon.is_some() {
-        push_text(
+        push_text_rows(
             &mut rows,
-            "Damage type",
-            candidate_weapon.map(|weapon| damage_type_label(weapon.damage_type).to_owned()),
-            equipped_weapon.map(|weapon| damage_type_label(weapon.damage_type).to_owned()),
+            candidate_weapon,
+            equipped_weapon,
+            &[("Damage type", |weapon| {
+                Some(damage_type_label(weapon.damage_type).to_owned())
+            })],
         );
         let group = effective_group(db, ship, mount);
-        let group_text = Some(group.to_string());
-        push_text(&mut rows, "Group", group_text.clone(), group_text);
+        let group_text = group.to_string();
+        push_text(
+            &mut rows,
+            "Group",
+            Some(group_text.clone()),
+            Some(group_text),
+        );
+        let autofire = autofire_label(ship, group);
         push_text(
             &mut rows,
             "Autofire",
-            Some(autofire_label(ship, group)),
-            Some(autofire_label(ship, group)),
+            Some(autofire.clone()),
+            Some(autofire),
         );
+        let priority = priority_label(effective_priority(db, ship, group)).to_owned();
         push_text(
             &mut rows,
             "Priority",
-            Some(priority_label(effective_priority(db, ship, group)).to_owned()),
-            Some(priority_label(effective_priority(db, ship, group)).to_owned()),
+            Some(priority.clone()),
+            Some(priority),
         );
-        push_numeric(
+        push_weapon_numeric_rows(
             &mut rows,
-            "Damage",
-            candidate_weapon.map(|weapon| weapon.damage),
-            equipped_weapon.map(|weapon| weapon.damage),
-            0,
-            "",
-            true,
+            db,
+            candidate_weapon,
+            equipped_weapon,
+            &[
+                ("Damage", |weapon, _| Some(weapon.damage), 0, "", true),
+                ("Cooldown", |weapon, _| Some(weapon.cooldown), 2, "s", false),
+                ("DPS", |weapon, _| Some(weapon_dps(weapon)), 1, "", true),
+                (
+                    "Muzzle speed",
+                    |weapon, _| Some(weapon.projectile_speed),
+                    0,
+                    "u/s",
+                    true,
+                ),
+                ("Spread", |weapon, _| Some(weapon.spread), 3, "rad", false),
+                (
+                    "Tracking",
+                    |weapon, _| Some(weapon.turn_rate),
+                    2,
+                    "rad/s",
+                    true,
+                ),
+            ],
         );
-        push_numeric(
+        push_weapon_numeric_rows(
             &mut rows,
-            "Cooldown",
-            candidate_weapon.map(|weapon| weapon.cooldown),
-            equipped_weapon.map(|weapon| weapon.cooldown),
-            2,
-            "s",
-            false,
+            db,
+            candidate_weapon,
+            equipped_weapon,
+            &[
+                (
+                    "Impulse",
+                    |weapon, db| Some(weapon_impulse(db, weapon)),
+                    2,
+                    "x",
+                    true,
+                ),
+                (
+                    "Armour resistance",
+                    |weapon, db| weapon_profile(db, weapon).map(|profile| profile.armor_resistance),
+                    2,
+                    "x",
+                    false,
+                ),
+                (
+                    "Armour damage",
+                    |weapon, db| weapon_profile(db, weapon).map(|profile| profile.armor_damage),
+                    2,
+                    "x",
+                    true,
+                ),
+                (
+                    "Structure damage",
+                    |weapon, db| weapon_profile(db, weapon).map(|profile| profile.structure_damage),
+                    2,
+                    "x",
+                    true,
+                ),
+                (
+                    "Shield damage",
+                    |weapon, db| weapon_profile(db, weapon).map(|profile| profile.shield_damage),
+                    2,
+                    "x",
+                    true,
+                ),
+                (
+                    "Module damage",
+                    |weapon, db| weapon_profile(db, weapon).map(|profile| profile.module_damage),
+                    2,
+                    "x",
+                    true,
+                ),
+                (
+                    "Projectile damage",
+                    |weapon, db| {
+                        weapon_profile(db, weapon).map(|profile| profile.projectile_damage)
+                    },
+                    2,
+                    "x",
+                    true,
+                ),
+                (
+                    "Range",
+                    |weapon, _| Some(weapon_range(weapon)),
+                    0,
+                    "u",
+                    true,
+                ),
+            ],
         );
-        push_numeric(
+        push_text_rows(
             &mut rows,
-            "DPS",
-            candidate_weapon.map(weapon_dps),
-            equipped_weapon.map(weapon_dps),
-            1,
-            "",
-            true,
+            candidate_weapon,
+            equipped_weapon,
+            &[("Projectile", |weapon| {
+                Some(projectile_kind_label(weapon_projectile_kind(weapon)).to_owned())
+            })],
         );
-        push_numeric(
+        push_weapon_numeric_rows(
             &mut rows,
-            "Muzzle speed",
-            candidate_weapon.map(|weapon| weapon.projectile_speed),
-            equipped_weapon.map(|weapon| weapon.projectile_speed),
-            0,
-            "u/s",
-            true,
+            db,
+            candidate_weapon,
+            equipped_weapon,
+            &[
+                (
+                    "Projectile mass",
+                    |weapon, _| Some(weapon_projectile_mass(weapon)),
+                    3,
+                    "t",
+                    true,
+                ),
+                (
+                    "Projectile radius",
+                    |weapon, _| Some(weapon_projectile_radius(weapon)),
+                    1,
+                    "u",
+                    true,
+                ),
+                (
+                    "Lifetime",
+                    |weapon, _| Some(weapon_projectile_lifetime(weapon)),
+                    2,
+                    "s",
+                    true,
+                ),
+                (
+                    "Drag",
+                    |weapon, _| Some(weapon_projectile_drag(weapon)),
+                    2,
+                    "/s",
+                    false,
+                ),
+                (
+                    "Thrust",
+                    |weapon, _| weapon_projectile_fuel(weapon).map(|fuel| fuel.accel),
+                    1,
+                    "u/s2",
+                    true,
+                ),
+                (
+                    "Fuel time",
+                    |weapon, _| weapon_projectile_fuel(weapon).map(|fuel| fuel.fuel_time),
+                    2,
+                    "s",
+                    true,
+                ),
+                (
+                    "Full-damage range",
+                    |weapon, _| {
+                        weapon
+                            .projectile
+                            .as_ref()
+                            .and_then(|projectile| projectile.damage_distance)
+                    },
+                    0,
+                    "u",
+                    true,
+                ),
+                (
+                    "Falloff",
+                    |weapon, _| Some(weapon_projectile_falloff(weapon)),
+                    2,
+                    "x",
+                    false,
+                ),
+                (
+                    "Blast radius",
+                    |weapon, _| {
+                        weapon
+                            .projectile
+                            .as_ref()
+                            .and_then(|projectile| projectile.blast_radius)
+                    },
+                    0,
+                    "u",
+                    true,
+                ),
+                (
+                    "Projectile health",
+                    |weapon, _| {
+                        weapon
+                            .projectile
+                            .as_ref()
+                            .and_then(|projectile| projectile.health)
+                    },
+                    1,
+                    "",
+                    true,
+                ),
+            ],
         );
-        push_numeric(
+        push_text_rows(
             &mut rows,
-            "Spread",
-            candidate_weapon.map(|weapon| weapon.spread),
-            equipped_weapon.map(|weapon| weapon.spread),
-            3,
-            "rad",
-            false,
+            candidate_weapon,
+            equipped_weapon,
+            &[("Anti-projectile", |weapon| {
+                Some(bool_label(weapon_anti_projectile(weapon)))
+            })],
         );
-        push_numeric(
+        push_weapon_numeric_rows(
             &mut rows,
-            "Tracking",
-            candidate_weapon.map(|weapon| weapon.turn_rate),
-            equipped_weapon.map(|weapon| weapon.turn_rate),
-            2,
-            "rad/s",
-            true,
-        );
-        push_numeric(
-            &mut rows,
-            "Impulse",
-            candidate_weapon.map(|weapon| weapon_impulse(db, weapon)),
-            equipped_weapon.map(|weapon| weapon_impulse(db, weapon)),
-            2,
-            "x",
-            true,
-        );
-        let candidate_profile = candidate_weapon.and_then(|weapon| weapon_profile(db, weapon));
-        let equipped_profile = equipped_weapon.and_then(|weapon| weapon_profile(db, weapon));
-        push_numeric(
-            &mut rows,
-            "Armour resistance",
-            candidate_profile.map(|profile| profile.armor_resistance),
-            equipped_profile.map(|profile| profile.armor_resistance),
-            2,
-            "x",
-            false,
-        );
-        push_numeric(
-            &mut rows,
-            "Armour damage",
-            candidate_profile.map(|profile| profile.armor_damage),
-            equipped_profile.map(|profile| profile.armor_damage),
-            2,
-            "x",
-            true,
-        );
-        push_numeric(
-            &mut rows,
-            "Structure damage",
-            candidate_profile.map(|profile| profile.structure_damage),
-            equipped_profile.map(|profile| profile.structure_damage),
-            2,
-            "x",
-            true,
-        );
-        push_numeric(
-            &mut rows,
-            "Shield damage",
-            candidate_profile.map(|profile| profile.shield_damage),
-            equipped_profile.map(|profile| profile.shield_damage),
-            2,
-            "x",
-            true,
-        );
-        push_numeric(
-            &mut rows,
-            "Module damage",
-            candidate_profile.map(|profile| profile.module_damage),
-            equipped_profile.map(|profile| profile.module_damage),
-            2,
-            "x",
-            true,
-        );
-        push_numeric(
-            &mut rows,
-            "Projectile damage",
-            candidate_profile.map(|profile| profile.projectile_damage),
-            equipped_profile.map(|profile| profile.projectile_damage),
-            2,
-            "x",
-            true,
-        );
-        push_numeric(
-            &mut rows,
-            "Range",
-            candidate_weapon.map(weapon_range),
-            equipped_weapon.map(weapon_range),
-            0,
-            "u",
-            true,
-        );
-        push_text(
-            &mut rows,
-            "Projectile",
-            candidate_weapon
-                .map(|weapon| projectile_kind_label(weapon_projectile_kind(weapon)).to_owned()),
-            equipped_weapon
-                .map(|weapon| projectile_kind_label(weapon_projectile_kind(weapon)).to_owned()),
-        );
-        push_numeric(
-            &mut rows,
-            "Projectile mass",
-            candidate_weapon.map(weapon_projectile_mass),
-            equipped_weapon.map(weapon_projectile_mass),
-            3,
-            "t",
-            true,
-        );
-        push_numeric(
-            &mut rows,
-            "Projectile radius",
-            candidate_weapon.map(weapon_projectile_radius),
-            equipped_weapon.map(weapon_projectile_radius),
-            1,
-            "u",
-            true,
-        );
-        push_numeric(
-            &mut rows,
-            "Lifetime",
-            candidate_weapon.map(weapon_projectile_lifetime),
-            equipped_weapon.map(weapon_projectile_lifetime),
-            2,
-            "s",
-            true,
-        );
-        push_numeric(
-            &mut rows,
-            "Drag",
-            candidate_weapon.map(weapon_projectile_drag),
-            equipped_weapon.map(weapon_projectile_drag),
-            2,
-            "/s",
-            false,
-        );
-        push_numeric(
-            &mut rows,
-            "Thrust",
-            candidate_weapon
-                .and_then(|weapon| weapon_projectile_fuel(weapon).map(|fuel| fuel.accel)),
-            equipped_weapon
-                .and_then(|weapon| weapon_projectile_fuel(weapon).map(|fuel| fuel.accel)),
-            1,
-            "u/s2",
-            true,
-        );
-        push_numeric(
-            &mut rows,
-            "Fuel time",
-            candidate_weapon
-                .and_then(|weapon| weapon_projectile_fuel(weapon).map(|fuel| fuel.fuel_time)),
-            equipped_weapon
-                .and_then(|weapon| weapon_projectile_fuel(weapon).map(|fuel| fuel.fuel_time)),
-            2,
-            "s",
-            true,
-        );
-        push_numeric(
-            &mut rows,
-            "Full-damage range",
-            candidate_weapon.and_then(|weapon| {
-                weapon
-                    .projectile
-                    .as_ref()
-                    .and_then(|projectile| projectile.damage_distance)
-            }),
-            equipped_weapon.and_then(|weapon| {
-                weapon
-                    .projectile
-                    .as_ref()
-                    .and_then(|projectile| projectile.damage_distance)
-            }),
-            0,
-            "u",
-            true,
-        );
-        push_numeric(
-            &mut rows,
-            "Falloff",
-            candidate_weapon.map(weapon_projectile_falloff),
-            equipped_weapon.map(weapon_projectile_falloff),
-            2,
-            "x",
-            false,
-        );
-        push_numeric(
-            &mut rows,
-            "Blast radius",
-            candidate_weapon.and_then(|weapon| {
-                weapon
-                    .projectile
-                    .as_ref()
-                    .and_then(|projectile| projectile.blast_radius)
-            }),
-            equipped_weapon.and_then(|weapon| {
-                weapon
-                    .projectile
-                    .as_ref()
-                    .and_then(|projectile| projectile.blast_radius)
-            }),
-            0,
-            "u",
-            true,
-        );
-        push_numeric(
-            &mut rows,
-            "Projectile health",
-            candidate_weapon.and_then(|weapon| {
-                weapon
-                    .projectile
-                    .as_ref()
-                    .and_then(|projectile| projectile.health)
-            }),
-            equipped_weapon.and_then(|weapon| {
-                weapon
-                    .projectile
-                    .as_ref()
-                    .and_then(|projectile| projectile.health)
-            }),
-            1,
-            "",
-            true,
-        );
-        push_text(
-            &mut rows,
-            "Anti-projectile",
-            candidate_weapon.map(|weapon| bool_label(weapon_anti_projectile(weapon))),
-            equipped_weapon.map(|weapon| bool_label(weapon_anti_projectile(weapon))),
-        );
-        push_numeric(
-            &mut rows,
-            "Burst",
-            candidate_weapon
-                .and_then(|weapon| weapon.firing.as_ref().map(|firing| firing.burst as f32)),
-            equipped_weapon
-                .and_then(|weapon| weapon.firing.as_ref().map(|firing| firing.burst as f32)),
-            0,
-            "",
-            true,
-        );
-        push_numeric(
-            &mut rows,
-            "Burst interval",
-            candidate_weapon
-                .and_then(|weapon| weapon.firing.as_ref().map(|firing| firing.interval)),
-            equipped_weapon.and_then(|weapon| weapon.firing.as_ref().map(|firing| firing.interval)),
-            2,
-            "s",
-            false,
-        );
-        push_numeric(
-            &mut rows,
-            "Magazine",
-            candidate_weapon
-                .and_then(|weapon| weapon.ammo.as_ref().map(|ammo| ammo.capacity as f32)),
-            equipped_weapon
-                .and_then(|weapon| weapon.ammo.as_ref().map(|ammo| ammo.capacity as f32)),
-            0,
-            "",
-            true,
-        );
-        push_numeric(
-            &mut rows,
-            "Reload",
-            candidate_weapon.and_then(|weapon| weapon.ammo.as_ref().map(|ammo| ammo.reload_time)),
-            equipped_weapon.and_then(|weapon| weapon.ammo.as_ref().map(|ammo| ammo.reload_time)),
-            2,
-            "s",
-            false,
-        );
-        push_numeric(
-            &mut rows,
-            "Reload amount",
-            candidate_weapon.and_then(reload_amount),
-            equipped_weapon.and_then(reload_amount),
-            0,
-            "",
-            true,
-        );
-        push_numeric(
-            &mut rows,
-            "Reloads",
-            candidate_weapon.and_then(max_reloads),
-            equipped_weapon.and_then(max_reloads),
-            0,
-            "",
-            true,
-        );
-        push_numeric(
-            &mut rows,
-            "Total rounds",
-            candidate_weapon.and_then(total_rounds),
-            equipped_weapon.and_then(total_rounds),
-            0,
-            "",
-            true,
-        );
-        push_numeric(
-            &mut rows,
-            "Energy / shot",
-            candidate_weapon.map(weapon_energy_per_shot),
-            equipped_weapon.map(weapon_energy_per_shot),
-            2,
-            "",
-            false,
-        );
-        push_numeric(
-            &mut rows,
-            "Energy / s",
-            candidate_weapon.map(weapon_energy_per_second),
-            equipped_weapon.map(weapon_energy_per_second),
-            2,
-            "/s",
-            false,
+            db,
+            candidate_weapon,
+            equipped_weapon,
+            &[
+                (
+                    "Burst",
+                    |weapon, _| weapon.firing.as_ref().map(|firing| firing.burst as f32),
+                    0,
+                    "",
+                    true,
+                ),
+                (
+                    "Burst interval",
+                    |weapon, _| weapon.firing.as_ref().map(|firing| firing.interval),
+                    2,
+                    "s",
+                    false,
+                ),
+                (
+                    "Magazine",
+                    |weapon, _| weapon.ammo.as_ref().map(|ammo| ammo.capacity as f32),
+                    0,
+                    "",
+                    true,
+                ),
+                (
+                    "Reload",
+                    |weapon, _| weapon.ammo.as_ref().map(|ammo| ammo.reload_time),
+                    2,
+                    "s",
+                    false,
+                ),
+                (
+                    "Reload amount",
+                    |weapon, _| reload_amount(weapon),
+                    0,
+                    "",
+                    true,
+                ),
+                ("Reloads", |weapon, _| max_reloads(weapon), 0, "", true),
+                (
+                    "Total rounds",
+                    |weapon, _| total_rounds(weapon),
+                    0,
+                    "",
+                    true,
+                ),
+                (
+                    "Energy / shot",
+                    |weapon, _| Some(weapon_energy_per_shot(weapon)),
+                    2,
+                    "",
+                    false,
+                ),
+                (
+                    "Energy / s",
+                    |weapon, _| Some(weapon_energy_per_second(weapon)),
+                    2,
+                    "/s",
+                    false,
+                ),
+            ],
         );
         if candidate_weapon.is_some_and(weapon_has_guidance)
             || equipped_weapon.is_some_and(weapon_has_guidance)
         {
-            push_numeric(
+            push_weapon_numeric_rows(
                 &mut rows,
-                "Blind fire",
-                candidate_weapon.and_then(weapon_blind_fire),
-                equipped_weapon.and_then(weapon_blind_fire),
-                2,
-                "s",
-                true,
-            );
-            push_numeric(
-                &mut rows,
-                "Seek turn rate",
-                candidate_weapon.and_then(weapon_seek_turn_rate),
-                equipped_weapon.and_then(weapon_seek_turn_rate),
-                2,
-                "rad/s",
-                true,
-            );
-            push_numeric(
-                &mut rows,
-                "Seek range",
-                candidate_weapon.and_then(weapon_seek_range),
-                equipped_weapon.and_then(weapon_seek_range),
-                0,
-                "u",
-                true,
-            );
-            push_numeric(
-                &mut rows,
-                "Seek cone",
-                candidate_weapon.and_then(weapon_seek_cone),
-                equipped_weapon.and_then(weapon_seek_cone),
-                2,
-                "rad",
-                true,
+                db,
+                candidate_weapon,
+                equipped_weapon,
+                &[
+                    (
+                        "Blind fire",
+                        |weapon, _| weapon_blind_fire(weapon),
+                        2,
+                        "s",
+                        true,
+                    ),
+                    (
+                        "Seek turn rate",
+                        |weapon, _| weapon_seek_turn_rate(weapon),
+                        2,
+                        "rad/s",
+                        true,
+                    ),
+                    (
+                        "Seek range",
+                        |weapon, _| weapon_seek_range(weapon),
+                        0,
+                        "u",
+                        true,
+                    ),
+                    (
+                        "Seek cone",
+                        |weapon, _| weapon_seek_cone(weapon),
+                        2,
+                        "rad",
+                        true,
+                    ),
+                ],
             );
         }
     }
@@ -2508,149 +2405,101 @@ fn comparison_rows(
     let candidate_engine = engine_of(candidate);
     let equipped_engine = engine_of(equipped);
     if candidate_engine.is_some() || equipped_engine.is_some() {
-        push_numeric(
+        push_numeric_rows(
             &mut rows,
-            "Thrust",
-            candidate_engine.map(|(thrust, _)| thrust),
-            equipped_engine.map(|(thrust, _)| thrust),
-            0,
-            "",
-            true,
+            candidate_engine,
+            equipped_engine,
+            &[("Thrust", |(thrust, _)| Some(thrust), 0, "", true)],
         );
-        push_text(
+        push_text_rows(
             &mut rows,
-            "Control",
-            candidate_engine.map(|(_, control)| control_label(control).to_owned()),
-            equipped_engine.map(|(_, control)| control_label(control).to_owned()),
+            candidate_engine,
+            equipped_engine,
+            &[("Control", |(_, control)| {
+                Some(control_label(control).to_owned())
+            })],
         );
-        push_numeric(
+        push_numeric_rows(
             &mut rows,
-            "Energy / thrust",
             candidate.and_then(engine_energy),
             equipped.and_then(engine_energy),
-            3,
-            "",
-            false,
+            &[("Energy / thrust", |energy| Some(energy), 3, "", false)],
         );
     }
 
     let candidate_armor = armor_of(candidate);
     let equipped_armor = armor_of(equipped);
     if candidate_armor.is_some() || equipped_armor.is_some() {
-        push_text(
+        push_text_rows(&mut rows, candidate, equipped, &[("Region", armor_region)]);
+        push_numeric_rows(
             &mut rows,
-            "Region",
-            candidate.and_then(armor_region),
-            equipped.and_then(armor_region),
-        );
-        push_numeric(
-            &mut rows,
-            "Armour",
             candidate_armor,
             equipped_armor,
-            0,
-            "",
-            true,
+            &[("Armour", |armor| Some(armor), 0, "", true)],
         );
-        push_numeric(
+        push_numeric_rows(
             &mut rows,
-            "Armour hp",
-            candidate.and_then(armor_health),
-            equipped.and_then(armor_health),
-            0,
-            "",
-            true,
-        );
-        push_numeric(
-            &mut rows,
-            "Structure",
-            candidate.and_then(armor_structure),
-            equipped.and_then(armor_structure),
-            0,
-            "",
-            true,
+            candidate,
+            equipped,
+            &[
+                ("Armour hp", armor_health, 0, "", true),
+                ("Structure", armor_structure, 0, "", true),
+            ],
         );
     }
 
     let candidate_shield = shield_of(candidate);
     let equipped_shield = shield_of(equipped);
     if candidate_shield.is_some() || equipped_shield.is_some() {
-        push_numeric(
+        push_numeric_rows(
             &mut rows,
-            "Shield",
-            candidate_shield.map(|(capacity, _)| capacity),
-            equipped_shield.map(|(capacity, _)| capacity),
-            0,
-            "",
-            true,
+            candidate_shield,
+            equipped_shield,
+            &[
+                ("Shield", |(capacity, _)| Some(capacity), 0, "", true),
+                ("Regen", |(_, regen)| Some(regen), 1, "/s", true),
+            ],
         );
-        push_numeric(
+        push_numeric_rows(
             &mut rows,
-            "Regen",
-            candidate_shield.map(|(_, regen)| regen),
-            equipped_shield.map(|(_, regen)| regen),
-            1,
-            "/s",
-            true,
-        );
-        push_numeric(
-            &mut rows,
-            "Upkeep",
-            candidate.and_then(shield_upkeep),
-            equipped.and_then(shield_upkeep),
-            1,
-            "/s",
-            false,
-        );
-        push_numeric(
-            &mut rows,
-            "Regen cost",
-            candidate.and_then(shield_regen_cost),
-            equipped.and_then(shield_regen_cost),
-            1,
-            "/s",
-            false,
-        );
-        push_numeric(
-            &mut rows,
-            "Recharge delay",
-            candidate.and_then(shield_recharge_delay),
-            equipped.and_then(shield_recharge_delay),
-            1,
-            "s",
-            true,
+            candidate,
+            equipped,
+            &[
+                ("Upkeep", shield_upkeep, 1, "/s", false),
+                ("Regen cost", shield_regen_cost, 1, "/s", false),
+                ("Recharge delay", shield_recharge_delay, 1, "s", true),
+            ],
         );
     }
 
     let candidate_reactor = reactor_of(candidate);
     let equipped_reactor = reactor_of(equipped);
     if candidate_reactor.is_some() || equipped_reactor.is_some() {
-        push_numeric(
+        push_numeric_rows(
             &mut rows,
-            "Power",
             candidate_reactor,
             equipped_reactor,
-            0,
-            "/s",
-            true,
+            &[("Power", |power| Some(power), 0, "/s", true)],
         );
     }
 
     let candidate_battery = battery_of(candidate);
     let equipped_battery = battery_of(equipped);
     if candidate_battery.is_some() || equipped_battery.is_some() {
-        push_numeric(
+        push_numeric_rows(
             &mut rows,
-            "Battery",
             candidate_battery,
             equipped_battery,
-            0,
-            "",
-            true,
+            &[("Battery", |capacity| Some(capacity), 0, "", true)],
         );
     }
 
-    push_text(&mut rows, "Tags", tags_of(candidate), tags_of(equipped));
+    push_text_rows(
+        &mut rows,
+        candidate,
+        equipped,
+        &[("Tags", |module| tags_of(Some(module)))],
+    );
 
     let current_stats = db
         .build_ship(&ship.spawn)
@@ -2671,126 +2520,57 @@ fn comparison_rows(
     });
 
     push_section(&mut rows, "PROJECTED SHIP");
-    push_numeric(
+    push_numeric_rows(
         &mut rows,
-        "Hull",
-        candidate_stats.map(|stats| stats.hull),
-        current_stats.map(|stats| stats.hull),
-        0,
-        "",
-        true,
-    );
-    push_numeric(
-        &mut rows,
-        "Mass",
-        candidate_stats.map(|stats| stats.mass),
-        current_stats.map(|stats| stats.mass),
-        1,
-        "t",
-        false,
-    );
-    push_numeric(
-        &mut rows,
-        "Shield",
-        candidate_stats.map(|stats| stats.shield),
-        current_stats.map(|stats| stats.shield),
-        0,
-        "",
-        true,
-    );
-    push_numeric(
-        &mut rows,
-        "Acceleration",
-        candidate_stats.map(|stats| stats.accel()),
-        current_stats.map(|stats| stats.accel()),
-        1,
-        "u/s2",
-        true,
-    );
-    push_numeric(
-        &mut rows,
-        "Top speed",
-        candidate_stats.map(|stats| finite_or_zero(stats.top_speed())),
-        current_stats.map(|stats| finite_or_zero(stats.top_speed())),
-        0,
-        "u/s",
-        true,
-    );
-    push_numeric(
-        &mut rows,
-        "Turn rate",
-        candidate_stats.map(|stats| stats.turn_rate()),
-        current_stats.map(|stats| stats.turn_rate()),
-        2,
-        "rad/s",
-        true,
-    );
-    push_numeric(
-        &mut rows,
-        "DPS",
-        candidate_stats.map(|stats| stats.dps),
-        current_stats.map(|stats| stats.dps),
-        1,
-        "",
-        true,
-    );
-    push_numeric(
-        &mut rows,
-        "Reactor",
-        candidate_stats.map(|stats| stats.reactor_output),
-        current_stats.map(|stats| stats.reactor_output),
-        1,
-        "/s",
-        true,
-    );
-    push_numeric(
-        &mut rows,
-        "Battery",
-        candidate_stats.map(|stats| stats.battery_capacity),
-        current_stats.map(|stats| stats.battery_capacity),
-        0,
-        "",
-        true,
-    );
-    push_numeric(
-        &mut rows,
-        "Sustained draw",
-        candidate_stats.map(|stats| stats.sustained_draw),
-        current_stats.map(|stats| stats.sustained_draw),
-        1,
-        "/s",
-        false,
-    );
-    push_numeric(
-        &mut rows,
-        "Alpha draw",
-        candidate_stats.map(|stats| stats.alpha_draw),
-        current_stats.map(|stats| stats.alpha_draw),
-        1,
-        "",
-        false,
+        candidate_stats,
+        current_stats,
+        &[
+            ("Hull", |stats| Some(stats.hull), 0, "", true),
+            ("Mass", |stats| Some(stats.mass), 1, "t", false),
+            ("Shield", |stats| Some(stats.shield), 0, "", true),
+            ("Acceleration", |stats| Some(stats.accel()), 1, "u/s2", true),
+            (
+                "Top speed",
+                |stats| Some(finite_or_zero(stats.top_speed())),
+                0,
+                "u/s",
+                true,
+            ),
+            (
+                "Turn rate",
+                |stats| Some(stats.turn_rate()),
+                2,
+                "rad/s",
+                true,
+            ),
+            ("DPS", |stats| Some(stats.dps), 1, "", true),
+            ("Reactor", |stats| Some(stats.reactor_output), 1, "/s", true),
+            ("Battery", |stats| Some(stats.battery_capacity), 0, "", true),
+            (
+                "Sustained draw",
+                |stats| Some(stats.sustained_draw),
+                1,
+                "/s",
+                false,
+            ),
+            ("Alpha draw", |stats| Some(stats.alpha_draw), 1, "", false),
+        ],
     );
     let candidate_empty = candidate_stats.and_then(|stats| stats.time_to_empty);
     let current_empty = current_stats.and_then(|stats| stats.time_to_empty);
     if candidate_empty.is_some() || current_empty.is_some() {
-        push_numeric(
+        push_numeric_rows(
             &mut rows,
-            "Time to empty",
             candidate_empty,
             current_empty,
-            1,
-            "s",
-            true,
+            &[("Time to empty", |seconds| Some(seconds), 1, "s", true)],
         );
     }
-    push_numeric(
+    push_numeric_rows(
         &mut rows,
-        "Systems",
-        candidate_stats.map(|stats| stats.modules as f32),
-        current_stats.map(|stats| stats.modules as f32),
-        0,
-        "",
-        true,
+        candidate_stats,
+        current_stats,
+        &[("Systems", |stats| Some(stats.modules as f32), 0, "", true)],
     );
 
     rows
@@ -2861,6 +2641,79 @@ fn push_numeric(
     });
 }
 
+type NumericRow<T> = (
+    &'static str,
+    fn(T) -> Option<f32>,
+    usize,
+    &'static str,
+    bool,
+);
+
+type TextRow<T> = (&'static str, fn(T) -> Option<String>);
+
+type WeaponNumericRow = (
+    &'static str,
+    fn(&WeaponDef, &ContentDb) -> Option<f32>,
+    usize,
+    &'static str,
+    bool,
+);
+
+fn push_numeric_rows<T: Copy>(
+    rows: &mut Vec<CompareRow>,
+    candidate: Option<T>,
+    equipped: Option<T>,
+    table: &[NumericRow<T>],
+) {
+    for &(label, getter, precision, unit, higher_is_better) in table {
+        push_numeric(
+            rows,
+            label,
+            candidate.and_then(getter),
+            equipped.and_then(getter),
+            precision,
+            unit,
+            higher_is_better,
+        );
+    }
+}
+
+fn push_text_rows<T: Copy>(
+    rows: &mut Vec<CompareRow>,
+    candidate: Option<T>,
+    equipped: Option<T>,
+    table: &[TextRow<T>],
+) {
+    for &(label, getter) in table {
+        push_text(
+            rows,
+            label,
+            candidate.and_then(getter),
+            equipped.and_then(getter),
+        );
+    }
+}
+
+fn push_weapon_numeric_rows(
+    rows: &mut Vec<CompareRow>,
+    db: &ContentDb,
+    candidate: Option<&WeaponDef>,
+    equipped: Option<&WeaponDef>,
+    table: &[WeaponNumericRow],
+) {
+    for &(label, getter, precision, unit, higher_is_better) in table {
+        push_numeric(
+            rows,
+            label,
+            candidate.and_then(|weapon| getter(weapon, db)),
+            equipped.and_then(|weapon| getter(weapon, db)),
+            precision,
+            unit,
+            higher_is_better,
+        );
+    }
+}
+
 fn format_value(value: Option<f32>, precision: usize, unit: &str) -> String {
     value.map_or_else(
         || "-".to_owned(),
@@ -2882,13 +2735,7 @@ fn weapon_of<'a>(db: &'a ContentDb, module: Option<&ModuleDef>) -> Option<&'a We
 }
 
 fn weapon_dps(weapon: &WeaponDef) -> f32 {
-    weapon.beam_dps.unwrap_or_else(|| {
-        if weapon.cooldown > 0.0 {
-            weapon.damage / weapon.cooldown
-        } else {
-            0.0
-        }
-    })
+    crate::ship::weapon_spec(weapon).sustained_dps()
 }
 
 fn effective_group(db: &ContentDb, ship: &RefitShip, mount: &MountDef) -> u8 {
@@ -2929,36 +2776,13 @@ fn autofire_label(ship: &RefitShip, group: u8) -> String {
 }
 
 fn effective_priority(db: &ContentDb, ship: &RefitShip, group: u8) -> AutofirePriority {
-    group_setting(ship, group).map_or_else(
-        || {
-            let Ok(build) = db.build_ship(&ship.spawn) else {
-                return AutofirePriority::Target;
-            };
-            let mut weapons = 0_u32;
-            let mut point_defence = 0_u32;
-            for fitted in &build.fitted {
-                if fitted.group != group {
-                    continue;
-                }
-                if let Some(weapon) = &fitted.weapon {
-                    weapons += 1;
-                    if weapon
-                        .projectile
-                        .as_ref()
-                        .is_some_and(|projectile| projectile.anti_projectile)
-                    {
-                        point_defence += 1;
-                    }
-                }
-            }
-            if point_defence * 2 > weapons {
-                AutofirePriority::PointDefence
-            } else {
-                AutofirePriority::Target
-            }
-        },
-        |setting| setting.priority,
-    )
+    if let Some(setting) = group_setting(ship, group) {
+        return setting.priority;
+    }
+    db.build_ship(&ship.spawn)
+        .map_or(AutofirePriority::Target, |build| {
+            crate::ship::group_defaults(&build, group).1
+        })
 }
 
 fn weapon_profile<'a>(db: &'a ContentDb, weapon: &WeaponDef) -> Option<&'a DamageProfileDef> {

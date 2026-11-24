@@ -124,9 +124,6 @@ pub fn ship_collisions(
         };
 
         let local_impact = Vec2::from_angle(-body.state.heading).rotate(point - body.state.pos);
-        if let Some(shield) = &mut health.shield {
-            shield.overload_time = rules.shield_overload_time;
-        }
         let result =
             health.resolve_hit_with_rules(local_impact, amount, DamageType::Kinetic, &rules.damage);
         let module_damage =
@@ -175,7 +172,7 @@ pub fn ship_collisions(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alpha_sim::damage::Structure;
+    use alpha_sim::damage::{ShipHealth, Structure};
     use alpha_sim::flight::{ControlInput, FlightParams, ShipState};
 
     fn test_ship(pos: Vec2, vel: Vec2, hull: f32) -> (ShipBody, Health, ShipSystems) {
@@ -194,11 +191,7 @@ mod tests {
                 radius: 10.0,
                 control: ControlInput::default(),
             },
-            Health {
-                structure: Structure::new(hull),
-                armor: Vec::new(),
-                shield: None,
-            },
+            Health(ShipHealth::new(Structure::new(hull), Vec::new())),
             ShipSystems::default(),
         )
     }

@@ -539,7 +539,7 @@ fn update_boot_status(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alpha_sim::damage::Structure;
+    use alpha_sim::damage::{ShipHealth, Structure};
 
     #[test]
     fn update_hud_has_no_conflicting_query_params() {
@@ -556,11 +556,7 @@ mod tests {
                 radius: 10.0,
                 control: alpha_sim::flight::ControlInput::default(),
             },
-            Health {
-                structure: Structure::new(100.0),
-                armor: Vec::new(),
-                shield: None,
-            },
+            Health(ShipHealth::new(Structure::new(100.0), Vec::new())),
             ShipInfo {
                 name: "Test".into(),
                 class: "Interceptor",

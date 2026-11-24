@@ -225,7 +225,7 @@ fn fire_control(
             contacts
                 .iter()
                 .filter(|(candidate, _, _, _, candidate_team)| {
-                    *candidate != entity && *candidate_team == Team::Hostile
+                    *candidate != entity && *candidate_team != *team
                 })
                 .min_by(|(a, pos_a, _, _, _), (b, pos_b, _, _, _)| {
                     pos_a
@@ -280,7 +280,7 @@ fn fire_control(
                         contacts
                             .iter()
                             .find(|(candidate, _, _, _, candidate_team)| {
-                                *candidate == selected_entity && *candidate_team == Team::Hostile
+                                *candidate == selected_entity && *candidate_team != *team
                             })
                             .copied()
                     })
@@ -385,6 +385,7 @@ fn fire_weapons(
                 let Some(dps) = weapon.spec.beam_dps else {
                     continue;
                 };
+                weapon.beam_active = true;
                 weapon.beam_timer = (weapon.beam_timer - alpha_sim::FIXED_DT).max(0.0);
                 if weapon.beam_timer > 0.0 {
                     continue;
@@ -521,7 +522,7 @@ fn resolve_hitscans(
                     body.state.pos,
                     body.radius,
                     body.state.vel,
-                    health.is_some_and(Health::is_destroyed),
+                    health.is_some_and(|health| health.is_destroyed()),
                 )
             }),
         );
@@ -561,7 +562,7 @@ fn resolve_hitscans(
             if let Ok((_, mut rocket)) = rockets.p1().get_mut(rocket_entity) {
                 rocket.projectile.health -= damage;
                 if rocket.projectile.health <= 0.0 {
-                    commands.entity(rocket_entity).despawn();
+                    commands.entity(rocket_entity).try_despawn();
                 }
             }
         } else if let Some((ship_t, target, point, _)) = best_ship {
@@ -697,7 +698,7 @@ fn step_bullets(
                 body.state.vel,
                 body.radius,
                 *team,
-                health.is_some_and(Health::is_destroyed),
+                health.is_some_and(|health| health.is_destroyed()),
             )
         })
         .collect();
@@ -802,7 +803,7 @@ fn step_bullets(
             && blast_radius > 0.0
         {
             for (ship, body, _, health) in &ships {
-                if health.is_some_and(Health::is_destroyed) {
+                if health.is_some_and(|health| health.is_destroyed()) {
                     continue;
                 }
                 let delta = point - body.state.pos;
@@ -848,7 +849,7 @@ fn step_bullets(
         if let Ok((_, mut target_bullet, _)) = bullet_query.get_mut(target_entity) {
             target_bullet.projectile.health -= damage;
             if target_bullet.projectile.health <= 0.0 {
-                commands.entity(target_entity).despawn();
+                commands.entity(target_entity).try_despawn();
             }
         }
     }
@@ -886,9 +887,6 @@ fn apply_impacts(
         }
         let local_impact =
             Vec2::from_angle(-body.state.heading).rotate(impact.point - body.state.pos);
-        if let Some(shield) = &mut health.shield {
-            shield.overload_time = rules.shield_overload_time;
-        }
         let result = health.resolve_hit_with_rules(
             local_impact,
             impact.damage,
@@ -1021,7 +1019,7 @@ mod outcome_tests {
     use super::*;
     use crate::arena::Encounter;
     use crate::ship::{Health, PlayerShip};
-    use alpha_sim::damage::Structure;
+    use alpha_sim::damage::{ShipHealth, Structure};
 
     fn app() -> App {
         let mut app = App::new();
@@ -1034,11 +1032,7 @@ mod outcome_tests {
     fn spawn_player(app: &mut App, hull: f32) {
         app.world_mut().spawn((
             PlayerShip,
-            Health {
-                structure: Structure::new(hull),
-                armor: Vec::new(),
-                shield: None,
-            },
+            Health(ShipHealth::new(Structure::new(hull), Vec::new())),
         ));
     }
 
@@ -1172,11 +1166,7 @@ mod outcome_tests {
                     control: alpha_sim::flight::ControlInput::default(),
                 },
                 Team::Hostile,
-                Health {
-                    structure: Structure::new(100.0),
-                    armor: Vec::new(),
-                    shield: None,
-                },
+                Health(ShipHealth::new(Structure::new(100.0), Vec::new())),
             ))
             .id();
         let player = app
@@ -1205,6 +1195,156 @@ mod outcome_tests {
         assert!(
             request.autofire_aims[0].is_some_and(|aim| aim.x > 0.0),
             "autofire should aim at the selected enemy"
+        );
+    }
+
+    #[test]
+    fn a_hostile_nearest_group_aims_at_the_player() {
+        use alpha_content::defs::AutofirePriority;
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.add_systems(Update, fire_control);
+
+        let body_at = |pos: Vec2| ShipBody {
+            state: alpha_sim::flight::ShipState {
+                pos,
+                ..Default::default()
+            },
+            prev: alpha_sim::flight::ShipState::default(),
+            params: alpha_sim::flight::FlightParams::default(),
+            radius: 10.0,
+            control: alpha_sim::flight::ControlInput::default(),
+        };
+
+        let player = app
+            .world_mut()
+            .spawn((body_at(Vec2::new(200.0, 0.0)), Team::Player))
+            .id();
+        app.world_mut()
+            .spawn((body_at(Vec2::new(0.0, 50.0)), Team::Hostile));
+        let shooter = app
+            .world_mut()
+            .spawn((
+                body_at(Vec2::ZERO),
+                Team::Hostile,
+                ShipSystems {
+                    autofire_groups: 1,
+                    group_priorities: [AutofirePriority::Nearest; 5],
+                    ..ShipSystems::default()
+                },
+                SelectedTarget { entity: None },
+                FireRequest::default(),
+            ))
+            .id();
+
+        app.update();
+        let request = app.world().get::<FireRequest>(shooter).unwrap();
+        assert_eq!(request.autofire_targets[0], Some(player));
+        assert!(
+            request.autofire_aims[0].is_some_and(|aim| aim.x > 0.0),
+            "a hostile nearest group should aim at the player"
+        );
+    }
+
+    #[test]
+    fn a_held_beam_browns_out_on_an_empty_battery() {
+        use crate::ship::{ModuleRuntime, WeaponRuntime};
+        use alpha_content::defs::{ModuleDef, MountDef, MountKind, MountSize, MountType};
+        use alpha_content::id::ModuleId;
+        use alpha_sim::combat::{WeaponSpec, WeaponState};
+        use alpha_sim::energy::EnergyState;
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<SimRng>()
+            .init_resource::<ProjectileIds>()
+            .add_systems(Update, (crate::flight::tick_power, fire_weapons).chain());
+
+        let spec = WeaponSpec {
+            beam_dps: Some(45.0),
+            energy_per_second: 12.0,
+            projectile: ProjectileSpec {
+                kind: ProjectileKind::Beam,
+                damage_distance: Some(450.0),
+                ..ProjectileSpec::default()
+            },
+            ..WeaponSpec::default()
+        };
+        let module = ModuleRuntime {
+            mount: MountDef {
+                id: "nose".into(),
+                offset: Vec2::ZERO,
+                angle: 0.0,
+                size: MountSize::Small,
+                kind: MountKind::Weapon,
+                accepts: Vec::new(),
+                armor_region: None,
+                mount_type: MountType::Hardpoint,
+                arc: None,
+            },
+            module: ModuleDef {
+                id: ModuleId::new("test.module.beam").unwrap(),
+                name: "beam".into(),
+                description: String::new(),
+                size: MountSize::Small,
+                mass: 1.0,
+                health: 10.0,
+                tags: Vec::new(),
+                effect: ModuleKind::Weapon {
+                    weapon: "base.weapon.beam_lance".parse().unwrap(),
+                },
+            },
+            health: 10.0,
+            max_health: 10.0,
+            operational: true,
+            disrupted: 0.0,
+            thruster: None,
+            weapon: Some(WeaponRuntime {
+                state: WeaponState::from_spec(&spec),
+                spec,
+                current_angle: 0.0,
+                beam_timer: 0.0,
+                beam_active: false,
+                group: 1,
+            }),
+        };
+        let request = FireRequest {
+            autofire_groups: 1,
+            autofire_aims: [Some(Vec2::new(100.0, 0.0)), None, None, None, None],
+            ..FireRequest::default()
+        };
+        app.world_mut().spawn((
+            ShipBody {
+                state: alpha_sim::flight::ShipState::default(),
+                prev: alpha_sim::flight::ShipState::default(),
+                params: alpha_sim::flight::FlightParams::default(),
+                radius: 10.0,
+                control: alpha_sim::flight::ControlInput::default(),
+            },
+            Team::Player,
+            ShipSystems {
+                modules: vec![module],
+                autofire_groups: 1,
+                ..ShipSystems::default()
+            },
+            SelectedTarget { entity: None },
+            request,
+            ShipEnergy(EnergyState::new(0.0, 0.0, true)),
+            Health(ShipHealth::new(Structure::new(100.0), Vec::new())),
+        ));
+
+        for _ in 0..10 {
+            app.update();
+        }
+        let world = app.world_mut();
+        let mut query = world.query::<&Hitscan>();
+        let damage: Vec<f32> = query.iter(world).map(|hitscan| hitscan.damage).collect();
+        assert!(damage.len() >= 2, "the beam should pulse repeatedly");
+        assert!(damage[0] > 0.0);
+        assert!(
+            damage[1] < damage[0],
+            "an empty battery should weaken the next beam pulse"
         );
     }
 

@@ -322,7 +322,7 @@ fn collect_ron_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> 
         if name.starts_with('.') {
             continue;
         }
-        if path.is_dir() {
+        if entry.file_type()?.is_dir() {
             if name.starts_with('_') {
                 continue;
             }

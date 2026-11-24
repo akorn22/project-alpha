@@ -211,26 +211,28 @@ impl FleetRefit {
     }
 
     #[must_use]
-    pub fn group_autofire(&self, group: u8) -> bool {
-        self.selected_ship()
-            .and_then(|ship| {
-                ship.spawn
-                    .group_settings
+    pub fn group_autofire(&self, db: &ContentDb, group: u8) -> bool {
+        let Some(ship) = self.selected_ship() else {
+            return false;
+        };
+        let Ok(build) = db.build_ship(&ship.spawn) else {
+            return false;
+        };
+        let explicit = build
+            .group_settings
+            .iter()
+            .find(|setting| setting.group == group)
+            .and_then(|setting| setting.autofire)
+            .or_else(|| {
+                build
+                    .fitted
                     .iter()
-                    .find(|setting| setting.group == group)
-                    .and_then(|setting| setting.autofire)
-                    .or_else(|| {
-                        ship.spawn
-                            .loadout
-                            .iter()
-                            .find(|fitting| fitting.group.unwrap_or(1) == group)
-                            .and_then(|fitting| fitting.autofire)
-                    })
-            })
-            .unwrap_or_else(|| {
-                self.selected_ship()
-                    .is_some_and(|ship| ship.role != RefitRole::Player)
-            })
+                    .find(|fitted| fitted.group == group)
+                    .and_then(|fitted| fitted.autofire)
+            });
+        explicit.unwrap_or_else(|| {
+            ship.role != RefitRole::Player || crate::ship::group_defaults(&build, group).0
+        })
     }
 
     pub fn set_group_priority(&mut self, group: u8, priority: AutofirePriority) {
@@ -400,9 +402,7 @@ impl ShipStats {
         for fitted in &build.fitted {
             if let Some(weapon) = &fitted.weapon {
                 stats.weapons += 1;
-                if weapon.cooldown > 0.0 {
-                    stats.dps += weapon.damage / weapon.cooldown;
-                }
+                stats.dps += crate::ship::weapon_spec(weapon).sustained_dps();
                 if let Some(energy) = &weapon.energy {
                     stats.sustained_draw += energy.per_second;
                     stats.alpha_draw += energy.per_shot;
@@ -579,7 +579,7 @@ mod tests {
             .unwrap();
         assert_eq!(fitting.module, coilgun);
         assert_eq!(fitting.group, Some(2));
-        assert!(refit.group_autofire(2));
+        assert!(refit.group_autofire(&report.db, 2));
     }
 
     #[test]

@@ -100,8 +100,8 @@ impl ShieldState {
     }
 
     /// Absorb one hit. `shield_damage` is the damage type's efficiency.
-    pub fn absorb(&mut self, damage: f32, shield_damage: f32, overload_time: f32) -> ShieldAbsorb {
-        if damage <= 0.0 || !self.is_up() || shield_damage <= f32::EPSILON {
+    pub fn absorb(&mut self, damage: f32, shield_damage: f32) -> ShieldAbsorb {
+        if damage <= 0.0 || !self.is_up() || self.current <= 0.0 || shield_damage <= f32::EPSILON {
             return ShieldAbsorb {
                 bleed: damage.max(0.0),
                 absorbed: 0.0,
@@ -109,7 +109,6 @@ impl ShieldState {
             };
         }
 
-        self.overload_time = overload_time.max(0.0);
         self.since_last_damage = 0.0;
         let effective = damage * shield_damage;
         if effective < self.current {
@@ -216,7 +215,7 @@ mod tests {
     #[test]
     fn a_light_hit_is_fully_absorbed() {
         let mut shield = ShieldState::new(40.0, 5.0, 4.0);
-        let result = shield.absorb(10.0, 1.0, 8.0);
+        let result = shield.absorb(10.0, 1.0);
         assert!(result.absorbed > 0.0);
         assert_eq!(result.bleed, 0.0);
         assert!(!result.collapsed);
@@ -226,7 +225,7 @@ mod tests {
     #[test]
     fn collapse_bleeds_the_leftover_back_as_armour_damage() {
         let mut shield = ShieldState::new(10.0, 5.0, 4.0);
-        let result = shield.absorb(20.0, 0.5, 8.0);
+        let result = shield.absorb(20.0, 0.5);
         assert!(result.collapsed);
         assert!((result.absorbed - 20.0).abs() < 1e-5);
         // 20 * 0.5 = 10 effective damage, exactly the pool; no bleed.
@@ -235,7 +234,7 @@ mod tests {
         assert_eq!(shield.overload_remaining, 8.0);
 
         let mut shield = ShieldState::new(10.0, 5.0, 4.0);
-        let result = shield.absorb(30.0, 0.5, 8.0);
+        let result = shield.absorb(30.0, 0.5);
         // 30 * 0.5 = 15 effective; 5 leftover converts back to 10 raw.
         assert!((result.bleed - 10.0).abs() < 1e-5);
     }
@@ -243,7 +242,8 @@ mod tests {
     #[test]
     fn overload_recovers_after_its_timer_then_regenerates() {
         let mut shield = ShieldState::new(10.0, 5.0, 2.0);
-        shield.absorb(20.0, 1.0, 3.0);
+        shield.overload_time = 3.0;
+        shield.absorb(20.0, 1.0);
         assert_eq!(shield.status, ShieldStatus::Overloaded);
         shield.tick(2.0, 1.0);
         assert_eq!(shield.status, ShieldStatus::Overloaded);
@@ -252,6 +252,24 @@ mod tests {
         // Recharge delay starts from the collapse; since_last_damage already 3 s.
         shield.tick(1.0, 1.0);
         assert!(shield.current > 0.0, "shield should start regenerating");
+    }
+
+    #[test]
+    fn an_empty_up_shield_does_not_collapse_again() {
+        let mut shield = ShieldState::new(10.0, 5.0, 4.0);
+        let first = shield.absorb(20.0, 1.0);
+        assert!(first.collapsed);
+        let overload_time = shield.overload_time;
+        shield.tick(overload_time, 1.0);
+        assert_eq!(shield.status, ShieldStatus::Up);
+        assert!(shield.current.abs() < 1e-5);
+
+        let second = shield.absorb(1.0, 1.0);
+        assert!(!second.collapsed);
+        assert!(second.absorbed.abs() < 1e-5);
+        assert!((second.bleed - 1.0).abs() < 1e-5);
+        assert_eq!(shield.status, ShieldStatus::Up);
+        assert!(shield.overload_remaining.abs() < 1e-5);
     }
 
     #[test]

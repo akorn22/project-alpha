@@ -207,8 +207,6 @@ impl Default for AmmoSpec {
 pub struct WeaponSpec {
     pub damage: f32,
     pub damage_type: DamageType,
-    /// Legacy flat cooldown, kept in sync with `firing.cooldown`.
-    pub cooldown: f32,
     pub firing: FiringSpec,
     pub ammo: Option<AmmoSpec>,
     /// Random cone half-angle in radians.
@@ -230,7 +228,6 @@ impl Default for WeaponSpec {
         Self {
             damage: 5.0,
             damage_type: DamageType::Kinetic,
-            cooldown: 0.15,
             firing: FiringSpec::default(),
             ammo: None,
             spread: 0.0,
@@ -239,6 +236,25 @@ impl Default for WeaponSpec {
             energy_per_shot: 0.0,
             energy_per_second: 0.0,
             turn_rate: 0.0,
+        }
+    }
+}
+
+impl WeaponSpec {
+    /// Damage per second over repeated trigger pulls, including burst cadence.
+    #[must_use]
+    #[allow(clippy::cast_precision_loss)]
+    pub fn sustained_dps(self) -> f32 {
+        if let Some(dps) = self.beam_dps {
+            return dps;
+        }
+        let burst = self.firing.burst.max(1);
+        let cycle =
+            (burst - 1) as f32 * self.firing.interval.max(0.0) + self.firing.cooldown.max(0.0);
+        if cycle > f32::EPSILON {
+            burst as f32 * self.damage / cycle
+        } else {
+            0.0
         }
     }
 }
@@ -530,7 +546,6 @@ mod tests {
     #[test]
     fn cooldown_gates_firing() {
         let spec = WeaponSpec {
-            cooldown: 0.5,
             firing: FiringSpec {
                 cooldown: 0.5,
                 ..Default::default()
@@ -545,6 +560,25 @@ mod tests {
         assert!(state.try_fire(&spec, 0.0, &mut rng).is_none());
         state.update(0.25);
         assert!(state.try_fire(&spec, 0.0, &mut rng).is_some());
+    }
+
+    #[test]
+    fn sustained_dps_accounts_for_bursts_and_beams() {
+        let coilgun = WeaponSpec {
+            damage: 12.0,
+            firing: FiringSpec {
+                burst: 3,
+                interval: 0.08,
+                cooldown: 0.4,
+            },
+            ..Default::default()
+        };
+        assert!((coilgun.sustained_dps() - 64.285_71).abs() < 1e-3);
+        let beam = WeaponSpec {
+            beam_dps: Some(45.0),
+            ..coilgun
+        };
+        assert!((beam.sustained_dps() - 45.0).abs() < 1e-6);
     }
 
     #[test]
@@ -632,7 +666,6 @@ mod tests {
     fn spread_stays_inside_the_cone() {
         let spec = WeaponSpec {
             spread: 0.1,
-            cooldown: 0.0,
             firing: FiringSpec {
                 cooldown: 0.0,
                 ..Default::default()

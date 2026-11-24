@@ -294,7 +294,7 @@ impl ShipHealth {
         let mut shield_collapsed = false;
         let mut damage = damage;
         if let Some(shield) = &mut self.shield {
-            let absorb = shield.absorb(damage, profile.shield_damage, shield.overload_time);
+            let absorb = shield.absorb(damage, profile.shield_damage);
             shield_damage = absorb.absorbed;
             shield_collapsed = absorb.collapsed;
             damage = absorb.bleed;

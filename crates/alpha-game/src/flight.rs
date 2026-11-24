@@ -255,7 +255,9 @@ struct Contact {
 fn clear_dead_targets(mut selected: Query<&mut SelectedTarget>, health: Query<&Health>) {
     for mut target in &mut selected {
         if let Some(entity) = target.entity
-            && health.get(entity).map_or(true, Health::is_destroyed)
+            && health
+                .get(entity)
+                .map_or(true, |health| health.is_destroyed())
         {
             target.entity = None;
         }
@@ -466,7 +468,7 @@ fn apply_ai_input(
 
 /// Grant this tick's continuous energy demand and advance shield/disruption
 /// timers before flight and weapons consume the grants.
-fn tick_power(
+pub(crate) fn tick_power(
     mut ships: Query<(
         &ShipBody,
         &mut ShipSystems,
