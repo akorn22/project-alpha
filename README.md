@@ -78,6 +78,21 @@ ships; it is primitive and still lets some hits through.
 Mods live in `crates/alpha-game/assets/mods`. Point `ALPHA_MODS` at another
 directory to load from there. See [MODDING.md](docs/MODDING.md).
 
+### Dev bridge (optional)
+
+For AI-assisted playtesting there is a loopback-only control bridge built on
+Bevy Remote Protocol. It is compiled out of normal builds:
+
+```sh
+cargo run -p alpha-game --features dev-bridge
+python3 tools/alpha_bridge.py state
+python3 tools/alpha_bridge.py shot /tmp/alpha.png
+```
+
+It can inspect state, find UI labels and click them, inject keyboard/mouse input
+without moving the desktop cursor or stealing focus, and capture the game window
+natively. See [DEV_BRIDGE.md](docs/DEV_BRIDGE.md) for the API.
+
 ## Workspace
 
 | Crate | Role |

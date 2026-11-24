@@ -18,6 +18,9 @@
 // Bevy systems take `Res`, `Query` and friends by value; that is the API.
 #![allow(clippy::needless_pass_by_value)]
 
+#[cfg(feature = "dev-bridge")]
+mod bridge;
+
 mod arena;
 mod camera;
 mod collisions;
@@ -37,40 +40,44 @@ use bevy::prelude::*;
 use state::{AppState, Paused};
 
 fn main() -> AppExit {
-    App::new()
-        .add_plugins(
-            DefaultPlugins
-                // No asset needs a .meta sidecar; asking for one can get a
-                // server's 404 page instead.
-                .set(AssetPlugin {
-                    meta_check: AssetMetaCheck::Never,
-                    ..default()
-                })
-                .set(WindowPlugin {
-                    primary_window: Some(Window {
-                        title: "Project Alpha".into(),
-                        resolution: (1280, 720).into(),
-                        ..default()
-                    }),
+    let mut app = App::new();
+    app.add_plugins(
+        DefaultPlugins
+            // No asset needs a .meta sidecar; asking for one can get a
+            // server's 404 page instead.
+            .set(AssetPlugin {
+                meta_check: AssetMetaCheck::Never,
+                ..default()
+            })
+            .set(WindowPlugin {
+                primary_window: Some(Window {
+                    title: "Project Alpha".into(),
+                    resolution: (1280, 720).into(),
                     ..default()
                 }),
-        )
-        .insert_resource(ClearColor(Color::srgb(0.012, 0.016, 0.032)))
-        .init_state::<AppState>()
-        .init_resource::<Paused>()
-        .add_plugins((
-            content::ContentPlugin,
-            ship::ShipPlugin,
-            flight::FlightPlugin,
-            hangar::HangarPlugin,
-            fleet::FleetPlugin,
-            combat::CombatPlugin,
-            arena::ArenaPlugin,
-            camera::CameraPlugin,
-            hud::HudPlugin,
-            menu::MenuPlugin,
-            visuals::VisualsPlugin,
-            state::StatePlugin,
-        ))
-        .run()
+                ..default()
+            }),
+    )
+    .insert_resource(ClearColor(Color::srgb(0.012, 0.016, 0.032)))
+    .init_state::<AppState>()
+    .init_resource::<Paused>()
+    .add_plugins((
+        content::ContentPlugin,
+        ship::ShipPlugin,
+        flight::FlightPlugin,
+        hangar::HangarPlugin,
+        fleet::FleetPlugin,
+        combat::CombatPlugin,
+        arena::ArenaPlugin,
+        camera::CameraPlugin,
+        hud::HudPlugin,
+        menu::MenuPlugin,
+        visuals::VisualsPlugin,
+        state::StatePlugin,
+    ));
+
+    #[cfg(feature = "dev-bridge")]
+    app.add_plugins(bridge::DevBridgePlugin);
+
+    app.run()
 }

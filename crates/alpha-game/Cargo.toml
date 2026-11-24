@@ -10,10 +10,16 @@ rust-version.workspace = true
 name = "alpha"
 path = "src/main.rs"
 
+[features]
+default = []
+# Local automation bridge for AI-assisted playtesting. Not for distribution.
+dev-bridge = ["bevy/bevy_remote", "dep:serde_json"]
+
 [dependencies]
 alpha-content.workspace = true
 alpha-sim.workspace = true
 bevy.workspace = true
+serde_json = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Faster incremental builds: Bevy's crates are linked as a dylib in dev.
