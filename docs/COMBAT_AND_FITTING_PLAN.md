@@ -249,13 +249,14 @@ A module at zero health is disabled (0019); it is never destroyed. Per kind:
 | Kind | Disabled effect | Back online |
 |---|---|---|
 | Weapon, engine | Stops firing / thrusting. | Fires / thrusts again. |
-| Armour plate | Its `armor_bonus` and `health_bonus` are removed; current values are clamped to the new maxima. | Armour, max health and the health bonus return to the region. |
+| Armour plate | Its `armor_bonus` and `health_bonus` are removed; current values are clamped to the new maxima. | Never: plating is not repaired in combat (0029). |
 | Shield | Its capacity, regen and costs are removed; with no capacity left the shield is down. | Bonuses return; a shield that had no capacity left comes back overloaded and recharges to full first. |
 | Reactor | Its output is removed. | Output returns. |
 | Battery | Its capacity is removed; stored energy is clamped. | Capacity returns, empty. |
 | Utility | No effect yet. | — |
 
-The crew repairs during combat (0026), one module at a time: offline modules
+The crew repairs during combat (0026), one module at a time, every module
+except armour plating (0029): offline modules
 first, in fitting order, finishing the one it started; then damaged working
 modules. Repair adds `module_repair_rate` × max health per second (combat
 rules, default 0.05, i.e. 20 s from zero to full). A disabled module comes back

@@ -333,7 +333,7 @@ Omitted fields keep the code defaults. The other fields, with their defaults:
 
 Every fitted module is an independent system with its own health. Projectile
 hits damage the module nearest the impact; at zero health it is **disabled**
-until the crew repairs it:
+until the crew repairs it (armour plating is never repaired in combat):
 
 * weapon modules stop firing,
 * engine modules stop producing thrust (their thruster is disabled),

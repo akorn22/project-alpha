@@ -608,3 +608,19 @@ never spun a ship.
 **Consequences:** what is drawn is what gets hit and what collides, and the
 larger radii from 0027 no longer make small ships easier to hit. Collisions
 can now leave ships spinning.
+
+## 0029 — Armour is not repaired in combat
+
+**Context:** with crew repair (0026), a knocked-out armour plate came back
+online and returned its armour and health to the region, which could even
+restore a region that had been shot off. That undoes the main reward for
+focusing fire on one side of a ship.
+
+**Decision:** the crew never repairs armour plating during combat, whether
+damaged or disabled. A disabled plate's bonus stays removed and the region
+keeps its losses for the rest of the fight. Weapons, engines, shields, reactors,
+batteries and utilities are still repaired as before.
+
+**Consequences:** armour damage is permanent within a fight, so stripping a
+region is a lasting advantage. Restoring armour belongs to between-fight repair
+in the overworld layer.

@@ -200,7 +200,8 @@ impl Health {
     }
 
     /// Remove or restore a module's armour and shield bonuses when it goes
-    /// offline or comes back online.
+    /// offline or comes back online. Armour plating is never repaired in
+    /// combat, so it only ever loses its bonus.
     fn set_module_bonus(&mut self, fitted: &ModuleRuntime, online: bool) {
         let module = &fitted.module;
         match &module.effect {
@@ -209,12 +210,9 @@ impl Health {
                 health_bonus,
                 ..
             } => {
-                let Some(region) = module.armor_region(&fitted.mount) else {
-                    return;
-                };
-                if online {
-                    self.restore_armor_bonus(region, *armor_bonus, *health_bonus);
-                } else {
+                if let Some(region) = module.armor_region(&fitted.mount)
+                    && !online
+                {
                     self.remove_armor_bonus(region, *armor_bonus, *health_bonus);
                 }
             }
@@ -249,19 +247,6 @@ impl Health {
         if region.max_health <= 0.0 {
             region.health = 0.0;
             region.stripped = true;
-        }
-    }
-
-    /// Give a repaired armour plate's armour and health back to its region.
-    fn restore_armor_bonus(&mut self, region_id: &str, armor_bonus: f32, health_bonus: f32) {
-        let Some(region) = self.armor.iter_mut().find(|region| region.id == region_id) else {
-            return;
-        };
-        region.armor += armor_bonus.max(0.0);
-        region.max_health += health_bonus.max(0.0);
-        region.health = (region.health + health_bonus.max(0.0)).min(region.max_health);
-        if region.health > 0.0 {
-            region.stripped = false;
         }
     }
 }
@@ -512,15 +497,18 @@ impl ShipSystems {
 
     /// The module the crew should work on: an offline module first (the one
     /// already in progress, else the first in fitting order), then a damaged
-    /// working one, again keeping the current one.
+    /// working one, again keeping the current one. Armour plating cannot be
+    /// repaired in combat.
     fn pick_repair_target(&self) -> Option<usize> {
         let current = self
             .repair_target
             .filter(|index| self.modules.get(*index).is_some());
-        let offline = |index: &usize| !self.modules[*index].operational;
+        let repairable =
+            |index: &usize| !matches!(self.modules[*index].module.effect, ModuleKind::Armor { .. });
+        let offline = |index: &usize| repairable(index) && !self.modules[*index].operational;
         let damaged = |index: &usize| {
             let module = &self.modules[*index];
-            module.health < module.max_health
+            repairable(index) && module.health < module.max_health
         };
         current
             .filter(offline)
@@ -1221,7 +1209,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_plate_on_a_region_mount_loses_its_bonus_offline_and_regains_it_online() {
+    fn a_plate_on_a_region_mount_loses_its_bonus_when_disabled() {
         let mut health = Health(ShipHealth::new(
             Structure::new(100.0),
             vec![ArmorRegion::new(
@@ -1249,11 +1237,31 @@ pub(crate) mod tests {
         assert_eq!(health.armor[0].armor, 5.0);
         assert_eq!(health.armor[0].max_health, 70.0);
         assert!(health.armor[0].health <= 70.0);
+    }
 
-        set_module_online(&mut health, None, &module, true);
-        assert_eq!(health.armor[0].armor, 8.0);
-        assert_eq!(health.armor[0].max_health, 100.0);
-        assert_eq!(health.armor[0].health, 100.0);
+    #[test]
+    fn the_crew_does_not_repair_armour_plating() {
+        let mut plate = module("plate", Vec2::ZERO, 10.0);
+        plate.module.effect = ModuleKind::Armor {
+            region: None,
+            armor_bonus: 3.0,
+            health_bonus: 30.0,
+            structure_bonus: 0.0,
+        };
+        let mut systems = ShipSystems {
+            modules: vec![plate, module("engine", Vec2::ZERO, 10.0)],
+            ..ShipSystems::default()
+        };
+        systems.damage_module(0, 10.0);
+        systems.damage_module(1, 4.0);
+
+        for _ in 0..3000 {
+            systems.repair(alpha_sim::FIXED_DT, 0.1, 0.5);
+        }
+        assert!(!systems.modules[0].operational, "plating stays offline");
+        assert_eq!(systems.modules[0].health, 0.0);
+        assert!((systems.modules[1].health - 10.0).abs() < 1e-4);
+        assert_eq!(systems.repair_target, None);
     }
 
     #[test]
