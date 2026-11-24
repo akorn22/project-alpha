@@ -1,8 +1,15 @@
-//! HUD, boot screen, pause overlay and outcome screens.
+//! Combat HUD, boot screen, pause, help and tactical overlays.
 //!
-//! The HUD is rebuilt on entering combat and despawned on leaving it. Text is
-//! the default Bevy font (the `default_font` feature is on), so no font asset
-//! has to be shipped for the prototype.
+//! The HUD is rebuilt on entering combat and despawned on leaving it. Layout:
+//! own-ship stats top left, minimap top right, the own ship's schematic and
+//! weapon groups bottom left, the event feed bottom right, and a target panel
+//! that floats next to the targeted ship.
+//! Text is the default Bevy font (the `default_font` feature is on), so no
+//! font asset has to be shipped for the prototype.
+
+mod feed;
+mod minimap;
+mod panels;
 
 use bevy::prelude::*;
 use bevy::text::FontSize;
@@ -11,14 +18,15 @@ use std::fmt::Write as _;
 use crate::content::GameContent;
 use crate::fleet::{FleetCommand, Tactical};
 use crate::flight::AutoStabilize;
-use alpha_sim::shield::ShieldStatus;
+use alpha_sim::shield::{ShieldState, ShieldStatus};
 
 use crate::ship::{AiPilot, Health, PlayerShip, ShipBody, ShipEnergy, ShipInfo, ShipSystems, Team};
 use crate::state::{AppState, Paused};
 
-/// Kept in one place so the HUD and `docs/DESIGN.md` cannot drift apart too far.
+/// The controls, shown by the F1 help overlay.
 pub const HINTS: &str = "Mouse aim | W/S throttle | A/D strafe | Shift boost | LMB/Space fire\n\
-1-5 groups | F alpha | X shields | Z stabilize | Tab tactical | Esc pause | R restart | F5 reload";
+1-5 groups | F alpha | X shields | Z stabilize | T target under cursor | wheel zoom\n\
+Tab tactical | Esc pause | R restart | F5 reload | F1 close";
 
 const TACTICAL_HELP: &str = "LMB attack target | RMB rally point\n\
 H hold | G engage nearest | Y retreat\n\
@@ -28,14 +36,23 @@ pub struct HudPlugin;
 
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(OnEnter(AppState::Combat), setup_hud)
+        app.init_resource::<feed::CombatFeed>()
+            .init_resource::<panels::TargetAnchor>()
+            .add_systems(OnEnter(AppState::Combat), (setup_hud, feed::reset_feed))
             .add_systems(
                 Update,
                 (
                     update_hud,
-                    update_group_hud,
                     toggle_pause_overlay,
+                    toggle_help,
                     update_tactical,
+                    feed::track_events,
+                    feed::update_feed_rows,
+                    minimap::update_minimap,
+                    panels::update_weapon_rows,
+                    (panels::update_target_panel, panels::draw_schematics)
+                        .chain()
+                        .after(crate::camera::follow_camera),
                 )
                     .run_if(in_state(AppState::Combat)),
             )
@@ -57,17 +74,17 @@ struct EnergyText;
 #[derive(Component)]
 struct SystemsText;
 #[derive(Component)]
-struct GroupsText;
-#[derive(Component)]
 struct HullFill;
 #[derive(Component)]
 struct ShieldFill;
 #[derive(Component)]
-struct ContentText;
-#[derive(Component)]
 struct PauseOverlay;
 #[derive(Component)]
+struct HelpOverlay;
+#[derive(Component)]
 struct HudBottom;
+#[derive(Component)]
+struct HudRight;
 #[derive(Component)]
 struct TacticalOverlay;
 #[derive(Component)]
@@ -104,58 +121,79 @@ fn setup_hud(mut commands: Commands) {
         ))
         .with_children(|root| {
             root.spawn(Node {
-                flex_direction: FlexDirection::Column,
-                row_gap: px(4.0),
+                flex_direction: FlexDirection::Row,
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::FlexStart,
                 ..default()
             })
-            .with_children(|top| {
-                top.spawn((label("", 22.0, Color::srgb(0.8, 0.95, 1.0)), HudTitle));
-                top.spawn((label("", 15.0, Color::srgb(0.6, 0.75, 0.85)), SpeedText));
-                top.spawn((
-                    Node {
-                        width: px(240.0),
-                        height: px(12.0),
-                        margin: UiRect::vertical(px(4.0)),
+            .with_children(|top_row| {
+                top_row
+                    .spawn(Node {
+                        flex_direction: FlexDirection::Column,
+                        row_gap: px(4.0),
                         ..default()
-                    },
-                    BackgroundColor(Color::srgba(0.05, 0.09, 0.14, 0.9)),
-                ))
-                .with_children(|bar| {
-                    bar.spawn((
+                    })
+                    .with_children(|top| {
+                        top.spawn((label("", 22.0, Color::srgb(0.8, 0.95, 1.0)), HudTitle));
+                        top.spawn((label("", 15.0, Color::srgb(0.6, 0.75, 0.85)), SpeedText));
+                        top.spawn((
+                            Node {
+                                width: px(240.0),
+                                height: px(12.0),
+                                margin: UiRect::vertical(px(4.0)),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgba(0.05, 0.09, 0.14, 0.9)),
+                        ))
+                        .with_children(|bar| {
+                            bar.spawn((
+                                Node {
+                                    width: percent(100.0),
+                                    height: percent(100.0),
+                                    ..default()
+                                },
+                                BackgroundColor(Color::srgb(0.35, 0.9, 0.6)),
+                                HullFill,
+                            ));
+                        });
+                        top.spawn((label("", 15.0, Color::srgb(0.85, 0.9, 0.95)), HullText));
+                        top.spawn((
+                            Node {
+                                width: px(240.0),
+                                height: px(8.0),
+                                margin: UiRect::vertical(px(2.0)),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgba(0.05, 0.09, 0.14, 0.9)),
+                        ))
+                        .with_children(|bar| {
+                            bar.spawn((
+                                Node {
+                                    width: percent(100.0),
+                                    height: percent(100.0),
+                                    ..default()
+                                },
+                                BackgroundColor(Color::srgb(0.4, 0.62, 1.0)),
+                                ShieldFill,
+                            ));
+                        });
+                        top.spawn((label("", 13.0, Color::srgb(0.6, 0.78, 1.0)), ShieldText));
+                        top.spawn((label("", 12.0, Color::srgb(0.7, 0.85, 0.45)), EnergyText));
+                        top.spawn((label("", 13.0, Color::srgb(0.55, 0.65, 0.75)), SystemsText));
+                    });
+                top_row
+                    .spawn((
                         Node {
-                            width: percent(100.0),
-                            height: percent(100.0),
+                            flex_direction: FlexDirection::Column,
+                            align_items: AlignItems::FlexEnd,
+                            row_gap: px(10.0),
                             ..default()
                         },
-                        BackgroundColor(Color::srgb(0.35, 0.9, 0.6)),
-                        HullFill,
-                    ));
-                });
-                top.spawn((label("", 15.0, Color::srgb(0.85, 0.9, 0.95)), HullText));
-                top.spawn((
-                    Node {
-                        width: px(240.0),
-                        height: px(8.0),
-                        margin: UiRect::vertical(px(2.0)),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(0.05, 0.09, 0.14, 0.9)),
-                ))
-                .with_children(|bar| {
-                    bar.spawn((
-                        Node {
-                            width: percent(100.0),
-                            height: percent(100.0),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgb(0.4, 0.62, 1.0)),
-                        ShieldFill,
-                    ));
-                });
-                top.spawn((label("", 13.0, Color::srgb(0.6, 0.78, 1.0)), ShieldText));
-                top.spawn((label("", 12.0, Color::srgb(0.7, 0.85, 0.45)), EnergyText));
-                top.spawn((label("", 13.0, Color::srgb(0.55, 0.65, 0.75)), SystemsText));
-                top.spawn((label("", 12.0, Color::srgb(0.55, 0.7, 0.8)), GroupsText));
+                        HudRight,
+                    ))
+                    .with_children(|right| {
+                        minimap::spawn_minimap(right);
+                    });
             });
 
             root.spawn((
@@ -169,8 +207,43 @@ fn setup_hud(mut commands: Commands) {
                 HudBottom,
             ))
             .with_children(|bottom| {
-                bottom.spawn((label(HINTS, 14.0, Color::srgb(0.45, 0.55, 0.65)),));
-                bottom.spawn((label("", 13.0, Color::srgb(0.35, 0.45, 0.55)), ContentText));
+                panels::spawn_own_panel(bottom);
+                bottom.spawn(label("F1 controls", 12.0, Color::srgb(0.35, 0.45, 0.55)));
+                feed::spawn_feed(bottom);
+            });
+
+            panels::spawn_target_panel(root);
+
+            root.spawn((
+                Name::new("help overlay"),
+                Node {
+                    position_type: PositionType::Absolute,
+                    width: percent(100.0),
+                    height: percent(100.0),
+                    left: px(0.0),
+                    top: px(0.0),
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
+                    display: Display::None,
+                    ..default()
+                },
+                HelpOverlay,
+            ))
+            .with_children(|overlay| {
+                overlay
+                    .spawn((
+                        Node {
+                            padding: UiRect::all(px(18.0)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.02, 0.04, 0.08, 0.88)),
+                    ))
+                    .with_children(|panel| {
+                        panel.spawn((
+                            label(HINTS, 15.0, Color::srgb(0.7, 0.82, 0.92)),
+                            TextLayout::justify(Justify::Center),
+                        ));
+                    });
             });
 
             root.spawn((
@@ -244,6 +317,7 @@ fn setup_hud(mut commands: Commands) {
 #[allow(clippy::type_complexity, clippy::too_many_lines)]
 fn update_hud(
     content: Option<Res<GameContent>>,
+    selected: Option<Res<crate::menu::SelectedScenario>>,
     assist: Res<AutoStabilize>,
     player: Query<
         (
@@ -263,7 +337,6 @@ fn update_hud(
         Option<&ShieldText>,
         Option<&EnergyText>,
         Option<&SystemsText>,
-        Option<&ContentText>,
     )>,
     mut fills: ParamSet<(
         Query<(&mut Node, &mut BackgroundColor), With<HullFill>>,
@@ -276,12 +349,17 @@ fn update_hud(
 
     let scenario = content
         .as_ref()
-        .and_then(|content| content.db().default_scenario())
+        .and_then(|content| {
+            let db = content.db();
+            selected
+                .as_ref()
+                .and_then(|selected| selected.0.as_ref())
+                .and_then(|id| db.scenario(id))
+                .or_else(|| db.default_scenario())
+        })
         .map_or("Combat", |scenario| scenario.name.as_str());
 
-    for (mut text, title, speed, hull_text, shield_text, energy_text, systems_text, content_text) in
-        &mut texts
-    {
+    for (mut text, title, speed, hull_text, shield_text, energy_text, systems_text) in &mut texts {
         if title.is_some() {
             text.0 = format!("{} - {}", scenario.to_uppercase(), info.name);
         } else if speed.is_some() {
@@ -297,28 +375,7 @@ fn update_hud(
                 health.structure.current, health.structure.max
             );
         } else if shield_text.is_some() {
-            text.0 = match &health.shield {
-                Some(shield) if shield.present() => match shield.status {
-                    ShieldStatus::Up => format!(
-                        "SHIELD {:.0} / {:.0} (+{:.1}/s)",
-                        shield.current, shield.max, shield.regen
-                    ),
-                    ShieldStatus::Overloaded => format!(
-                        "SHIELD DOWN - RECHARGING {:.0} / {:.0}",
-                        shield.current, shield.max
-                    ),
-                    ShieldStatus::ChargingUp => {
-                        format!("SHIELD CHARGING {:.1}s", shield.chargeup_remaining)
-                    }
-                    ShieldStatus::ManuallyDisabled => format!(
-                        "SHIELD OFF - {:.0} / {:.0} (+{:.1}/s)",
-                        shield.current,
-                        shield.max,
-                        shield.regen * 2.0
-                    ),
-                },
-                _ => "SHIELD --".to_owned(),
-            };
+            text.0 = shield_label(health.shield.as_ref());
         } else if energy_text.is_some() {
             text.0 = match energy {
                 Some(energy) if energy.metered => format!(
@@ -334,41 +391,16 @@ fn update_hud(
         } else if systems_text.is_some() {
             let current: f32 = systems.modules.iter().map(|module| module.health).sum();
             let max: f32 = systems.modules.iter().map(|module| module.max_health).sum();
-            let offline = systems.offline_names();
-            let disrupted = systems.disrupted_names();
-            let mut message = format!(
-                "SYS {}/{} ({:.0}%)",
+            text.0 = format!(
+                "SYS {}/{} ({:.0}%){}",
                 systems.operational(),
                 systems.total(),
                 if max > 0.0 {
                     100.0 * current / max
                 } else {
                     0.0
-                }
-            );
-            if !offline.is_empty() {
-                message.push_str(" | OFFLINE: ");
-                message.push_str(&offline.join(", "));
-            }
-            if let Some(module) = systems
-                .repair_target
-                .and_then(|index| systems.modules.get(index))
-            {
-                message.push_str(" | REPAIRING: ");
-                message.push_str(&module.module.name);
-            }
-            if !disrupted.is_empty() {
-                message.push_str(" | DISRUPTED: ");
-                message.push_str(&disrupted.join(", "));
-            }
-            text.0 = message;
-        } else if content_text.is_some()
-            && let Some(content) = content.as_ref()
-        {
-            let stats = content.db().stats();
-            text.0 = format!(
-                "{} mod(s) | {} ships | {} scenarios",
-                stats.mods, stats.ships, stats.scenarios
+                },
+                systems_status(systems)
             );
         }
     }
@@ -409,41 +441,65 @@ fn update_hud(
     }
 }
 
-fn group_mask_label(mask: u8) -> String {
-    let groups: Vec<String> = (0..5)
-        .filter(|index| mask & (1_u8 << index) != 0)
-        .map(|index| (index + 1).to_string())
-        .collect();
-    if groups.is_empty() {
-        "-".to_owned()
-    } else {
-        groups.join(",")
+/// One-line shield state, shared by the own-ship stats and the target panel.
+fn shield_label(shield: Option<&ShieldState>) -> String {
+    match shield {
+        Some(shield) if shield.present() => match shield.status {
+            ShieldStatus::Up => format!(
+                "SHIELD {:.0} / {:.0} (+{:.1}/s)",
+                shield.current, shield.max, shield.regen
+            ),
+            ShieldStatus::Overloaded => format!(
+                "SHIELD DOWN - RECHARGING {:.0} / {:.0}",
+                shield.current, shield.max
+            ),
+            ShieldStatus::ChargingUp => {
+                format!("SHIELD CHARGING {:.1}s", shield.chargeup_remaining)
+            }
+            ShieldStatus::ManuallyDisabled => format!(
+                "SHIELD OFF - {:.0} / {:.0} (+{:.1}/s)",
+                shield.current,
+                shield.max,
+                shield.regen * 2.0
+            ),
+        },
+        _ => "SHIELD --".to_owned(),
     }
 }
 
-fn update_group_hud(
-    player: Query<&ShipSystems, With<PlayerShip>>,
-    mut text: Query<&mut Text, With<GroupsText>>,
-) {
-    let Ok(systems) = player.single() else {
-        return;
-    };
-    let Ok(mut text) = text.single_mut() else {
-        return;
-    };
-    text.0 = format!(
-        "GROUPS {}   |   AUTO {}",
-        group_mask_label(systems.selected_groups),
-        group_mask_label(systems.autofire_groups)
-    );
+/// Offline, repairing and disrupted systems, each as ` | LABEL: names`.
+fn systems_status(systems: &ShipSystems) -> String {
+    let mut message = String::new();
+    let offline = systems.offline_names();
+    if !offline.is_empty() {
+        let _ = write!(message, " | OFFLINE: {}", offline.join(", "));
+    }
+    if let Some(module) = systems
+        .repair_target
+        .and_then(|index| systems.modules.get(index))
+    {
+        let _ = write!(message, " | REPAIRING: {}", module.module.name);
+    }
+    let disrupted = systems.disrupted_names();
+    if !disrupted.is_empty() {
+        let _ = write!(message, " | DISRUPTED: {}", disrupted.join(", "));
+    }
+    message
 }
 
+#[allow(clippy::type_complexity)]
 fn update_tactical(
     tactical: Res<Tactical>,
     command: Res<FleetCommand>,
     allies: Query<&Team, With<AiPilot>>,
-    mut overlay: Query<&mut Node, (With<TacticalOverlay>, Without<HudBottom>)>,
-    mut bottom: Query<&mut Node, (With<HudBottom>, Without<TacticalOverlay>)>,
+    mut overlay: Query<&mut Node, (With<TacticalOverlay>, Without<HudBottom>, Without<HudRight>)>,
+    mut panels: Query<
+        &mut Node,
+        (
+            Or<(With<HudBottom>, With<HudRight>)>,
+            Without<TacticalOverlay>,
+        ),
+    >,
     mut text: Query<&mut Text, With<TacticalText>>,
 ) {
     let overlay_display = if tactical.active {
@@ -456,21 +512,34 @@ fn update_tactical(
     {
         node.display = overlay_display;
     }
-    // The main HUD hints sit under the tactical help text; hide them.
-    let bottom_display = if tactical.active {
+    // The combat panels sit under the tactical overlay; hide them.
+    let panel_display = if tactical.active {
         Display::None
     } else {
         Display::Flex
     };
-    if let Ok(mut node) = bottom.single_mut()
-        && node.display != bottom_display
-    {
-        node.display = bottom_display;
+    for mut node in &mut panels {
+        if node.display != panel_display {
+            node.display = panel_display;
+        }
     }
     if let Ok(mut text) = text.single_mut() {
         let order = command.order.label().to_uppercase();
         let allies = allies.iter().filter(|team| **team == Team::Player).count();
         text.0 = format!("ORDER: {order}   |   ALLIES: {allies}");
+    }
+}
+
+fn toggle_help(keys: Res<ButtonInput<KeyCode>>, mut overlay: Query<&mut Node, With<HelpOverlay>>) {
+    if !keys.just_pressed(KeyCode::F1) {
+        return;
+    }
+    if let Ok(mut node) = overlay.single_mut() {
+        node.display = if node.display == Display::None {
+            Display::Flex
+        } else {
+            Display::None
+        };
     }
 }
 
@@ -572,6 +641,7 @@ mod tests {
             ShipInfo {
                 name: "Test".into(),
                 class: "Interceptor",
+                length: 20.0,
             },
             ShipSystems::default(),
         ));

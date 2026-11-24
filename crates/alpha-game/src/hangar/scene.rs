@@ -19,7 +19,7 @@ use super::refit::{FleetRefit, RefitShip, loadout_module};
 use super::ui::{HangarUi, RefitLayer};
 use crate::content::GameContent;
 use crate::flight::cursor_world;
-use crate::ship::ShipAssets;
+use crate::ship::{ShipAssets, group_color};
 use crate::state::AppState;
 
 /// The ship is displayed nose-up, so it fits between the left and right panels.
@@ -651,16 +651,6 @@ fn draw_group_badges(
             let offset = Vec2::new(f32::from(pip) * 1.5, 0.0);
             gizmos.circle_2d(base + offset, 0.55, color);
         }
-    }
-}
-
-fn group_color(group: u8) -> Color {
-    match group {
-        1 => Color::srgba(1.0, 0.78, 0.32, 0.95),
-        2 => Color::srgba(0.4, 0.85, 1.0, 0.95),
-        3 => Color::srgba(0.5, 1.0, 0.6, 0.95),
-        4 => Color::srgba(0.85, 0.6, 1.0, 0.95),
-        _ => Color::srgba(1.0, 0.5, 0.5, 0.95),
     }
 }
 

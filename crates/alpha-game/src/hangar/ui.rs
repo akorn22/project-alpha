@@ -28,6 +28,7 @@ use super::refit::{
 use super::scene::Slot;
 use crate::content::GameContent;
 use crate::menu::SelectedScenario;
+use crate::ship::priority_label;
 use crate::state::{AppState, Paused};
 
 pub(super) struct HangarUiPlugin;
@@ -1033,15 +1034,6 @@ fn spawn_group_setting_row(
                 }
             }
         });
-}
-
-fn priority_label(priority: AutofirePriority) -> &'static str {
-    match priority {
-        AutofirePriority::Target => "TARGET",
-        AutofirePriority::Nearest => "NEAR",
-        AutofirePriority::PointDefence => "PD",
-        AutofirePriority::PointDefenceThenTarget => "PD>T",
-    }
 }
 
 fn spawn_selection_overlay(

@@ -40,10 +40,13 @@ Without Nix you need Rust 1.99.1 (see `rust-toolchain.toml`) and Bevy's
 | `Z` | toggle linear stabilization (auto-brake when not thrusting) |
 | `Shift` | boost |
 | left mouse / `Space` | fire |
+| `T` | target the hostile under the cursor |
+| mouse wheel | zoom the combat camera in / out |
 | `Tab` | tactical view: pause, zoom out, command allies |
 | `Esc` | pause (or close tactical view) |
 | `R` | restart scenario |
 | `F5` | reload all mods |
+| `F1` | show / hide the controls |
 | menus | `Up`/`Down` (or `W`/`S`) select, `Enter` confirm, `Esc` back |
 
 In the **fleet refit** screen (between scenario select and combat), the scenario

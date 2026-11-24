@@ -102,7 +102,7 @@ fn read_pilot_input(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     window: Query<&Window, With<PrimaryWindow>>,
-    camera: Query<(&Camera, &GlobalTransform), With<Camera2d>>,
+    camera: Query<(&Camera, &GlobalTransform, &Projection), With<Camera2d>>,
     player: Query<&ShipBody, With<PlayerShip>>,
     mut systems: Query<&mut ShipSystems, With<PlayerShip>>,
     mut selected: Query<&mut SelectedTarget, With<PlayerShip>>,
@@ -132,7 +132,7 @@ fn read_pilot_input(
     };
 
     let cursor = match (window.single(), camera.single()) {
-        (Ok(window), Ok((camera, transform))) => cursor_world(window, camera, transform),
+        (Ok(window), Ok((camera, transform, _))) => cursor_world(window, camera, transform),
         _ => None,
     };
     pilot.cursor = cursor;
@@ -172,6 +172,11 @@ fn read_pilot_input(
         shield.toggle_manual();
     }
 
+    // At least 8 units, and about 14 screen pixels when zoomed out.
+    let pick_slack = match camera.single() {
+        Ok((_, _, Projection::Orthographic(ortho))) => (14.0 * ortho.scale).max(8.0),
+        _ => 8.0,
+    };
     if keys.just_pressed(KeyCode::KeyT)
         && let Some(cursor) = cursor
         && let Ok(mut selected) = selected.single_mut()
@@ -179,7 +184,8 @@ fn read_pilot_input(
         let hovered = ships
             .iter()
             .filter(|(_, body, team)| {
-                **team == Team::Hostile && body.state.pos.distance(cursor) <= body.radius + 8.0
+                **team == Team::Hostile
+                    && body.state.pos.distance(cursor) <= body.radius + pick_slack
             })
             .min_by(|(entity_a, body_a, _), (entity_b, body_b, _)| {
                 body_a

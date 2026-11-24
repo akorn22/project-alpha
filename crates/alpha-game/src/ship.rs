@@ -234,6 +234,27 @@ pub fn set_module_online(
     }
 }
 
+/// Colour of a weapon fire group, shared by the refit screen and the combat HUD.
+pub fn group_color(group: u8) -> Color {
+    match group {
+        1 => Color::srgba(1.0, 0.78, 0.32, 0.95),
+        2 => Color::srgba(0.4, 0.85, 1.0, 0.95),
+        3 => Color::srgba(0.5, 1.0, 0.6, 0.95),
+        4 => Color::srgba(0.85, 0.6, 1.0, 0.95),
+        _ => Color::srgba(1.0, 0.5, 0.5, 0.95),
+    }
+}
+
+/// Short label of a fire group's auto-fire priority.
+pub fn priority_label(priority: AutofirePriority) -> &'static str {
+    match priority {
+        AutofirePriority::Target => "TARGET",
+        AutofirePriority::Nearest => "NEAR",
+        AutofirePriority::PointDefence => "PD",
+        AutofirePriority::PointDefenceThenTarget => "PD>T",
+    }
+}
+
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Team {
     Player,
@@ -322,6 +343,8 @@ pub struct SelectedTarget {
 pub struct ShipInfo {
     pub name: String,
     pub class: &'static str,
+    /// Hull length, for drawing the ship schematic.
+    pub length: f32,
 }
 
 /// A fitted weapon, with its own cadence.
@@ -868,8 +891,9 @@ pub fn spawn_ship(
         ShipEnergy(energy),
         systems,
         ShipInfo {
-            name: build.name.clone(),
+            name: spawn.name.clone().unwrap_or_else(|| build.name.clone()),
             class: build.class.label(),
+            length: build.length,
         },
         team,
         FireRequest::default(),
@@ -910,12 +934,12 @@ pub fn interpolate_ships(fixed: Res<Time<Fixed>>, mut ships: Query<(&ShipBody, &
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use alpha_content::defs::{MountKind, MountSize};
     use alpha_content::id::ModuleId;
 
-    fn module(name: &str, offset: Vec2, health: f32) -> ModuleRuntime {
+    pub(crate) fn module(name: &str, offset: Vec2, health: f32) -> ModuleRuntime {
         ModuleRuntime {
             mount: MountDef {
                 id: name.into(),

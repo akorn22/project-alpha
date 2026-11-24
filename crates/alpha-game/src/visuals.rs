@@ -1,15 +1,16 @@
 //! Things that make motion readable: a parallax starfield, the arena border,
-//! engine blocks and exhaust particles, and short-lived debris. All vector art,
-//! no textures yet.
+//! engine blocks and exhaust particles, short-lived debris, and the range and
+//! arc of the selected weapons. All vector art, no textures yet.
 
 use alpha_sim::rng::Rng;
 use bevy::math::{Isometry2d, Rot2};
 use bevy::prelude::*;
 
 use crate::arena::Arena;
+use crate::camera::CameraZoom;
 use crate::fleet::Tactical;
 use crate::flight::PilotInput;
-use crate::ship::{PlayerShip, SelectedTarget, ShipBody, ShipSystems, Team};
+use crate::ship::{PlayerShip, SelectedTarget, ShipBody, ShipSystems, Team, group_color};
 use crate::state::{AppState, playing};
 
 const STARFIELD_SIZE: f32 = 2800.0;
@@ -31,6 +32,7 @@ impl Plugin for VisualsPlugin {
                     draw_player_marker,
                     draw_selected_target,
                     draw_tactical_contacts,
+                    draw_weapon_ranges,
                 )
                     .run_if(in_state(AppState::Combat)),
             )
@@ -260,32 +262,128 @@ fn draw_selected_target(
     gizmos.circle_2d(
         body.state.pos,
         body.radius * 2.0,
-        Color::srgba(1.0, 0.55, 0.25, 0.9),
+        Color::srgba(0.74, 0.79, 0.84, 0.5),
     );
     gizmos.cross_2d(
         body.state.pos,
         body.radius * 0.8,
-        Color::srgba(1.0, 0.7, 0.35, 0.9),
+        Color::srgba(0.74, 0.79, 0.84, 0.35),
     );
 }
 
-/// Bigger contact rings in the tactical view, because hulls are only a few
-/// pixels at arena zoom.
+/// Zoom level from which contacts get rings, because hulls are only a few
+/// pixels wide.
+const CONTACT_ZOOM: f32 = 2.0;
+
+fn camera_scale(camera: &Query<&Projection, With<Camera2d>>) -> f32 {
+    match camera.single() {
+        Ok(Projection::Orthographic(ortho)) => ortho.scale,
+        _ => 1.0,
+    }
+}
+
+/// Bigger contact rings in the tactical view and when zoomed far out.
 fn draw_tactical_contacts(
     tactical: Res<Tactical>,
+    zoom: Res<CameraZoom>,
+    camera: Query<&Projection, With<Camera2d>>,
     ships: Query<(&ShipBody, &Team), Without<PlayerShip>>,
     mut gizmos: Gizmos,
 ) {
-    if !tactical.active {
+    if !tactical.active && zoom.0 < CONTACT_ZOOM {
         return;
     }
+    let pixels = camera_scale(&camera);
     for (body, team) in &ships {
         let color = match team {
             Team::Player => Color::srgba(0.4, 0.85, 1.0, 0.8),
             Team::Hostile => Color::srgba(1.0, 0.4, 0.3, 0.8),
         };
-        gizmos.circle_2d(body.state.pos, 64.0, color);
-        gizmos.cross_2d(body.state.pos, 18.0, color);
+        let (ring, cross) = if tactical.active {
+            (64.0, 18.0)
+        } else {
+            ((10.0 * pixels).max(body.radius * 1.6), 4.0 * pixels)
+        };
+        gizmos.circle_2d(body.state.pos, ring, color);
+        gizmos.cross_2d(body.state.pos, cross, color);
+    }
+}
+
+/// Range and arc of every working weapon in the selected fire groups: a small
+/// fan at the ship shows the arc, a faint line at full range shows the reach,
+/// and a short line shows where the weapon points. Weapons that would draw the
+/// same arc are drawn once.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
+fn draw_weapon_ranges(
+    tactical: Res<Tactical>,
+    camera: Query<&Projection, With<Camera2d>>,
+    player: Query<(&ShipBody, &ShipSystems), With<PlayerShip>>,
+    mut gizmos: Gizmos,
+) {
+    if tactical.active {
+        return;
+    }
+    let Ok((body, systems)) = player.single() else {
+        return;
+    };
+    let fan = 36.0 * camera_scale(&camera);
+    let heading = Vec2::from_angle(body.state.heading);
+    let mut drawn: Vec<(u8, i32, i32, i32)> = Vec::new();
+    for module in &systems.modules {
+        let Some(weapon) = &module.weapon else {
+            continue;
+        };
+        let bit = 1_u8 << weapon.group.saturating_sub(1).min(7);
+        if !module.operational || systems.selected_groups & bit == 0 {
+            continue;
+        }
+        let range = weapon.spec.projectile.nominal_range();
+        if range <= 0.0 {
+            continue;
+        }
+        let muzzle = body.state.pos + module.mount.offset.rotate(heading);
+        let facing = body.state.heading + module.mount.angle;
+        let half_arc = module.mount.arc().clamp(0.0, std::f32::consts::PI);
+        let color = group_color(weapon.group);
+
+        let aim = Vec2::from_angle(body.state.heading + weapon.current_angle);
+        gizmos.line_2d(muzzle, muzzle + aim * fan * 1.6, color.with_alpha(0.6));
+
+        let key = (
+            weapon.group,
+            (module.mount.angle * 100.0).round() as i32,
+            (half_arc * 100.0).round() as i32,
+            range.round() as i32,
+        );
+        if drawn.contains(&key) {
+            continue;
+        }
+        drawn.push(key);
+
+        let arc = |radius: f32| {
+            let steps = ((half_arc * 2.0 / 0.04).ceil() as usize).clamp(6, 160);
+            (0..=steps).map(move |index| {
+                let angle = facing - half_arc + 2.0 * half_arc * index as f32 / steps as f32;
+                body.state.pos + Vec2::from_angle(angle) * radius
+            })
+        };
+        gizmos.linestrip_2d(arc(range), color.with_alpha(0.3));
+        let near = body.radius + fan;
+        if half_arc < std::f32::consts::PI - 1e-3 {
+            let edges = [facing - half_arc, facing + half_arc]
+                .map(|edge| body.state.pos + Vec2::from_angle(edge) * near);
+            gizmos.linestrip_2d(
+                std::iter::once(edges[0])
+                    .chain(std::iter::once(body.state.pos))
+                    .chain(std::iter::once(edges[1])),
+                color.with_alpha(0.25),
+            );
+        }
+        gizmos.linestrip_2d(arc(near), color.with_alpha(0.45));
     }
 }
 
@@ -293,6 +391,7 @@ fn draw_tactical_contacts(
 /// tell apart from the player in a fleet fight.
 fn draw_player_marker(
     tactical: Res<Tactical>,
+    camera: Query<&Projection, With<Camera2d>>,
     player: Query<&ShipBody, With<PlayerShip>>,
     mut gizmos: Gizmos,
 ) {
@@ -306,7 +405,7 @@ fn draw_player_marker(
     } else {
         gizmos.circle_2d(
             body.state.pos,
-            body.radius * 1.7,
+            (body.radius * 1.7).max(11.0 * camera_scale(&camera)),
             Color::srgba(0.8, 0.95, 1.0, 0.6),
         );
     }

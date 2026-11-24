@@ -331,6 +331,12 @@ impl WeaponState {
         self.reload_timer > 0.0
     }
 
+    /// Seconds until the current reload finishes, 0 when not reloading.
+    #[must_use]
+    pub fn reload_remaining(&self) -> f32 {
+        self.reload_timer.max(0.0)
+    }
+
     #[must_use]
     pub fn reloads_left(&self) -> u32 {
         self.reloads_left
