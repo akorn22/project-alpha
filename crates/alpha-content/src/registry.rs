@@ -10,9 +10,9 @@
 //! definition came from so those warnings can name the file.
 
 use crate::defs::{
-    ArmorRegionDef, CombatDef, Definition, DefinitionKey, FactionDef, HandlingDef, ModManifest,
-    ModuleDef, ModuleKind, MountDef, MountFitting, MountKind, MountSize, MountType, ScenarioDef,
-    ShipClass, ShipDef, ShipSpawn, WeaponDef,
+    ArmorRegionDef, CombatDef, Definition, DefinitionKey, FactionDef, GroupSettingDef, HandlingDef,
+    ModManifest, ModuleDef, ModuleKind, MountDef, MountFitting, MountKind, MountSize, MountType,
+    ScenarioDef, ShipClass, ShipDef, ShipSpawn, WeaponDef,
 };
 use crate::id::{CombatId, FactionId, ModId, ModuleId, ScenarioId, ShipId, WeaponId};
 use std::collections::BTreeMap;
@@ -160,6 +160,7 @@ impl ContentDb {
             length: ship.length,
             width,
             armor_regions: ship.armor_regions.clone(),
+            group_settings: spawn.group_settings.clone(),
             handling: ship.handling,
             inertia: 0.0,
             fitted: Vec::new(),
@@ -325,6 +326,8 @@ impl ContentDb {
             mount: mount.clone(),
             module: module.def.clone(),
             weapon: fitted_weapon,
+            group: fitting.group.unwrap_or(1).clamp(1, 5),
+            autofire: fitting.autofire,
         });
         Ok(())
     }
@@ -386,6 +389,7 @@ pub struct ShipBuild {
     pub width: f32,
     /// Regional armour after fitted plates have been applied.
     pub armor_regions: Vec<ArmorRegionDef>,
+    pub group_settings: Vec<GroupSettingDef>,
     /// Moment of inertia, derived from hull size/mass and fitted module masses.
     pub inertia: f32,
     pub handling: HandlingDef,
@@ -401,6 +405,8 @@ pub struct FittedModule {
     pub module: ModuleDef,
     /// Resolved weapon profile when this module is a weapon.
     pub weapon: Option<WeaponDef>,
+    pub group: u8,
+    pub autofire: Option<bool>,
 }
 
 fn check_weapon_mount(

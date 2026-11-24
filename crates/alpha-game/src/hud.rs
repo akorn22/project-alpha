@@ -29,7 +29,12 @@ impl Plugin for HudPlugin {
         app.add_systems(OnEnter(AppState::Combat), setup_hud)
             .add_systems(
                 Update,
-                (update_hud, toggle_pause_overlay, update_tactical)
+                (
+                    update_hud,
+                    update_group_hud,
+                    toggle_pause_overlay,
+                    update_tactical,
+                )
                     .run_if(in_state(AppState::Combat)),
             )
             .add_systems(OnEnter(AppState::Boot), setup_boot_screen)
@@ -45,6 +50,8 @@ struct SpeedText;
 struct HullText;
 #[derive(Component)]
 struct SystemsText;
+#[derive(Component)]
+struct GroupsText;
 #[derive(Component)]
 struct HullFill;
 #[derive(Component)]
@@ -118,6 +125,7 @@ fn setup_hud(mut commands: Commands) {
                 });
                 top.spawn((label("", 15.0, Color::srgb(0.85, 0.9, 0.95)), HullText));
                 top.spawn((label("", 13.0, Color::srgb(0.55, 0.65, 0.75)), SystemsText));
+                top.spawn((label("", 12.0, Color::srgb(0.55, 0.7, 0.8)), GroupsText));
             });
 
             root.spawn((
@@ -286,6 +294,35 @@ fn update_hud(
             color.0 = tint;
         }
     }
+}
+
+fn group_mask_label(mask: u8) -> String {
+    let groups: Vec<String> = (0..5)
+        .filter(|index| mask & (1_u8 << index) != 0)
+        .map(|index| (index + 1).to_string())
+        .collect();
+    if groups.is_empty() {
+        "-".to_owned()
+    } else {
+        groups.join(",")
+    }
+}
+
+fn update_group_hud(
+    player: Query<&ShipSystems, With<PlayerShip>>,
+    mut text: Query<&mut Text, With<GroupsText>>,
+) {
+    let Ok(systems) = player.single() else {
+        return;
+    };
+    let Ok(mut text) = text.single_mut() else {
+        return;
+    };
+    text.0 = format!(
+        "GROUPS {}   |   AUTO {}",
+        group_mask_label(systems.selected_groups),
+        group_mask_label(systems.autofire_groups)
+    );
 }
 
 fn update_tactical(

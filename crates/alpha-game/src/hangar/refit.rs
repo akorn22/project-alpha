@@ -156,10 +156,19 @@ impl FleetRefit {
             return Ok(());
         };
         let mut candidate = ship.spawn.clone();
+        let previous = candidate
+            .loadout
+            .iter()
+            .find(|fitting| fitting.mount == mount)
+            .cloned();
         candidate.loadout.retain(|fitting| fitting.mount != mount);
+        let group = previous.as_ref().and_then(|fitting| fitting.group);
+        let autofire = previous.as_ref().and_then(|fitting| fitting.autofire);
         candidate.loadout.push(MountFitting {
             mount: mount.to_owned(),
             module: module.clone(),
+            group,
+            autofire,
         });
         sort_loadout(db, &mut candidate);
         db.build_ship(&candidate)?;
@@ -171,6 +180,30 @@ impl FleetRefit {
     pub fn clear(&mut self, mount: &str) {
         if let Some(ship) = self.ships.get_mut(self.selected) {
             ship.spawn.loadout.retain(|fitting| fitting.mount != mount);
+        }
+    }
+
+    pub fn set_group(&mut self, mount: &str, group: u8) {
+        if let Some(ship) = self.ships.get_mut(self.selected)
+            && let Some(fitting) = ship
+                .spawn
+                .loadout
+                .iter_mut()
+                .find(|fitting| fitting.mount == mount)
+        {
+            fitting.group = Some(group.clamp(1, 5));
+        }
+    }
+
+    pub fn set_autofire(&mut self, mount: &str, autofire: bool) {
+        if let Some(ship) = self.ships.get_mut(self.selected)
+            && let Some(fitting) = ship
+                .spawn
+                .loadout
+                .iter_mut()
+                .find(|fitting| fitting.mount == mount)
+        {
+            fitting.autofire = Some(autofire);
         }
     }
 
@@ -426,6 +459,26 @@ mod tests {
             "autocannon should not fit a small laser mount"
         );
         assert_eq!(refit.ships[0].spawn.loadout, before);
+    }
+
+    #[test]
+    fn group_assignment_survives_a_module_replacement() {
+        let report = content();
+        let scenario = default_scenario(&report);
+        let mut refit = FleetRefit::from_scenario(&report.db, scenario);
+        let coilgun: ModuleId = "base.module.coilgun".parse().unwrap();
+        refit.set_group("nose", 2);
+        refit.set_autofire("nose", true);
+        refit.fit(&report.db, "nose", &coilgun).unwrap();
+        let fitting = refit.ships[0]
+            .spawn
+            .loadout
+            .iter()
+            .find(|fitting| fitting.mount == "nose")
+            .unwrap();
+        assert_eq!(fitting.module, coilgun);
+        assert_eq!(fitting.group, Some(2));
+        assert_eq!(fitting.autofire, Some(true));
     }
 
     #[test]

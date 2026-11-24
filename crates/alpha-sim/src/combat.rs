@@ -148,13 +148,55 @@ fn ballistic_range(speed: f32, lifetime: f32, drag: f32) -> f32 {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct FiringSpec {
+    /// Shots in one trigger pull.
+    pub burst: u32,
+    /// Seconds between shots in a burst. Zero fires them in the same tick.
+    pub interval: f32,
+    /// Seconds after the last shot before another burst can start.
+    pub cooldown: f32,
+}
+
+impl Default for FiringSpec {
+    fn default() -> Self {
+        Self {
+            burst: 1,
+            interval: 0.0,
+            cooldown: 0.15,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct AmmoSpec {
+    pub capacity: u32,
+    pub reload_time: f32,
+    pub reload_amount: u32,
+    /// `None` means unlimited reloads.
+    pub max_reloads: Option<u32>,
+}
+
+impl Default for AmmoSpec {
+    fn default() -> Self {
+        Self {
+            capacity: 1,
+            reload_time: 1.0,
+            reload_amount: 1,
+            max_reloads: None,
+        }
+    }
+}
+
 /// Resolved weapon numbers, copied from content at spawn time.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct WeaponSpec {
     pub damage: f32,
     pub damage_type: DamageType,
-    /// Seconds between shots.
+    /// Legacy flat cooldown, kept in sync with `firing.cooldown`.
     pub cooldown: f32,
+    pub firing: FiringSpec,
+    pub ammo: Option<AmmoSpec>,
     /// Random cone half-angle in radians.
     pub spread: f32,
     pub projectile: ProjectileSpec,
@@ -172,6 +214,8 @@ impl Default for WeaponSpec {
             damage: 5.0,
             damage_type: DamageType::Kinetic,
             cooldown: 0.15,
+            firing: FiringSpec::default(),
+            ammo: None,
             spread: 0.0,
             projectile: ProjectileSpec::default(),
             beam_dps: None,
@@ -182,28 +226,100 @@ impl Default for WeaponSpec {
 }
 
 /// Per-weapon state that lives on a ship.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct WeaponState {
     cooldown: f32,
+    burst_remaining: u32,
+    burst_timer: f32,
+    rounds: u32,
+    reload_timer: f32,
+    reloads_left: u32,
+    ammo_capacity: u32,
+    reload_amount: u32,
+}
+
+impl Default for WeaponState {
+    fn default() -> Self {
+        Self {
+            cooldown: 0.0,
+            burst_remaining: 0,
+            burst_timer: 0.0,
+            rounds: 0,
+            reload_timer: 0.0,
+            reloads_left: 0,
+            ammo_capacity: 0,
+            reload_amount: 0,
+        }
+    }
 }
 
 impl WeaponState {
     #[must_use]
-    pub fn ready(&self) -> bool {
-        self.cooldown <= 0.0
+    pub fn from_spec(spec: &WeaponSpec) -> Self {
+        let (rounds, reloads_left, ammo_capacity, reload_amount) = match spec.ammo {
+            Some(ammo) => (
+                ammo.capacity,
+                ammo.max_reloads.unwrap_or(u32::MAX),
+                ammo.capacity,
+                ammo.reload_amount,
+            ),
+            None => (u32::MAX, u32::MAX, u32::MAX, 0),
+        };
+        Self {
+            cooldown: 0.0,
+            burst_remaining: 0,
+            burst_timer: 0.0,
+            rounds,
+            reload_timer: 0.0,
+            reloads_left,
+            ammo_capacity,
+            reload_amount,
+        }
     }
 
-    /// Seconds until the weapon can fire again.
+    #[must_use]
+    pub fn ready(&self) -> bool {
+        self.cooldown <= 0.0 && self.reload_timer <= 0.0
+    }
+
     #[must_use]
     pub fn cooldown(&self) -> f32 {
         self.cooldown.max(0.0)
     }
 
-    pub fn update(&mut self, dt: f32) {
-        self.cooldown = (self.cooldown - dt).max(0.0);
+    #[must_use]
+    pub fn rounds(&self) -> u32 {
+        self.rounds
     }
 
-    /// Fire if off cooldown, otherwise do nothing.
+    #[must_use]
+    pub fn reloading(&self) -> bool {
+        self.reload_timer > 0.0
+    }
+
+    #[must_use]
+    pub fn reloads_left(&self) -> u32 {
+        self.reloads_left
+    }
+
+    pub fn update(&mut self, dt: f32) {
+        self.cooldown = (self.cooldown - dt).max(0.0);
+        if self.reload_timer > 0.0 {
+            let was_reloading = self.reload_timer;
+            self.reload_timer = (self.reload_timer - dt).max(0.0);
+            if was_reloading > 0.0 && self.reload_timer <= 0.0 {
+                self.rounds = self
+                    .rounds
+                    .saturating_add(self.reload_amount)
+                    .min(self.ammo_capacity);
+            }
+        }
+        if self.burst_timer > 0.0 {
+            self.burst_timer = (self.burst_timer - dt).max(0.0);
+        }
+    }
+
+    /// Fire if the cooldown, burst cadence and ammo allow it.
     ///
     /// `aim` is the world-space firing angle. Spread is applied here so every
     /// projectile/hitscan follows the same deterministic rule.
@@ -211,7 +327,62 @@ impl WeaponState {
         if !self.ready() {
             return None;
         }
-        self.cooldown = spec.cooldown.max(0.0);
+        if self.reload_timer > 0.0 {
+            return None;
+        }
+
+        if self.burst_remaining == 0 {
+            if self.cooldown > 0.0 {
+                return None;
+            }
+            let Some(ammo) = spec.ammo else {
+                self.burst_remaining = spec.firing.burst.max(1);
+                self.burst_timer = 0.0;
+                return self.fire_one(spec, aim, rng);
+            };
+            if self.rounds == 0 {
+                self.start_reload(ammo);
+                return None;
+            }
+            self.burst_remaining = spec.firing.burst.max(1).min(self.rounds);
+            self.burst_timer = 0.0;
+        }
+
+        if self.burst_timer > 0.0 {
+            return None;
+        }
+        if let Some(ammo) = spec.ammo
+            && self.rounds == 0
+        {
+            self.start_reload(ammo);
+            return None;
+        }
+        self.fire_one(spec, aim, rng)
+    }
+
+    fn fire_one(&mut self, spec: &WeaponSpec, aim: f32, rng: &mut Rng) -> Option<Shot> {
+        if let Some(ammo) = spec.ammo
+            && self.rounds == 0
+        {
+            self.start_reload(ammo);
+            return None;
+        }
+        if spec.ammo.is_some() {
+            self.rounds -= 1;
+        }
+        self.burst_remaining = self.burst_remaining.saturating_sub(1);
+        if self.burst_remaining > 0 {
+            self.burst_timer = spec.firing.interval.max(0.0);
+        } else {
+            self.cooldown = spec.firing.cooldown.max(0.0);
+        }
+        if let Some(ammo) = spec.ammo
+            && self.rounds == 0
+            && self.reload_timer <= 0.0
+        {
+            self.start_reload(ammo);
+        }
+
         let angle = aim + rng.symmetric(spec.spread);
         let direction = Vec2::from_angle(angle);
         Some(Shot {
@@ -220,6 +391,15 @@ impl WeaponState {
             damage_type: spec.damage_type,
             projectile: spec.projectile,
         })
+    }
+
+    fn start_reload(&mut self, ammo: AmmoSpec) {
+        if self.reload_timer > 0.0 || self.reloads_left == 0 || self.rounds >= ammo.capacity {
+            return;
+        }
+        self.reload_timer = ammo.reload_time.max(0.0);
+        self.reloads_left = self.reloads_left.saturating_sub(1);
+        self.burst_remaining = 0;
     }
 }
 
@@ -291,9 +471,13 @@ mod tests {
     fn cooldown_gates_firing() {
         let spec = WeaponSpec {
             cooldown: 0.5,
+            firing: FiringSpec {
+                cooldown: 0.5,
+                ..Default::default()
+            },
             ..Default::default()
         };
-        let mut state = WeaponState::default();
+        let mut state = WeaponState::from_spec(&spec);
         let mut rng = Rng::new(1);
         assert!(state.try_fire(&spec, 0.0, &mut rng).is_some());
         assert!(state.try_fire(&spec, 0.0, &mut rng).is_none());
@@ -304,17 +488,72 @@ mod tests {
     }
 
     #[test]
+    fn burst_cadence_and_cooldown() {
+        let spec = WeaponSpec {
+            firing: FiringSpec {
+                burst: 3,
+                interval: 0.1,
+                cooldown: 0.5,
+            },
+            ..Default::default()
+        };
+        let mut state = WeaponState::from_spec(&spec);
+        let mut rng = Rng::new(1);
+        assert!(state.try_fire(&spec, 0.0, &mut rng).is_some());
+        assert!(state.try_fire(&spec, 0.0, &mut rng).is_none());
+        state.update(0.1);
+        assert!(state.try_fire(&spec, 0.0, &mut rng).is_some());
+        state.update(0.1);
+        assert!(state.try_fire(&spec, 0.0, &mut rng).is_some());
+        assert!(state.try_fire(&spec, 0.0, &mut rng).is_none());
+        state.update(0.5);
+        assert!(state.try_fire(&spec, 0.0, &mut rng).is_some());
+    }
+
+    #[test]
+    fn magazine_reloads_after_empty() {
+        let spec = WeaponSpec {
+            firing: FiringSpec {
+                burst: 1,
+                interval: 0.0,
+                cooldown: 0.0,
+            },
+            ammo: Some(AmmoSpec {
+                capacity: 2,
+                reload_time: 1.0,
+                reload_amount: 2,
+                max_reloads: None,
+            }),
+            ..Default::default()
+        };
+        let mut state = WeaponState::from_spec(&spec);
+        let mut rng = Rng::new(2);
+        assert!(state.try_fire(&spec, 0.0, &mut rng).is_some());
+        assert!(state.try_fire(&spec, 0.0, &mut rng).is_some());
+        assert!(state.try_fire(&spec, 0.0, &mut rng).is_none());
+        assert!(state.reloading());
+        state.update(1.0);
+        assert!(!state.reloading());
+        assert_eq!(state.rounds(), 2);
+        assert!(state.try_fire(&spec, 0.0, &mut rng).is_some());
+    }
+
+    #[test]
     fn spread_stays_inside_the_cone() {
         let spec = WeaponSpec {
             spread: 0.1,
             cooldown: 0.0,
+            firing: FiringSpec {
+                cooldown: 0.0,
+                ..Default::default()
+            },
             projectile: ProjectileSpec {
                 speed: 100.0,
                 ..Default::default()
             },
             ..Default::default()
         };
-        let mut state = WeaponState::default();
+        let mut state = WeaponState::from_spec(&spec);
         let mut rng = Rng::new(9);
         for _ in 0..1000 {
             let shot = state.try_fire(&spec, 1.0, &mut rng).unwrap();

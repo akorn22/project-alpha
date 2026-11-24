@@ -9,7 +9,7 @@ use bevy::prelude::*;
 use crate::arena::Arena;
 use crate::fleet::Tactical;
 use crate::flight::PilotInput;
-use crate::ship::{PlayerShip, ShipBody, ShipSystems, Team};
+use crate::ship::{PlayerShip, SelectedTarget, ShipBody, ShipSystems, Team};
 use crate::state::{AppState, playing};
 
 const STARFIELD_SIZE: f32 = 2800.0;
@@ -29,6 +29,7 @@ impl Plugin for VisualsPlugin {
                     draw_arena,
                     draw_reticle,
                     draw_player_marker,
+                    draw_selected_target,
                     draw_tactical_contacts,
                 )
                     .run_if(in_state(AppState::Combat)),
@@ -240,6 +241,32 @@ fn update_particles(
         let alpha = (particle.ttl / particle.max_ttl).clamp(0.0, 1.0);
         sprite.color = particle.color.with_alpha(alpha);
     }
+}
+
+fn draw_selected_target(
+    selected: Query<&SelectedTarget, With<PlayerShip>>,
+    ships: Query<&ShipBody, Without<PlayerShip>>,
+    mut gizmos: Gizmos,
+) {
+    let Ok(selected) = selected.single() else {
+        return;
+    };
+    let Some(entity) = selected.entity else {
+        return;
+    };
+    let Ok(body) = ships.get(entity) else {
+        return;
+    };
+    gizmos.circle_2d(
+        body.state.pos,
+        body.radius * 2.0,
+        Color::srgba(1.0, 0.55, 0.25, 0.9),
+    );
+    gizmos.cross_2d(
+        body.state.pos,
+        body.radius * 0.8,
+        Color::srgba(1.0, 0.7, 0.35, 0.9),
+    );
 }
 
 /// Bigger contact rings in the tactical view, because hulls are only a few

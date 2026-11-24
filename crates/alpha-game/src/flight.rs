@@ -29,7 +29,8 @@ use bevy::window::PrimaryWindow;
 use crate::arena::Arena;
 use crate::fleet::{FleetCommand, FleetOrder, Tactical};
 use crate::ship::{
-    AiAvoid, AiPilot, AiTarget, FireRequest, PlayerShip, ShipBody, ShipSystems, Team,
+    AiAvoid, AiPilot, AiTarget, FireRequest, Health, PlayerShip, SelectedTarget, ShipBody,
+    ShipSystems, Team,
 };
 use crate::state::{AppState, Paused, playing};
 
@@ -47,6 +48,7 @@ impl Plugin for FlightPlugin {
                 FixedUpdate,
                 (
                     apply_player_input,
+                    clear_dead_targets,
                     select_ai_targets,
                     apply_ai_input,
                     step_ships,
@@ -80,6 +82,7 @@ pub struct PilotInput {
     pub fire: bool,
     /// Cursor in world space, for the reticle and camera look-ahead.
     pub cursor: Option<Vec2>,
+    pub alpha_strike: bool,
 }
 
 /// Convert a window cursor position to world space through a 2D camera.
@@ -99,6 +102,9 @@ fn read_pilot_input(
     window: Query<&Window, With<PrimaryWindow>>,
     camera: Query<(&Camera, &GlobalTransform), With<Camera2d>>,
     player: Query<&ShipBody, With<PlayerShip>>,
+    mut systems: Query<&mut ShipSystems, With<PlayerShip>>,
+    mut selected: Query<&mut SelectedTarget, With<PlayerShip>>,
+    ships: Query<(Entity, &ShipBody, &Team)>,
     state: Res<State<AppState>>,
     paused: Res<Paused>,
     tactical: Res<Tactical>,
@@ -128,6 +134,59 @@ fn read_pilot_input(
     };
     pilot.cursor = cursor;
 
+    let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+    let alt = keys.pressed(KeyCode::AltLeft) || keys.pressed(KeyCode::AltRight);
+    if let Ok(mut systems) = systems.single_mut() {
+        for (index, key) in [
+            KeyCode::Digit1,
+            KeyCode::Digit2,
+            KeyCode::Digit3,
+            KeyCode::Digit4,
+            KeyCode::Digit5,
+        ]
+        .iter()
+        .enumerate()
+        {
+            if !keys.just_pressed(*key) {
+                continue;
+            }
+            let bit = 1_u8 << index;
+            if alt {
+                systems.autofire_groups ^= bit;
+            } else if shift {
+                systems.selected_groups ^= bit;
+            } else {
+                systems.selected_groups = bit;
+            }
+        }
+    }
+    pilot.alpha_strike = keys.just_pressed(KeyCode::KeyF);
+
+    if keys.just_pressed(KeyCode::KeyT)
+        && let Some(cursor) = cursor
+        && let Ok(mut selected) = selected.single_mut()
+    {
+        let hovered = ships
+            .iter()
+            .filter(|(_, body, team)| {
+                **team == Team::Hostile && body.state.pos.distance(cursor) <= body.radius + 8.0
+            })
+            .min_by(|(entity_a, body_a, _), (entity_b, body_b, _)| {
+                body_a
+                    .state
+                    .pos
+                    .distance_squared(cursor)
+                    .total_cmp(&body_b.state.pos.distance_squared(cursor))
+                    .then_with(|| entity_a.to_bits().cmp(&entity_b.to_bits()))
+            })
+            .map(|(entity, _, _)| entity);
+        selected.entity = if selected.entity == hovered {
+            None
+        } else {
+            hovered
+        };
+    }
+
     if let Some(cursor) = cursor
         && let Ok(body) = player.single()
         && (cursor - body.state.pos).length() > AIM_DEADZONE
@@ -150,10 +209,10 @@ fn read_pilot_input(
 fn apply_player_input(
     pilot: Res<PilotInput>,
     assist: Res<AutoStabilize>,
-    mut player: Query<(&mut ShipBody, &mut FireRequest), With<PlayerShip>>,
+    mut player: Query<(&mut ShipBody, &mut FireRequest, &ShipSystems), With<PlayerShip>>,
 ) {
     let translating = pilot.control.throttle != 0.0 || pilot.control.strafe != 0.0;
-    for (mut body, mut fire) in &mut player {
+    for (mut body, mut fire, systems) in &mut player {
         body.control = pilot.control;
         if assist.0 && !translating {
             // Cancel drift, but never touch turn: mouse aiming stays manual.
@@ -168,6 +227,9 @@ fn apply_player_input(
         fire.trigger = pilot.fire;
         fire.aim = pilot.cursor;
         fire.manual = true;
+        fire.selected_groups = systems.selected_groups;
+        fire.autofire_groups = systems.autofire_groups;
+        fire.alpha_strike = pilot.alpha_strike;
     }
 }
 
@@ -178,6 +240,16 @@ struct Contact {
     velocity: Vec2,
     team: Team,
     radius: f32,
+}
+
+fn clear_dead_targets(mut selected: Query<&mut SelectedTarget>, health: Query<&Health>) {
+    for mut target in &mut selected {
+        if let Some(entity) = target.entity
+            && health.get(entity).map_or(true, Health::is_destroyed)
+        {
+            target.entity = None;
+        }
+    }
 }
 
 /// Pick a target for every AI ship once per fixed tick.
@@ -198,6 +270,7 @@ fn select_ai_targets(
             &AiPilot,
             &mut AiTarget,
             &mut AiAvoid,
+            &mut SelectedTarget,
         ),
         Without<PlayerShip>,
     >,
@@ -213,7 +286,7 @@ fn select_ai_targets(
         })
         .collect();
 
-    for (entity, body, team, _pilot, mut target, mut avoid) in &mut ai {
+    for (entity, body, team, _pilot, mut target, mut avoid, mut selected) in &mut ai {
         let preferred = if *team == Team::Player {
             match command.order {
                 FleetOrder::Attack(target) => Some(target),
@@ -253,6 +326,8 @@ fn select_ai_targets(
             target.velocity = Vec2::ZERO;
         }
 
+        selected.entity = chosen.map(|contact| contact.entity);
+
         let nearest = contacts
             .iter()
             .filter(|contact| contact.entity != entity)
@@ -284,12 +359,13 @@ fn apply_ai_input(
             &AiTarget,
             &AiAvoid,
             &Team,
+            &ShipSystems,
             &mut FireRequest,
         ),
         Without<PlayerShip>,
     >,
 ) {
-    for (mut body, pilot, target, avoid, team, mut fire) in &mut pilots {
+    for (mut body, pilot, target, avoid, team, systems, mut fire) in &mut pilots {
         let has_target = target.entity.is_some();
         let mut fire_wanted = false;
 
@@ -364,6 +440,9 @@ fn apply_ai_input(
         body.control = control;
         fire.trigger = fire_wanted;
         fire.manual = false;
+        fire.selected_groups = systems.selected_groups;
+        fire.autofire_groups = systems.autofire_groups;
+        fire.alpha_strike = false;
         fire.aim = has_target.then(|| {
             let lead_time = if pilot.params.projectile_speed > 1.0 {
                 body.state.pos.distance(target.position) / pilot.params.projectile_speed
@@ -372,6 +451,7 @@ fn apply_ai_input(
             };
             target.position + target.velocity * lead_time
         });
+        fire.autofire_aim = fire.aim;
     }
 }
 

@@ -368,6 +368,33 @@ impl MountType {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FiringDef {
+    #[serde(default = "default_burst")]
+    pub burst: u32,
+    #[serde(default)]
+    pub interval: f32,
+    /// Falls back to the flat `cooldown` field when omitted.
+    #[serde(default)]
+    pub cooldown: Option<f32>,
+}
+
+fn default_burst() -> u32 {
+    1
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AmmoDef {
+    pub capacity: u32,
+    pub reload_time: f32,
+    #[serde(default)]
+    pub reload_amount: Option<u32>,
+    #[serde(default)]
+    pub max_reloads: Option<u32>,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProjectileKind {
@@ -451,6 +478,12 @@ pub struct WeaponDef {
     /// Beam damage per second. Required for `kind: beam`.
     #[serde(default)]
     pub beam_dps: Option<f32>,
+    /// Burst/firing pattern. Omitted means one shot with the flat cooldown.
+    #[serde(default)]
+    pub firing: Option<FiringDef>,
+    /// Magazine and reload behaviour. Omitted means unlimited rounds.
+    #[serde(default)]
+    pub ammo: Option<AmmoDef>,
     /// Seconds between shots.
     pub cooldown: f32,
     /// Projectile muzzle speed, relative to the firing ship.
@@ -791,6 +824,9 @@ pub struct ShipSpawn {
     pub faction: Option<FactionId>,
     #[serde(default)]
     pub ai: Option<AiOrder>,
+    /// Optional per-group autofire priorities.
+    #[serde(default)]
+    pub group_settings: Vec<GroupSettingDef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -798,6 +834,29 @@ pub struct ShipSpawn {
 pub struct MountFitting {
     pub mount: String,
     pub module: ModuleId,
+    /// Weapon group 1-5. Defaults to 1.
+    #[serde(default)]
+    pub group: Option<u8>,
+    /// Autofire default for this weapon. Player default is off; AI default on.
+    #[serde(default)]
+    pub autofire: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutofirePriority {
+    #[default]
+    Target,
+    Nearest,
+    PointDefence,
+    PointDefenceThenTarget,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroupSettingDef {
+    pub group: u8,
+    pub priority: AutofirePriority,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

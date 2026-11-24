@@ -236,6 +236,8 @@ scale everything, and `inertia_multiplier` is the per-hull feel knob.
         //                blast_radius: 60.0, health: 8.0,
     ),
     // beam_dps: 45.0,            // required for kind: beam
+    firing: (burst: 3, interval: 0.08, cooldown: 0.40), // optional
+    ammo: (capacity: 30, reload_time: 3.0, reload_amount: 30, max_reloads: 10), // optional
 )
 ```
 Weapons with `mounts` containing `turret` must set `turn_rate > 0`; hardpoint-only
@@ -247,6 +249,10 @@ coast, and hitscan/beam weapons use `damage_distance` plus the falloff tail.
 Beam weapons use `beam_dps` and apply damage in pulses at the combat ruleset's
 `beam_pulse_interval`; their projectile block still supplies the range and
 falloff. Rockets can carry `health` (for point defence) and `blast_radius`.
+`firing.burst` shots fire at `interval` spacing; `cooldown` starts after the
+last shot. `ammo` adds a magazine and automatic reloads. `reload_amount` defaults
+to `capacity`; omit `max_reloads` for unlimited reloads. A weapon with no ammo
+block has unlimited rounds.
 
 ### Combat rules
 
@@ -403,10 +409,13 @@ uses team (player vs hostile) and colour.
             (mount: "strafe_right", module: "base.module.strafe_thruster_right"),
             (mount: "retro_left", module: "base.module.retro_thruster"),
             (mount: "retro_right", module: "base.module.retro_thruster"),
-            (mount: "nose", module: "base.module.pulse_laser"),
+            (mount: "nose", module: "base.module.pulse_laser", group: 1, autofire: false),
             (mount: "left_wing", module: "base.module.pulse_laser"),
             (mount: "right_wing", module: "base.module.pulse_laser"),
             (mount: "plating", module: "base.module.light_plating"),
+        ],
+        group_settings: [
+            (group: 2, priority: nearest),
         ],
     ),
     // Friendly AI wingmen: same shape as `player`, but they obey fleet orders.
@@ -441,6 +450,13 @@ uses team (player vs hostile) and colour.
 `difficulty` is picker metadata only for now; it does not change enemy stats or
 AI. The picker also derives a player summary from the player hull and loadout,
 and shows ally/hostile counts and arena size.
+
+Each fitting can set a weapon `group` (1-5) and an `autofire` default. Player
+defaults are group 1 with autofire off; AI defaults are group 1 with autofire on.
+`group_settings` overrides the autofire target priority per group (`target`,
+`nearest`, `point_defence`, `point_defence_then_target`); groups without an
+entry use `target`. The refit screen also lets the player change a group and
+autofire setting per weapon.
 
 `name` is optional on any spawn. It is the individual ship name shown under the
 hull name in the refit fleet list; without it the screen derives `Player` or

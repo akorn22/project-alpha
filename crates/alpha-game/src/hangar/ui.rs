@@ -80,9 +80,11 @@ struct SlotSelection {
     mount: usize,
     candidate: Option<ModuleId>,
     equipped: Option<ModuleId>,
+    group: u8,
+    autofire: bool,
 }
 
-type OverlayKey = (usize, usize, Option<ModuleId>, Option<ModuleId>);
+type OverlayKey = (usize, usize, Option<ModuleId>, Option<ModuleId>, u8, bool);
 
 #[derive(Component)]
 struct FleetRow {
@@ -99,6 +101,17 @@ enum FleetRowText {
 #[derive(Component)]
 struct ModuleOption {
     id: ModuleId,
+}
+
+#[derive(Component)]
+struct SelectionGroup {
+    mount: String,
+    group: u8,
+}
+
+#[derive(Component)]
+struct SelectionAutofire {
+    mount: String,
 }
 
 #[derive(Component)]
@@ -511,6 +524,8 @@ fn sync_overlay(
             selection.mount,
             selection.candidate.clone(),
             selection.equipped.clone(),
+            selection.group,
+            selection.autofire,
         )
     });
     if ui.overlay == key {
@@ -674,7 +689,7 @@ fn spawn_selection_overlay(
                 ))
                 .with_children(|dialog| {
                     spawn_option_list(dialog, db, selection, &options, mount);
-                    spawn_comparison(dialog, candidate, equipped, &rows);
+                    spawn_comparison(dialog, candidate, equipped, selection, mount, &rows);
                 });
         });
 }
@@ -797,6 +812,8 @@ fn spawn_comparison(
     parent: &mut ChildSpawnerCommands,
     candidate: Option<&ModuleDef>,
     equipped: Option<&ModuleDef>,
+    selection: &SlotSelection,
+    mount: &MountDef,
     rows: &[CompareRow],
 ) {
     parent
@@ -839,6 +856,26 @@ fn spawn_comparison(
                     for row in rows {
                         spawn_compare_row(table, row);
                     }
+                });
+
+            column
+                .spawn(Node {
+                    width: percent(100.0),
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
+                    column_gap: px(5.0),
+                    ..default()
+                })
+                .with_children(|groups| {
+                    groups.spawn(label("GROUP", 9.0, Color::srgb(0.45, 0.58, 0.7)));
+                    for group in 1..=5 {
+                        spawn_group_button(groups, &mount.id, group, group == selection.group);
+                    }
+                    groups.spawn(Node {
+                        flex_grow: 1.0,
+                        ..default()
+                    });
+                    spawn_autofire_button(groups, &mount.id, selection.autofire);
                 });
 
             column
@@ -1077,6 +1114,56 @@ fn spawn_selection_button(
         });
 }
 
+fn spawn_group_button(parent: &mut ChildSpawnerCommands, mount: &str, group: u8, selected: bool) {
+    parent
+        .spawn((
+            Node {
+                width: px(24.0),
+                height: px(22.0),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            BackgroundColor(button_background(selected, false)),
+            Outline::new(px(1.0), px(0.0), button_outline(selected, false)),
+            ButtonVisual { primary: selected },
+            SelectionGroup {
+                mount: mount.to_owned(),
+                group,
+            },
+        ))
+        .with_children(|button| {
+            button.spawn(label(group.to_string(), 10.0, Color::srgb(0.82, 0.9, 1.0)));
+        });
+}
+
+fn spawn_autofire_button(parent: &mut ChildSpawnerCommands, mount: &str, autofire: bool) {
+    parent
+        .spawn((
+            Node {
+                padding: UiRect::axes(px(8.0), px(5.0)),
+                ..default()
+            },
+            BackgroundColor(button_background(autofire, false)),
+            Outline::new(px(1.0), px(0.0), button_outline(autofire, false)),
+            ButtonVisual { primary: autofire },
+            SelectionAutofire {
+                mount: mount.to_owned(),
+            },
+        ))
+        .with_children(|button| {
+            button.spawn(label(
+                if autofire {
+                    "AUTOFIRE ON"
+                } else {
+                    "AUTOFIRE OFF"
+                },
+                9.0,
+                Color::srgb(0.82, 0.9, 1.0),
+            ));
+        });
+}
+
 fn spawn_confirm_button(
     parent: &mut ChildSpawnerCommands,
     text: &str,
@@ -1126,6 +1213,8 @@ fn on_hangar_click(
     confirm_actions: Query<&ConfirmAction>,
     fleet_rows: Query<&FleetRow>,
     module_options: Query<&ModuleOption>,
+    selection_groups: Query<&SelectionGroup>,
+    selection_autofire: Query<&SelectionAutofire>,
     slots: Query<&Slot>,
 ) {
     if *state.get() != AppState::Hangar || click.button != PointerButton::Primary {
@@ -1168,6 +1257,26 @@ fn on_hangar_click(
         return;
     }
 
+    if let Ok(button) = selection_groups.get(target) {
+        refit.set_group(&button.mount, button.group);
+        if let Some(selection) = ui.selection.as_mut() {
+            selection.group = button.group;
+        }
+        return;
+    }
+
+    if let Ok(button) = selection_autofire.get(target) {
+        let autofire = !ui
+            .selection
+            .as_ref()
+            .is_some_and(|selection| selection.autofire);
+        refit.set_autofire(&button.mount, autofire);
+        if let Some(selection) = ui.selection.as_mut() {
+            selection.autofire = autofire;
+        }
+        return;
+    }
+
     if let Ok(option) = module_options.get(target)
         && let Some(selection) = ui.selection.as_mut()
     {
@@ -1177,24 +1286,42 @@ fn on_hangar_click(
 
     if let Ok(slot) = slots.get(target)
         && let Some(content) = content
-        && let Some(ship) = refit.ships.get(slot.ship)
-        && let Some(hull) = content.db().ship(&ship.spawn.ship)
-        && let Some(mount) = hull.mounts.get(slot.mount)
     {
-        let equipped = loadout_module(&ship.spawn, &mount.id).cloned();
-        let candidate = equipped.clone().or_else(|| {
-            visible_modules(content.db(), &ship.spawn.ship, mount, false)
-                .first()
-                .cloned()
-        });
+        let selection = {
+            let Some(ship) = refit.ships.get(slot.ship) else {
+                return;
+            };
+            let Some(hull) = content.db().ship(&ship.spawn.ship) else {
+                return;
+            };
+            let Some(mount) = hull.mounts.get(slot.mount) else {
+                return;
+            };
+            let equipped = loadout_module(&ship.spawn, &mount.id).cloned();
+            let candidate = equipped.clone().or_else(|| {
+                visible_modules(content.db(), &ship.spawn.ship, mount, false)
+                    .first()
+                    .cloned()
+            });
+            let fitting = ship
+                .spawn
+                .loadout
+                .iter()
+                .find(|fitting| fitting.mount == mount.id);
+            SlotSelection {
+                ship: slot.ship,
+                mount: slot.mount,
+                candidate,
+                equipped,
+                group: fitting.and_then(|fitting| fitting.group).unwrap_or(1),
+                autofire: fitting
+                    .and_then(|fitting| fitting.autofire)
+                    .unwrap_or(false),
+            }
+        };
         refit.selected = slot.ship;
         refit.selected_mount = slot.mount;
-        ui.selection = Some(SlotSelection {
-            ship: slot.ship,
-            mount: slot.mount,
-            candidate,
-            equipped,
-        });
+        ui.selection = Some(selection);
     }
 }
 
@@ -1665,6 +1792,8 @@ fn comparison_rows(
         spawn.loadout.push(MountFitting {
             mount: mount.id.clone(),
             module: module.id.clone(),
+            group: None,
+            autofire: None,
         });
         db.build_ship(&spawn)
             .ok()
@@ -1834,11 +1963,13 @@ fn weapon_of<'a>(db: &'a ContentDb, module: Option<&ModuleDef>) -> Option<&'a We
 }
 
 fn weapon_dps(weapon: &WeaponDef) -> f32 {
-    if weapon.cooldown > 0.0 {
-        weapon.damage / weapon.cooldown
-    } else {
-        0.0
-    }
+    weapon.beam_dps.unwrap_or_else(|| {
+        if weapon.cooldown > 0.0 {
+            weapon.damage / weapon.cooldown
+        } else {
+            0.0
+        }
+    })
 }
 
 fn engine_of(module: Option<&ModuleDef>) -> Option<(f32, EngineControl)> {
@@ -1986,11 +2117,15 @@ fn module_summary(db: &ContentDb, module: &ModuleDef) -> String {
         ModuleKind::Weapon { weapon } => db.weapon(weapon).map_or_else(
             || "missing weapon".to_owned(),
             |weapon| {
-                format!(
-                    "{} dmg, {} dps",
-                    format_number(weapon.damage),
-                    format_number(weapon_dps(weapon))
-                )
+                if let Some(dps) = weapon.beam_dps {
+                    format!("{} dps beam", format_number(dps))
+                } else {
+                    format!(
+                        "{} dmg, {} dps",
+                        format_number(weapon.damage),
+                        format_number(weapon_dps(weapon))
+                    )
+                }
             },
         ),
         ModuleKind::Engine { thrust, control } => {

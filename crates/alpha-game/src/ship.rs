@@ -12,12 +12,14 @@
 //! are planned (see docs/ART.md).
 
 use alpha_content::defs::{
-    AiOrder, DamageType as ContentDamageType, EngineControl, ModuleDef, ModuleKind, MountDef,
-    ShipSpawn,
+    AiOrder, AutofirePriority, DamageType as ContentDamageType, EngineControl, ModuleDef,
+    ModuleKind, MountDef, ShipSpawn,
 };
 use alpha_content::{ContentDb, ShipBuild};
 use alpha_sim::ai::AiParams;
-use alpha_sim::combat::{FuelSpec, ProjectileKind, ProjectileSpec, WeaponSpec, WeaponState};
+use alpha_sim::combat::{
+    AmmoSpec, FiringSpec, FuelSpec, ProjectileKind, ProjectileSpec, WeaponSpec, WeaponState,
+};
 use alpha_sim::damage::{ArmorRegion, DamageRules, DamageType, ShipHealth, Structure};
 use alpha_sim::flight::{ControlInput, FlightParams, ShipState, Thruster, ThrusterControl};
 use alpha_sim::math::lerp_angle;
@@ -224,6 +226,16 @@ pub struct FireRequest {
     /// Player trigger: hardpoints fire on their mount axis even if the aim
     /// point is outside the arc. AI/autofire must keep the target in arc.
     pub manual: bool,
+    pub selected_groups: u8,
+    pub autofire_groups: u8,
+    pub alpha_strike: bool,
+    /// Target point computed for autofire groups.
+    pub autofire_aim: Option<Vec2>,
+}
+
+#[derive(Component, Default, Debug, Clone, Copy)]
+pub struct SelectedTarget {
+    pub entity: Option<Entity>,
 }
 
 #[derive(Component, Debug)]
@@ -241,6 +253,7 @@ pub struct WeaponRuntime {
     pub current_angle: f32,
     /// Countdown to the next beam damage pulse.
     pub beam_timer: f32,
+    pub group: u8,
 }
 
 /// One fitted module instance. The mount keeps the position/facing, the module
@@ -259,9 +272,23 @@ pub struct ModuleRuntime {
     pub weapon: Option<WeaponRuntime>,
 }
 
-#[derive(Component, Debug, Default)]
+#[derive(Component, Debug)]
 pub struct ShipSystems {
     pub modules: Vec<ModuleRuntime>,
+    pub selected_groups: u8,
+    pub autofire_groups: u8,
+    pub group_priorities: [AutofirePriority; 5],
+}
+
+impl Default for ShipSystems {
+    fn default() -> Self {
+        Self {
+            modules: Vec::new(),
+            selected_groups: 1,
+            autofire_groups: 0,
+            group_priorities: [AutofirePriority::Target; 5],
+        }
+    }
 }
 
 impl ShipSystems {
@@ -348,10 +375,33 @@ pub fn weapon_spec(def: &alpha_content::defs::WeaponDef) -> WeaponSpec {
             anti_projectile: projectile.anti_projectile,
         },
     );
+    let firing = def.firing.as_ref().map_or(
+        FiringSpec {
+            burst: 1,
+            interval: 0.0,
+            cooldown: def.cooldown,
+        },
+        |firing| FiringSpec {
+            burst: firing.burst.max(1),
+            interval: firing.interval.max(0.0),
+            cooldown: firing.cooldown.unwrap_or(def.cooldown),
+        },
+    );
+    let ammo = def.ammo.as_ref().map(|ammo| AmmoSpec {
+        capacity: ammo.capacity.max(1),
+        reload_time: ammo.reload_time.max(0.0),
+        reload_amount: ammo
+            .reload_amount
+            .unwrap_or(ammo.capacity)
+            .min(ammo.capacity),
+        max_reloads: ammo.max_reloads,
+    });
     WeaponSpec {
         damage: def.damage,
         damage_type: damage_type(def.damage_type),
-        cooldown: def.cooldown,
+        cooldown: firing.cooldown,
+        firing,
+        ammo,
         spread: def.spread,
         projectile,
         beam_dps: def.beam_dps,
@@ -390,9 +440,16 @@ fn thruster_control(control: EngineControl) -> ThrusterControl {
 }
 
 /// Resolve fitted content into simulation thrusters and damageable modules.
-fn build_systems(build: &ShipBuild) -> (FlightParams, ShipSystems) {
+fn build_systems(build: &ShipBuild, player: bool) -> (FlightParams, ShipSystems) {
     let mut thrusters = Vec::new();
     let mut modules = Vec::with_capacity(build.fitted.len());
+    let mut autofire_groups = 0_u8;
+    let mut group_priorities = [AutofirePriority::Target; 5];
+    for setting in &build.group_settings {
+        if let Some(slot) = group_priorities.get_mut(usize::from(setting.group.saturating_sub(1))) {
+            *slot = setting.priority;
+        }
+    }
 
     for fitted in &build.fitted {
         let mount = fitted.mount.clone();
@@ -414,11 +471,17 @@ fn build_systems(build: &ShipBuild) -> (FlightParams, ShipSystems) {
             }
             ModuleKind::Weapon { .. } => {
                 if let Some(def) = &fitted.weapon {
+                    let spec = weapon_spec(def);
+                    let bit = 1_u8 << (fitted.group.saturating_sub(1).min(7));
+                    if fitted.autofire.unwrap_or(!player) {
+                        autofire_groups |= bit;
+                    }
                     weapon = Some(WeaponRuntime {
-                        spec: weapon_spec(def),
-                        state: WeaponState::default(),
+                        state: WeaponState::from_spec(&spec),
+                        spec,
                         current_angle: mount.angle,
                         beam_timer: 0.0,
+                        group: fitted.group,
                     });
                 }
             }
@@ -448,7 +511,15 @@ fn build_systems(build: &ShipBuild) -> (FlightParams, ShipSystems) {
         thrusters,
     };
 
-    (params, ShipSystems { modules })
+    (
+        params,
+        ShipSystems {
+            modules,
+            selected_groups: u8::from(player),
+            autofire_groups,
+            group_priorities,
+        },
+    )
 }
 
 /// Spawn one ship from a scenario entry.
@@ -491,7 +562,7 @@ pub fn spawn_ship(
         heading: spawn.heading,
         ..Default::default()
     };
-    let (params, systems) = build_systems(&build);
+    let (params, systems) = build_systems(&build, player);
     debug!(
         ship = %build.name,
         mass = params.mass,
@@ -518,6 +589,7 @@ pub fn spawn_ship(
         },
         team,
         FireRequest::default(),
+        SelectedTarget::default(),
         Transform::from_xyz(state.pos.x, state.pos.y, 1.0)
             .with_rotation(Quat::from_rotation_z(state.heading))
             .with_scale(Vec3::new(build.length, build.length, 1.0)),
@@ -623,6 +695,7 @@ mod tests {
                 module("nose", Vec2::new(28.0, 0.0), 20.0),
                 module("engine", Vec2::new(-24.0, 0.0), 20.0),
             ],
+            ..ShipSystems::default()
         };
         assert_eq!(systems.nearest_module(Vec2::new(24.0, 3.0), 40.0), Some(0));
         assert_eq!(systems.nearest_module(Vec2::new(-20.0, 2.0), 40.0), Some(1));
@@ -673,6 +746,7 @@ mod tests {
                 module("nose", Vec2::new(28.0, 0.0), 10.0),
                 module("plating", Vec2::ZERO, 30.0),
             ],
+            ..ShipSystems::default()
         };
         assert!(systems.damage_module(0, 10.0));
         assert!(!systems.modules[0].operational);

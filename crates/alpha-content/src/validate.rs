@@ -337,6 +337,68 @@ fn check_weapon(problems: &mut Vec<ContentError>, weapon: &Sourced<WeaponDef>) {
                 }
             }
         }
+        if let Some(firing) = &weapon.firing {
+            if firing.burst < 1 {
+                problems.push(invalid(weapon, key.clone(), "firing.burst must be >= 1"));
+            }
+            if !non_negative(firing.interval) {
+                problems.push(invalid(
+                    weapon,
+                    key.clone(),
+                    format!("firing.interval must be >= 0, got {}", firing.interval),
+                ));
+            }
+            if let Some(cooldown) = firing.cooldown
+                && !non_negative(cooldown)
+            {
+                problems.push(invalid(
+                    weapon,
+                    key.clone(),
+                    format!("firing.cooldown must be >= 0, got {cooldown}"),
+                ));
+            }
+        }
+        if let Some(ammo) = &weapon.ammo {
+            if ammo.capacity < 1 {
+                problems.push(invalid(weapon, key.clone(), "ammo.capacity must be >= 1"));
+            }
+            if !positive(ammo.reload_time) {
+                problems.push(invalid(
+                    weapon,
+                    key.clone(),
+                    format!("ammo.reload_time must be > 0, got {}", ammo.reload_time),
+                ));
+            }
+            let reload_amount = ammo.reload_amount.unwrap_or(ammo.capacity);
+            if reload_amount < 1 || reload_amount > ammo.capacity {
+                problems.push(invalid(
+                    weapon,
+                    key.clone(),
+                    format!(
+                        "ammo.reload_amount must be in 1..={}, got {reload_amount}",
+                        ammo.capacity
+                    ),
+                ));
+            }
+            if let Some(reloads) = ammo.max_reloads
+                && reloads < 1
+            {
+                problems.push(invalid(
+                    weapon,
+                    key.clone(),
+                    "ammo.max_reloads must be >= 1 when set",
+                ));
+            }
+            if let Some(firing) = &weapon.firing
+                && firing.burst > ammo.capacity
+            {
+                problems.push(invalid(
+                    weapon,
+                    key.clone(),
+                    "firing.burst must not exceed ammo.capacity",
+                ));
+            }
+        }
         if let Some(dps) = weapon.beam_dps
             && !positive(dps)
         {
@@ -727,6 +789,34 @@ fn check_spawn(
 ) {
     let key = DefinitionKey::Scenario(scenario.id.clone());
     if let Err(error) = db.build_ship(spawn) {
-        problems.push(invalid(scenario, key, format!("{what}: {error}")));
+        problems.push(invalid(scenario, key.clone(), format!("{what}: {error}")));
+    }
+    for fitting in &spawn.loadout {
+        if let Some(group) = fitting.group
+            && !(1..=5).contains(&group)
+        {
+            problems.push(invalid(
+                scenario,
+                key.clone(),
+                format!("{what}: mount `{}` group must be in 1..=5", fitting.mount),
+            ));
+        }
+    }
+    let mut groups = std::collections::BTreeSet::new();
+    for setting in &spawn.group_settings {
+        if !(1..=5).contains(&setting.group) {
+            problems.push(invalid(
+                scenario,
+                key.clone(),
+                format!("{what}: group_settings group must be in 1..=5"),
+            ));
+        }
+        if !groups.insert(setting.group) {
+            problems.push(invalid(
+                scenario,
+                key.clone(),
+                format!("{what}: group_settings lists group {} twice", setting.group),
+            ));
+        }
     }
 }

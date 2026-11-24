@@ -15,7 +15,7 @@ use bevy::prelude::*;
 
 use crate::arena::{Arena, Encounter};
 use crate::content::CombatRules;
-use crate::ship::{FireRequest, Health, PlayerShip, ShipBody, ShipSystems, Team};
+use crate::ship::{FireRequest, Health, PlayerShip, SelectedTarget, ShipBody, ShipSystems, Team};
 use crate::state::{AppState, playing};
 use crate::visuals::{self, FxRng};
 
@@ -30,6 +30,7 @@ impl Plugin for CombatPlugin {
                 FixedUpdate,
                 (
                     crate::collisions::ship_collisions.after(crate::flight::step_ships),
+                    fire_control,
                     fire_weapons,
                     resolve_hitscans,
                     step_bullets,
@@ -134,6 +135,76 @@ fn earliest_ship_hit(
     best
 }
 
+fn fire_control(
+    mut requests: Query<(
+        Entity,
+        &ShipBody,
+        &ShipSystems,
+        &SelectedTarget,
+        &Team,
+        &mut FireRequest,
+    )>,
+    ships: Query<(Entity, &ShipBody, &Team, Option<&Health>)>,
+) {
+    let contacts: Vec<(Entity, Vec2, Vec2, f32, Team)> = ships
+        .iter()
+        .filter(|(_, _, _, health)| health.is_none_or(|health| !health.is_destroyed()))
+        .map(|(entity, body, team, _)| (entity, body.state.pos, body.state.vel, body.radius, *team))
+        .collect();
+
+    for (entity, body, systems, selected, team, mut request) in &mut requests {
+        request.autofire_aim = None;
+        if systems.autofire_groups == 0 {
+            continue;
+        }
+        let nearest_only = systems
+            .group_priorities
+            .iter()
+            .enumerate()
+            .any(|(index, priority)| {
+                *priority == alpha_content::defs::AutofirePriority::Nearest
+                    && systems.autofire_groups & (1_u8 << index) != 0
+            });
+        let selected_contact = (!nearest_only)
+            .then_some(selected.entity)
+            .flatten()
+            .and_then(|entity| {
+                contacts
+                    .iter()
+                    .find(|(candidate, _, _, _, candidate_team)| {
+                        *candidate == entity && *candidate_team == Team::Hostile
+                    })
+                    .copied()
+            });
+        let target = selected_contact.or_else(|| {
+            contacts
+                .iter()
+                .filter(|(candidate, _, _, _, team)| *candidate != entity && *team == Team::Hostile)
+                .min_by(|(a, pos_a, _, _, _), (b, pos_b, _, _, _)| {
+                    pos_a
+                        .distance_squared(body.state.pos)
+                        .total_cmp(&pos_b.distance_squared(body.state.pos))
+                        .then_with(|| a.to_bits().cmp(&b.to_bits()))
+                })
+                .copied()
+        });
+        if let Some((target_entity, position, velocity, _, _)) = target {
+            let clear = contacts
+                .iter()
+                .filter(|(other, _, _, _, other_team)| {
+                    *other != entity && *other != target_entity && *other_team == *team
+                })
+                .all(|(_, other_pos, _, other_radius, _)| {
+                    segment_circle_entry(body.state.pos, position, *other_pos, *other_radius)
+                        .is_none_or(|(t, _)| t >= 1.0 - 1e-4)
+                });
+            if clear {
+                request.autofire_aim = Some(position + velocity * 0.2);
+            }
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn fire_weapons(
     mut commands: Commands,
@@ -146,10 +217,6 @@ fn fire_weapons(
         rules.beam_pulse_interval.max(alpha_sim::FIXED_DT)
     });
     for (owner, body, mut systems, team, mut request) in &mut ships {
-        if !request.trigger {
-            continue;
-        }
-
         for module in &mut systems.modules {
             if !module.operational {
                 continue;
@@ -157,12 +224,31 @@ fn fire_weapons(
             let Some(weapon) = module.weapon.as_mut() else {
                 continue;
             };
+            let group_bit = 1_u8 << (weapon.group.saturating_sub(1).min(7));
+            let manual = request.manual
+                && (request.alpha_strike
+                    || (request.trigger && request.selected_groups & group_bit != 0));
+            let autofire = request.autofire_groups & group_bit != 0;
+            if !manual && !autofire {
+                continue;
+            }
+            let aim = if manual {
+                request.aim
+            } else {
+                request.autofire_aim.or(request.aim)
+            };
             let mount = module.mount.clone();
             let muzzle = body.state.pos + mount.offset.rotate(Vec2::from_angle(body.state.heading));
             let fixed_angle = wrap_angle(body.state.heading + mount.angle);
-            let desired_angle = request
-                .aim
-                .map_or(fixed_angle, |aim| (aim - muzzle).to_angle());
+            if autofire
+                && !manual
+                && aim.is_some_and(|point| {
+                    (point - muzzle).length() > weapon.spec.projectile.nominal_range()
+                })
+            {
+                continue;
+            }
+            let desired_angle = aim.map_or(fixed_angle, |aim| (aim - muzzle).to_angle());
             let mut fire_angle = fixed_angle;
             let mut can_fire = true;
 
@@ -223,51 +309,58 @@ fn fire_weapons(
             if !can_fire {
                 continue;
             }
-            let Some(shot) = weapon.state.try_fire(&weapon.spec, fire_angle, &mut rng.0) else {
-                continue;
-            };
-            debug!(?owner, weapon = %module.module.name, "fired");
-
-            if shot.projectile.is_hitscan() {
-                let direction = shot.velocity.normalize_or_zero();
-                if direction.length_squared() <= f32::EPSILON {
-                    continue;
+            let interval = weapon.spec.firing.interval;
+            let mut shots = 0;
+            while let Some(shot) = weapon.state.try_fire(&weapon.spec, fire_angle, &mut rng.0) {
+                shots += 1;
+                if shot.projectile.is_hitscan() {
+                    let direction = shot.velocity.normalize_or_zero();
+                    if direction.length_squared() <= f32::EPSILON {
+                        break;
+                    }
+                    commands.spawn((
+                        Name::new("hitscan"),
+                        Hitscan {
+                            owner,
+                            from: muzzle,
+                            direction,
+                            range: shot.projectile.nominal_range(),
+                            damage: shot.damage,
+                            damage_type: shot.damage_type,
+                            projectile: shot.projectile,
+                            order: ids.next(),
+                        },
+                        DespawnOnExit(AppState::Combat),
+                    ));
+                } else {
+                    let mut projectile = Projectile::from_shot(muzzle, &shot);
+                    projectile.vel += body.state.vel;
+                    commands.spawn((
+                        Name::new("projectile"),
+                        Bullet {
+                            projectile,
+                            prev: muzzle,
+                            owner,
+                            order: ids.next(),
+                        },
+                        Transform::from_xyz(muzzle.x, muzzle.y, 2.0),
+                        Sprite::from_color(
+                            team.bullet_color(),
+                            Vec2::splat(shot.projectile.radius * 2.0),
+                        ),
+                        DespawnOnExit(AppState::Combat),
+                    ));
                 }
-                commands.spawn((
-                    Name::new("hitscan"),
-                    Hitscan {
-                        owner,
-                        from: muzzle,
-                        direction,
-                        range: shot.projectile.nominal_range(),
-                        damage: shot.damage,
-                        damage_type: shot.damage_type,
-                        projectile: shot.projectile,
-                        order: ids.next(),
-                    },
-                    DespawnOnExit(AppState::Combat),
-                ));
-            } else {
-                let mut projectile = Projectile::from_shot(muzzle, &shot);
-                projectile.vel += body.state.vel;
-                commands.spawn((
-                    Name::new("projectile"),
-                    Bullet {
-                        projectile,
-                        prev: muzzle,
-                        owner,
-                        order: ids.next(),
-                    },
-                    Transform::from_xyz(muzzle.x, muzzle.y, 2.0),
-                    Sprite::from_color(
-                        team.bullet_color(),
-                        Vec2::splat(shot.projectile.radius * 2.0),
-                    ),
-                    DespawnOnExit(AppState::Combat),
-                ));
+                if interval > f32::EPSILON || shots >= weapon.spec.firing.burst {
+                    break;
+                }
+            }
+            if shots > 0 {
+                debug!(?owner, weapon = %module.module.name, shots, "fired");
             }
         }
         request.trigger = false;
+        request.alpha_strike = false;
     }
 }
 
@@ -677,6 +770,61 @@ mod outcome_tests {
         println!(
             "projectile sweep benchmark: 500 rays x 40 ships in {:?} ({hits} hits)",
             start.elapsed()
+        );
+    }
+
+    #[test]
+    fn autofire_aims_at_the_selected_target() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.add_systems(Update, fire_control);
+
+        let enemy = app
+            .world_mut()
+            .spawn((
+                ShipBody {
+                    state: alpha_sim::flight::ShipState {
+                        pos: Vec2::new(200.0, 0.0),
+                        ..Default::default()
+                    },
+                    prev: alpha_sim::flight::ShipState::default(),
+                    params: alpha_sim::flight::FlightParams::default(),
+                    radius: 10.0,
+                    control: alpha_sim::flight::ControlInput::default(),
+                },
+                Team::Hostile,
+                Health {
+                    structure: Structure::new(100.0),
+                    armor: Vec::new(),
+                },
+            ))
+            .id();
+        let player = app
+            .world_mut()
+            .spawn((
+                ShipBody {
+                    state: alpha_sim::flight::ShipState::default(),
+                    prev: alpha_sim::flight::ShipState::default(),
+                    params: alpha_sim::flight::FlightParams::default(),
+                    radius: 10.0,
+                    control: alpha_sim::flight::ControlInput::default(),
+                },
+                Team::Player,
+                ShipSystems {
+                    autofire_groups: 1,
+                    ..ShipSystems::default()
+                },
+                SelectedTarget {
+                    entity: Some(enemy),
+                },
+                FireRequest::default(),
+            ))
+            .id();
+        app.update();
+        let request = app.world().get::<FireRequest>(player).unwrap();
+        assert!(
+            request.autofire_aim.is_some_and(|aim| aim.x > 0.0),
+            "autofire should aim at the selected enemy"
         );
     }
 
