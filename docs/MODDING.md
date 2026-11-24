@@ -226,6 +226,34 @@ scale everything, and `inertia_multiplier` is the per-hull feel knob.
 )
 ```
 
+### Combat rules
+
+The global combat tuning lives in one `combat` definition. The lowest ID is
+used, so a mod overrides `base.combat.default` by reusing that ID.
+
+```ron
+(
+    kind: "combat",
+    id: "mymod.combat.default",
+    name: "My Combat Rules",
+    damage_types: (
+        kinetic: (
+            armor_resistance: 1.0,
+            armor_damage: 0.8,
+            structure_damage: 1.15,
+            shield_damage: 0.5,
+            impulse: 1.0,
+            module_damage: 1.0,
+        ),
+        // thermal / explosive / ion have the same shape
+    ),
+)
+```
+
+Omitted fields keep the code defaults. The tuning constants for impulse,
+collision damage and beam pulse interval are also fields on this definition;
+they will be wired into their respective systems as those milestones land.
+
 ### Module
 
 ```ron

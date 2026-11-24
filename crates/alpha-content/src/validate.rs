@@ -9,7 +9,7 @@
 //! the log points at a file a modder can open.
 
 use crate::defs::{
-    DefinitionKey, FactionDef, ModuleDef, ModuleKind, ScenarioDef, ShipDef, WeaponDef,
+    CombatDef, DefinitionKey, FactionDef, ModuleDef, ModuleKind, ScenarioDef, ShipDef, WeaponDef,
 };
 use crate::error::ContentError;
 use crate::registry::{ContentDb, Sourced};
@@ -159,6 +159,9 @@ pub(crate) fn validate(db: &ContentDb) -> Vec<ContentError> {
     for scenario in db.scenarios() {
         check_scenario(&mut problems, db, scenario);
     }
+    for combat in db.combats() {
+        check_combat(&mut problems, combat);
+    }
 
     if db.ships().next().is_none() {
         problems.push(ContentError::general(
@@ -172,6 +175,64 @@ pub(crate) fn validate(db: &ContentDb) -> Vec<ContentError> {
     }
 
     problems
+}
+
+fn check_combat(problems: &mut Vec<ContentError>, combat: &Sourced<CombatDef>) {
+    let key = DefinitionKey::Combat(combat.id.clone());
+    if combat.name.trim().is_empty() {
+        problems.push(invalid(combat, key.clone(), "name is empty"));
+    }
+    for (field, value) in [
+        ("impulse_gain", combat.impulse_gain),
+        ("max_hit_delta_v", combat.max_hit_delta_v),
+        ("max_hit_spin", combat.max_hit_spin),
+        ("collision_damage_scale", combat.collision_damage_scale),
+        ("collision_min_impulse", combat.collision_min_impulse),
+    ] {
+        if !non_negative(value) {
+            problems.push(invalid(
+                combat,
+                key.clone(),
+                format!("{field} must be >= 0, got {value}"),
+            ));
+        }
+    }
+    if !positive(combat.beam_pulse_interval) {
+        problems.push(invalid(
+            combat,
+            key.clone(),
+            format!(
+                "beam_pulse_interval must be > 0, got {}",
+                combat.beam_pulse_interval
+            ),
+        ));
+    }
+    for (damage_type, profile) in [
+        ("kinetic", &combat.damage_types.kinetic),
+        ("thermal", &combat.damage_types.thermal),
+        ("explosive", &combat.damage_types.explosive),
+        ("ion", &combat.damage_types.ion),
+    ] {
+        for (field, value) in [
+            ("armor_resistance", profile.armor_resistance),
+            ("armor_damage", profile.armor_damage),
+            ("structure_damage", profile.structure_damage),
+            ("shield_damage", profile.shield_damage),
+            ("impulse", profile.impulse),
+            ("module_damage", profile.module_damage),
+        ] {
+            if !non_negative(value) {
+                problems.push(invalid(
+                    combat,
+                    key.clone(),
+                    format!("{damage_type}.{field} must be >= 0, got {value}"),
+                ));
+            }
+        }
+    }
+    if let Some(problem) = prefix_problem(combat, key, combat.id.as_str()) {
+        problems.push(problem);
+    }
 }
 
 fn check_weapon(problems: &mut Vec<ContentError>, weapon: &Sourced<WeaponDef>) {

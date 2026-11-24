@@ -1,0 +1,48 @@
+// Global combat tuning. Reuse this ID in a mod to override individual fields;
+// omitted fields keep their code defaults.
+(
+    kind: "combat",
+    id: "base.combat.default",
+    name: "Default Combat Rules",
+    description: "Placeholder damage matrix and impact tuning for the combat prototype.",
+    impulse_gain: 1.0,
+    max_hit_delta_v: 60.0,
+    max_hit_spin: 2.0,
+    collision_damage_scale: 0.5,
+    collision_min_impulse: 40.0,
+    beam_pulse_interval: 0.1,
+    damage_types: (
+        kinetic: (
+            armor_resistance: 1.0,
+            armor_damage: 0.8,
+            structure_damage: 1.15,
+            shield_damage: 0.5,
+            impulse: 1.0,
+            module_damage: 1.0,
+        ),
+        thermal: (
+            armor_resistance: 0.7,
+            armor_damage: 1.1,
+            structure_damage: 0.8,
+            shield_damage: 1.0,
+            impulse: 0.1,
+            module_damage: 1.2,
+        ),
+        explosive: (
+            armor_resistance: 1.1,
+            armor_damage: 1.5,
+            structure_damage: 1.1,
+            shield_damage: 0.7,
+            impulse: 1.6,
+            module_damage: 1.4,
+        ),
+        ion: (
+            armor_resistance: 0.4,
+            armor_damage: 0.2,
+            structure_damage: 0.25,
+            shield_damage: 1.6,
+            impulse: 0.2,
+            module_damage: 1.8,
+        ),
+    ),
+)

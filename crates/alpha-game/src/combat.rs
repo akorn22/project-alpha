@@ -11,6 +11,7 @@ use alpha_sim::rng::Rng;
 use bevy::prelude::*;
 
 use crate::arena::{Arena, Encounter};
+use crate::content::CombatRules;
 use crate::ship::{FireRequest, Health, PlayerShip, ShipBody, ShipSystems, Team};
 use crate::state::{AppState, playing};
 use crate::visuals::{self, FxRng};
@@ -111,11 +112,15 @@ fn step_bullets(
     mut fx: ResMut<FxRng>,
     arena: Option<Res<Arena>>,
     mut bullets: Query<(Entity, &mut Bullet, &mut Transform)>,
+    rules: Option<Res<CombatRules>>,
     ships: Query<(Entity, &ShipBody, &Team, Option<&PlayerShip>)>,
     mut health: Query<&mut Health>,
     mut systems: Query<&mut ShipSystems>,
     mut next: ResMut<NextState<AppState>>,
 ) {
+    let rules = rules
+        .as_ref()
+        .map_or_else(alpha_sim::damage::DamageRules::default, |rules| rules.0);
     for (entity, mut bullet, mut transform) in &mut bullets {
         let Some((from, to)) = bullet.projectile.step(alpha_sim::FIXED_DT) else {
             commands.entity(entity).despawn();
@@ -154,7 +159,12 @@ fn step_bullets(
             let local_impact =
                 Vec2::from_angle(-body.state.heading).rotate(impact - body.state.pos);
             let damage_type = bullet.projectile.damage_type;
-            let result = health.resolve_hit(local_impact, bullet.projectile.damage, damage_type);
+            let result = health.resolve_hit_with_rules(
+                local_impact,
+                bullet.projectile.damage,
+                damage_type,
+                &rules,
+            );
 
             // Only damage that reaches structure can hurt an internal system.
             if result.structure_damage > 0.0
@@ -163,7 +173,7 @@ fn step_bullets(
             {
                 let module_name = systems.modules[index].module.name.clone();
                 let mount = systems.modules[index].mount.clone();
-                let damage = result.structure_damage * damage_type.profile().module_damage;
+                let damage = result.structure_damage * rules.profile(damage_type).module_damage;
                 let disabled_module = systems.modules[index].module.clone();
                 if systems.damage_module(index, damage) {
                     health.apply_disabled_module(&disabled_module);

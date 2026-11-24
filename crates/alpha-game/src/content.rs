@@ -5,7 +5,9 @@
 //! machine around it. Reloading is a full re-read: cheap at this scale, and it
 //! means a modder can edit data and press F5 without restarting the game.
 
+use alpha_content::defs::DamageProfileDef;
 use alpha_content::{ContentDb, LoadReport, load_mods};
+use alpha_sim::damage::{DamageProfile, DamageRules};
 use bevy::prelude::*;
 use std::path::{Path, PathBuf};
 
@@ -15,9 +17,14 @@ pub struct ContentPlugin;
 
 impl Plugin for ContentPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(OnEnter(AppState::Reload), reload);
+        app.init_resource::<CombatRules>()
+            .add_systems(OnEnter(AppState::Reload), reload);
     }
 }
+
+/// Resolved global combat tuning used by damage and impact systems.
+#[derive(Resource, Debug, Clone, Copy, Default)]
+pub struct CombatRules(pub DamageRules);
 
 #[derive(Resource)]
 pub struct GameContent {
@@ -48,6 +55,29 @@ pub fn mods_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/mods")
 }
 
+fn combat_rules(db: &ContentDb) -> DamageRules {
+    db.combat().map_or_else(DamageRules::default, |combat| {
+        let table = &combat.damage_types;
+        DamageRules {
+            kinetic: damage_profile(&table.kinetic),
+            thermal: damage_profile(&table.thermal),
+            explosive: damage_profile(&table.explosive),
+            ion: damage_profile(&table.ion),
+        }
+    })
+}
+
+fn damage_profile(def: &DamageProfileDef) -> DamageProfile {
+    DamageProfile {
+        armor_resistance: def.armor_resistance,
+        armor_damage: def.armor_damage,
+        structure_damage: def.structure_damage,
+        shield_damage: def.shield_damage,
+        impulse: def.impulse,
+        module_damage: def.module_damage,
+    }
+}
+
 fn reload(mut commands: Commands, mut next: ResMut<NextState<AppState>>) {
     let root = mods_root();
     let report = load_mods(&root);
@@ -61,6 +91,7 @@ fn reload(mut commands: Commands, mut next: ResMut<NextState<AppState>>) {
     info!("loaded {} from {}", report.summary(), root.display());
 
     let playable = report.db.default_scenario().is_some();
+    commands.insert_resource(CombatRules(combat_rules(&report.db)));
     commands.insert_resource(GameContent { report, root });
     next.set(if playable {
         AppState::MainMenu

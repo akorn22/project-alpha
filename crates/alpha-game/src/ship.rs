@@ -18,7 +18,7 @@ use alpha_content::defs::{
 use alpha_content::{ContentDb, ShipBuild};
 use alpha_sim::ai::AiParams;
 use alpha_sim::combat::{WeaponSpec, WeaponState};
-use alpha_sim::damage::{ArmorRegion, DamageType, ShipHealth, Structure};
+use alpha_sim::damage::{ArmorRegion, DamageRules, DamageType, ShipHealth, Structure};
 use alpha_sim::flight::{ControlInput, FlightParams, ShipState, Thruster, ThrusterControl};
 use alpha_sim::math::lerp_angle;
 use bevy::prelude::*;
@@ -96,14 +96,15 @@ impl Health {
         self.structure.is_destroyed()
     }
 
-    pub fn resolve_hit(
+    pub fn resolve_hit_with_rules(
         &mut self,
         local_point: Vec2,
         damage: f32,
-        damage_type: alpha_sim::damage::DamageType,
+        damage_type: DamageType,
+        rules: &DamageRules,
     ) -> alpha_sim::damage::HitResult {
         let mut state = ShipHealth::new(self.structure, std::mem::take(&mut self.armor));
-        let result = state.resolve_hit(local_point, damage, damage_type);
+        let result = state.resolve_hit_with_rules(local_point, damage, damage_type, rules);
         self.structure = state.structure;
         self.armor = state.armor;
         result

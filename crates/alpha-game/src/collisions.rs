@@ -8,6 +8,7 @@ use bevy::ecs::system::ParamSet;
 use bevy::prelude::*;
 use std::collections::BTreeMap;
 
+use crate::content::CombatRules;
 use crate::ship::{Health, PlayerShip, ShipBody, ShipSystems};
 use crate::state::AppState;
 use crate::visuals::{self, FxRng};
@@ -27,6 +28,7 @@ fn burst_count(closing: f32) -> usize {
 pub fn ship_collisions(
     mut commands: Commands,
     mut fx: ResMut<FxRng>,
+    rules: Option<Res<CombatRules>>,
     mut sets: ParamSet<(
         Query<(Entity, &ShipBody, &Health)>,
         Query<(
@@ -79,6 +81,9 @@ pub fn ship_collisions(
         return;
     }
 
+    let rules = rules
+        .as_ref()
+        .map_or_else(alpha_sim::damage::DamageRules::default, |rules| rules.0);
     let mut p1 = sets.p1();
     for (entity, body) in &bodies {
         if let Ok((_, mut live_body, _, _, _)) = p1.get_mut(*entity) {
@@ -117,9 +122,10 @@ pub fn ship_collisions(
         };
 
         let local_impact = Vec2::from_angle(-body.state.heading).rotate(point - body.state.pos);
-        let result = health.resolve_hit(local_impact, amount, DamageType::Kinetic);
+        let result =
+            health.resolve_hit_with_rules(local_impact, amount, DamageType::Kinetic, &rules);
         let module_damage =
-            result.structure_damage * DamageType::Kinetic.profile().module_damage * 0.5;
+            result.structure_damage * rules.profile(DamageType::Kinetic).module_damage * 0.5;
         if module_damage > 0.0
             && let Some(index) = systems.nearest_module(local_impact, body.radius * 2.0)
         {

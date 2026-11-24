@@ -10,11 +10,11 @@
 //! definition came from so those warnings can name the file.
 
 use crate::defs::{
-    ArmorRegionDef, Definition, DefinitionKey, FactionDef, HandlingDef, ModManifest, ModuleDef,
-    ModuleKind, MountDef, MountFitting, MountKind, MountSize, ScenarioDef, ShipClass, ShipDef,
-    ShipSpawn, WeaponDef,
+    ArmorRegionDef, CombatDef, Definition, DefinitionKey, FactionDef, HandlingDef, ModManifest,
+    ModuleDef, ModuleKind, MountDef, MountFitting, MountKind, MountSize, ScenarioDef, ShipClass,
+    ShipDef, ShipSpawn, WeaponDef,
 };
-use crate::id::{FactionId, ModId, ModuleId, ScenarioId, ShipId, WeaponId};
+use crate::id::{CombatId, FactionId, ModId, ModuleId, ScenarioId, ShipId, WeaponId};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -56,6 +56,7 @@ pub struct ContentDb {
     modules: BTreeMap<ModuleId, Sourced<ModuleDef>>,
     factions: BTreeMap<FactionId, Sourced<FactionDef>>,
     scenarios: BTreeMap<ScenarioId, Sourced<ScenarioDef>>,
+    combats: BTreeMap<CombatId, Sourced<CombatDef>>,
     mods: Vec<ModInfo>,
 }
 
@@ -98,6 +99,13 @@ impl ContentDb {
         self.scenarios.get(id)
     }
 
+    /// The global combat ruleset. The lowest ID wins, so base content sorts
+    /// before mods; a mod overrides by reusing the base ID.
+    #[must_use]
+    pub fn combat(&self) -> Option<&Sourced<CombatDef>> {
+        self.combats.values().next()
+    }
+
     /// The scenario new games start with: the first one by ID.
     #[must_use]
     pub fn default_scenario(&self) -> Option<&Sourced<ScenarioDef>> {
@@ -122,6 +130,10 @@ impl ContentDb {
 
     pub fn scenarios(&self) -> impl Iterator<Item = &Sourced<ScenarioDef>> {
         self.scenarios.values()
+    }
+
+    pub fn combats(&self) -> impl Iterator<Item = &Sourced<CombatDef>> {
+        self.combats.values()
     }
 
     /// Resolve a spawn into the numbers needed to simulate one ship.
@@ -350,6 +362,7 @@ impl ContentDb {
             Definition::Module(def) => store!(self.modules, def),
             Definition::Faction(def) => store!(self.factions, def),
             Definition::Scenario(def) => store!(self.scenarios, def),
+            Definition::Combat(def) => store!(self.combats, def),
         }
     }
 }

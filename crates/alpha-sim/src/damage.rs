@@ -46,8 +46,23 @@ pub struct DamageProfile {
 impl DamageType {
     #[must_use]
     pub fn profile(self) -> DamageProfile {
-        match self {
-            DamageType::Kinetic => DamageProfile {
+        DamageRules::default().profile(self)
+    }
+}
+
+/// The damage-type table from the global combat ruleset.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct DamageRules {
+    pub kinetic: DamageProfile,
+    pub thermal: DamageProfile,
+    pub explosive: DamageProfile,
+    pub ion: DamageProfile,
+}
+
+impl Default for DamageRules {
+    fn default() -> Self {
+        Self {
+            kinetic: DamageProfile {
                 armor_resistance: 1.0,
                 armor_damage: 0.8,
                 structure_damage: 1.15,
@@ -55,7 +70,7 @@ impl DamageType {
                 impulse: 1.0,
                 module_damage: 1.0,
             },
-            DamageType::Thermal => DamageProfile {
+            thermal: DamageProfile {
                 armor_resistance: 0.7,
                 armor_damage: 1.1,
                 structure_damage: 0.8,
@@ -63,7 +78,7 @@ impl DamageType {
                 impulse: 0.1,
                 module_damage: 1.2,
             },
-            DamageType::Explosive => DamageProfile {
+            explosive: DamageProfile {
                 armor_resistance: 1.1,
                 armor_damage: 1.5,
                 structure_damage: 1.1,
@@ -71,7 +86,7 @@ impl DamageType {
                 impulse: 1.6,
                 module_damage: 1.4,
             },
-            DamageType::Ion => DamageProfile {
+            ion: DamageProfile {
                 armor_resistance: 0.4,
                 armor_damage: 0.2,
                 structure_damage: 0.25,
@@ -79,6 +94,18 @@ impl DamageType {
                 impulse: 0.2,
                 module_damage: 1.8,
             },
+        }
+    }
+}
+
+impl DamageRules {
+    #[must_use]
+    pub fn profile(self, damage_type: DamageType) -> DamageProfile {
+        match damage_type {
+            DamageType::Kinetic => self.kinetic,
+            DamageType::Thermal => self.thermal,
+            DamageType::Explosive => self.explosive,
+            DamageType::Ion => self.ion,
         }
     }
 }
@@ -147,8 +174,18 @@ impl ShipHealth {
         damage: f32,
         damage_type: DamageType,
     ) -> HitResult {
+        self.resolve_hit_with_rules(local_point, damage, damage_type, &DamageRules::default())
+    }
+
+    pub fn resolve_hit_with_rules(
+        &mut self,
+        local_point: Vec2,
+        damage: f32,
+        damage_type: DamageType,
+        rules: &DamageRules,
+    ) -> HitResult {
         let region_index = nearest_region(&self.armor, local_point);
-        self.resolve_hit_in_region(region_index, damage, damage_type)
+        self.resolve_hit_in_region_with_rules(region_index, damage, damage_type, rules)
     }
 
     /// Resolve a hit against a specific region. Exposed separately so callers
@@ -159,11 +196,26 @@ impl ShipHealth {
         damage: f32,
         damage_type: DamageType,
     ) -> HitResult {
+        self.resolve_hit_in_region_with_rules(
+            region_index,
+            damage,
+            damage_type,
+            &DamageRules::default(),
+        )
+    }
+
+    pub fn resolve_hit_in_region_with_rules(
+        &mut self,
+        region_index: Option<usize>,
+        damage: f32,
+        damage_type: DamageType,
+        rules: &DamageRules,
+    ) -> HitResult {
         if damage <= 0.0 || self.is_destroyed() {
             return HitResult::ignored(region_index);
         }
 
-        let profile = damage_type.profile();
+        let profile = rules.profile(damage_type);
         let mut armor_damage = 0.0;
         let mut structure_damage = damage * profile.structure_damage;
         let mut newly_stripped = false;

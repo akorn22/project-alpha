@@ -149,6 +149,10 @@ define_id!(
     ScenarioId
 );
 define_id!(
+    /// A global combat tuning ruleset.
+    CombatId
+);
+define_id!(
     /// A mod package identifier.
     ModId
 );

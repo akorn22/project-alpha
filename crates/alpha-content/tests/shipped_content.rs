@@ -112,6 +112,16 @@ fn base_hulls_have_regional_armour_and_plating_reinforces_it() {
 }
 
 #[test]
+fn base_content_has_a_combat_ruleset() {
+    let report = load_mods(&mods_root());
+    let combat = report.db.combat().expect("base combat rules exist");
+    assert_eq!(combat.id.as_str(), "base.combat.default");
+    assert_eq!(combat.damage_types.kinetic.structure_damage, 1.15);
+    assert_eq!(combat.damage_types.thermal.armor_resistance, 0.7);
+    assert!(combat.beam_pulse_interval > 0.0);
+}
+
+#[test]
 fn shipped_weapons_declare_their_damage_type() {
     use alpha_content::defs::DamageType;
 

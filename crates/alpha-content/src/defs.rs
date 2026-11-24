@@ -16,7 +16,7 @@
 //! New fields should have `#[serde(default)]` so that old mods keep loading;
 //! bump [`crate::CONTENT_API_VERSION`] only for breaking changes.
 
-use crate::id::{FactionId, ModuleId, ScenarioId, ShipId, WeaponId};
+use crate::id::{CombatId, FactionId, ModuleId, ScenarioId, ShipId, WeaponId};
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
@@ -57,6 +57,7 @@ pub enum Definition {
     Module(ModuleDef),
     Faction(FactionDef),
     Scenario(ScenarioDef),
+    Combat(CombatDef),
 }
 
 impl Definition {
@@ -69,6 +70,7 @@ impl Definition {
             Definition::Module(def) => DefinitionKey::Module(def.id.clone()),
             Definition::Faction(def) => DefinitionKey::Faction(def.id.clone()),
             Definition::Scenario(def) => DefinitionKey::Scenario(def.id.clone()),
+            Definition::Combat(def) => DefinitionKey::Combat(def.id.clone()),
         }
     }
 
@@ -80,6 +82,7 @@ impl Definition {
             Definition::Module(_) => "module",
             Definition::Faction(_) => "faction",
             Definition::Scenario(_) => "scenario",
+            Definition::Combat(_) => "combat",
         }
     }
 }
@@ -91,6 +94,7 @@ pub enum DefinitionKey {
     Module(ModuleId),
     Faction(FactionId),
     Scenario(ScenarioId),
+    Combat(CombatId),
 }
 
 impl std::fmt::Display for DefinitionKey {
@@ -101,6 +105,7 @@ impl std::fmt::Display for DefinitionKey {
             DefinitionKey::Module(id) => write!(f, "module `{id}`"),
             DefinitionKey::Faction(id) => write!(f, "faction `{id}`"),
             DefinitionKey::Scenario(id) => write!(f, "scenario `{id}`"),
+            DefinitionKey::Combat(id) => write!(f, "combat `{id}`"),
         }
     }
 }
@@ -527,6 +532,127 @@ pub struct ScenarioDef {
     /// pushes ships back gradually instead of bouncing them off a wall.
     #[serde(default)]
     pub arena: Option<Vec2>,
+}
+
+/// Global combat tuning. A content set may provide one; the lowest ID is used
+/// when several are present, so a mod can override `base.combat.default` by
+/// reusing that ID.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CombatDef {
+    pub id: CombatId,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub damage_types: DamageTypeTableDef,
+    #[serde(default = "default_impulse_gain")]
+    pub impulse_gain: f32,
+    #[serde(default = "default_max_hit_delta_v")]
+    pub max_hit_delta_v: f32,
+    #[serde(default = "default_max_hit_spin")]
+    pub max_hit_spin: f32,
+    #[serde(default = "default_collision_damage_scale")]
+    pub collision_damage_scale: f32,
+    #[serde(default = "default_collision_min_impulse")]
+    pub collision_min_impulse: f32,
+    #[serde(default = "default_beam_pulse_interval")]
+    pub beam_pulse_interval: f32,
+}
+
+fn default_impulse_gain() -> f32 {
+    1.0
+}
+fn default_max_hit_delta_v() -> f32 {
+    60.0
+}
+fn default_max_hit_spin() -> f32 {
+    2.0
+}
+fn default_collision_damage_scale() -> f32 {
+    0.5
+}
+fn default_collision_min_impulse() -> f32 {
+    40.0
+}
+fn default_beam_pulse_interval() -> f32 {
+    0.1
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DamageTypeTableDef {
+    #[serde(default = "default_kinetic_profile")]
+    pub kinetic: DamageProfileDef,
+    #[serde(default = "default_thermal_profile")]
+    pub thermal: DamageProfileDef,
+    #[serde(default = "default_explosive_profile")]
+    pub explosive: DamageProfileDef,
+    #[serde(default = "default_ion_profile")]
+    pub ion: DamageProfileDef,
+}
+
+impl Default for DamageTypeTableDef {
+    fn default() -> Self {
+        Self {
+            kinetic: default_kinetic_profile(),
+            thermal: default_thermal_profile(),
+            explosive: default_explosive_profile(),
+            ion: default_ion_profile(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DamageProfileDef {
+    pub armor_resistance: f32,
+    pub armor_damage: f32,
+    pub structure_damage: f32,
+    pub shield_damage: f32,
+    pub impulse: f32,
+    pub module_damage: f32,
+}
+
+fn default_kinetic_profile() -> DamageProfileDef {
+    DamageProfileDef {
+        armor_resistance: 1.0,
+        armor_damage: 0.8,
+        structure_damage: 1.15,
+        shield_damage: 0.5,
+        impulse: 1.0,
+        module_damage: 1.0,
+    }
+}
+fn default_thermal_profile() -> DamageProfileDef {
+    DamageProfileDef {
+        armor_resistance: 0.7,
+        armor_damage: 1.1,
+        structure_damage: 0.8,
+        shield_damage: 1.0,
+        impulse: 0.1,
+        module_damage: 1.2,
+    }
+}
+fn default_explosive_profile() -> DamageProfileDef {
+    DamageProfileDef {
+        armor_resistance: 1.1,
+        armor_damage: 1.5,
+        structure_damage: 1.1,
+        shield_damage: 0.7,
+        impulse: 1.6,
+        module_damage: 1.4,
+    }
+}
+fn default_ion_profile() -> DamageProfileDef {
+    DamageProfileDef {
+        armor_resistance: 0.4,
+        armor_damage: 0.2,
+        structure_damage: 0.25,
+        shield_damage: 1.6,
+        impulse: 0.2,
+        module_damage: 1.8,
+    }
 }
 
 /// A ship plus the modules fitted to it and where it starts.
