@@ -9,6 +9,26 @@
     radius: 16.0,
     length: 54.0,
     width: 34.0,
+    armor_regions: [
+        (
+            id: "nose",
+            polygon: [(4.0, -9.0), (20.0, 0.0), (4.0, 9.0)],
+            armor: 5.0,
+            health: 40.0,
+        ),
+        (
+            id: "core",
+            polygon: [(-9.0, -11.0), (4.0, -11.0), (4.0, 11.0), (-9.0, 11.0)],
+            armor: 7.0,
+            health: 50.0,
+        ),
+        (
+            id: "rear",
+            polygon: [(-20.0, 0.0), (-9.0, -9.0), (-9.0, 9.0)],
+            armor: 4.0,
+            health: 30.0,
+        ),
+    ],
     handling: (
         linear_drag: 0.30,
         angular_drag: 0.50,
@@ -26,6 +46,6 @@
         (id: "retro_right", offset: (25.0, -5.0), angle: 3.14159, size: small, kind: engine, accepts: ["retro"]),
         (id: "nose", offset: (27.0, 0.0), size: small, kind: weapon, accepts: ["laser"]),
         (id: "left_wing", offset: (4.0, 15.0), size: small, kind: weapon, accepts: ["laser"]),
-        (id: "plating", offset: (0.0, 0.0), size: small, kind: armor),
+        (id: "plating", offset: (0.0, 0.0), size: small, kind: armor, armor_region: "core"),
     ],
 )

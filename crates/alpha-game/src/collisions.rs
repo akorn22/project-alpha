@@ -3,6 +3,7 @@
 //! avoidance nudge in `flight::apply_ai_input`.
 
 use alpha_sim::collision::{CircleBody, collide_circles};
+use alpha_sim::damage::DamageType;
 use bevy::ecs::system::ParamSet;
 use bevy::prelude::*;
 use std::collections::BTreeMap;
@@ -43,7 +44,7 @@ pub fn ship_collisions(
     let mut bodies: Vec<(Entity, CircleBody)> = {
         let live = sets.p0();
         live.iter()
-            .filter(|(_, _, health)| !health.hull.is_destroyed())
+            .filter(|(_, _, health)| !health.is_destroyed())
             .map(|(entity, body, _)| {
                 (
                     entity,
@@ -116,15 +117,19 @@ pub fn ship_collisions(
         };
 
         let local_impact = Vec2::from_angle(-body.state.heading).rotate(point - body.state.pos);
-        if let Some(index) = systems.nearest_module(local_impact, body.radius * 2.0) {
+        let result = health.resolve_hit(local_impact, amount, DamageType::Kinetic);
+        let module_damage =
+            result.structure_damage * DamageType::Kinetic.profile().module_damage * 0.5;
+        if module_damage > 0.0
+            && let Some(index) = systems.nearest_module(local_impact, body.radius * 2.0)
+        {
             let module_name = systems.modules[index].module.name.clone();
-            if systems.damage_module(index, amount * 0.5) {
+            if systems.damage_module(index, module_damage) {
                 info!("module destroyed by collision: {module_name}");
             }
         }
 
-        let outcome = health.hull.damage(amount);
-        if outcome == alpha_sim::combat::Damage::Destroyed {
+        if result.destroyed {
             commands.entity(entity).despawn();
             if player.is_some() {
                 next.set(AppState::Dead);
@@ -136,7 +141,7 @@ pub fn ship_collisions(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alpha_sim::combat::Hull;
+    use alpha_sim::damage::Structure;
     use alpha_sim::flight::{ControlInput, FlightParams, ShipState};
 
     fn test_ship(pos: Vec2, vel: Vec2, hull: f32) -> (ShipBody, Health, ShipSystems) {
@@ -156,7 +161,8 @@ mod tests {
                 control: ControlInput::default(),
             },
             Health {
-                hull: Hull::new(hull),
+                structure: Structure::new(hull),
+                armor: Vec::new(),
             },
             ShipSystems::default(),
         )
@@ -187,11 +193,11 @@ mod tests {
             b_body.state.pos
         );
         assert!(
-            app.world().get::<Health>(a).unwrap().hull.current < 100.0,
+            app.world().get::<Health>(a).unwrap().structure.current < 100.0,
             "a should take collision damage"
         );
         assert!(
-            app.world().get::<Health>(b).unwrap().hull.current < 100.0,
+            app.world().get::<Health>(b).unwrap().structure.current < 100.0,
             "b should take collision damage"
         );
         assert!(a_body.state.vel.x < 0.0, "a should be bounced back");

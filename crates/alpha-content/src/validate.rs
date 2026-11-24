@@ -13,6 +13,7 @@ use crate::defs::{
 };
 use crate::error::ContentError;
 use crate::registry::{ContentDb, Sourced};
+use glam::Vec2;
 
 fn positive(value: f32) -> bool {
     value.is_finite() && value > 0.0
@@ -20,6 +21,65 @@ fn positive(value: f32) -> bool {
 
 fn non_negative(value: f32) -> bool {
     value.is_finite() && value >= 0.0
+}
+
+fn polygon_area(polygon: &[Vec2]) -> f32 {
+    let mut area = 0.0;
+    for index in 0..polygon.len() {
+        let a = polygon[index];
+        let b = polygon[(index + 1) % polygon.len()];
+        area += a.perp_dot(b);
+    }
+    area * 0.5
+}
+
+fn polygon_is_convex_ccw(polygon: &[Vec2]) -> bool {
+    if polygon.len() < 3 {
+        return false;
+    }
+    let mut saw_positive = false;
+    for index in 0..polygon.len() {
+        let a = polygon[index];
+        let b = polygon[(index + 1) % polygon.len()];
+        let c = polygon[(index + 2) % polygon.len()];
+        let cross = (b - a).perp_dot(c - b);
+        if cross < -1e-4 {
+            return false;
+        }
+        if cross > 1e-4 {
+            saw_positive = true;
+        }
+    }
+    saw_positive && polygon_area(polygon) > 0.0
+}
+
+fn projection(polygon: &[Vec2], axis: Vec2) -> (f32, f32) {
+    let mut min = f32::INFINITY;
+    let mut max = f32::NEG_INFINITY;
+    for point in polygon {
+        let value = point.dot(axis);
+        min = min.min(value);
+        max = max.max(value);
+    }
+    (min, max)
+}
+
+fn polygons_overlap(a: &[Vec2], b: &[Vec2]) -> bool {
+    for polygon in [a, b] {
+        for index in 0..polygon.len() {
+            let edge = polygon[(index + 1) % polygon.len()] - polygon[index];
+            if edge.length_squared() <= f32::EPSILON {
+                continue;
+            }
+            let axis = Vec2::new(-edge.y, edge.x);
+            let (min_a, max_a) = projection(a, axis);
+            let (min_b, max_b) = projection(b, axis);
+            if max_a <= min_b + 1e-4 || max_b <= min_a + 1e-4 {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 fn check_tags<T>(
@@ -176,13 +236,29 @@ fn check_module(problems: &mut Vec<ContentError>, db: &ContentDb, module: &Sourc
                 ));
             }
         }
-        ModuleKind::Armor { hull_bonus } => {
-            if !non_negative(*hull_bonus) {
-                problems.push(invalid(
-                    module,
-                    key.clone(),
-                    format!("hull_bonus must be >= 0, got {hull_bonus}"),
-                ));
+        ModuleKind::Armor {
+            region,
+            armor_bonus,
+            health_bonus,
+            structure_bonus,
+        } => {
+            for (field, value) in [
+                ("armor_bonus", *armor_bonus),
+                ("health_bonus", *health_bonus),
+                ("structure_bonus", *structure_bonus),
+            ] {
+                if !non_negative(value) {
+                    problems.push(invalid(
+                        module,
+                        key.clone(),
+                        format!("{field} must be >= 0, got {value}"),
+                    ));
+                }
+            }
+            if let Some(region) = region
+                && region.trim().is_empty()
+            {
+                problems.push(invalid(module, key.clone(), "armor region id is empty"));
             }
         }
         ModuleKind::Shield { capacity, regen } => {
@@ -229,6 +305,7 @@ fn check_faction(problems: &mut Vec<ContentError>, faction: &Sourced<FactionDef>
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn check_ship(problems: &mut Vec<ContentError>, ship: &Sourced<ShipDef>) {
     let key = DefinitionKey::Ship(ship.id.clone());
     if ship.name.trim().is_empty() {
@@ -290,6 +367,81 @@ fn check_ship(problems: &mut Vec<ContentError>, ship: &Sourced<ShipDef>) {
         }
     }
 
+    let mut region_ids = std::collections::BTreeSet::new();
+    for region in &ship.armor_regions {
+        if region.id.trim().is_empty() {
+            problems.push(invalid(
+                ship,
+                key.clone(),
+                "an armour region has an empty id",
+            ));
+        }
+        if !region_ids.insert(region.id.clone()) {
+            problems.push(invalid(
+                ship,
+                key.clone(),
+                format!("armour region id `{}` is used more than once", region.id),
+            ));
+        }
+        if !non_negative(region.armor) {
+            problems.push(invalid(
+                ship,
+                key.clone(),
+                format!("armour region `{}` armor must be >= 0", region.id),
+            ));
+        }
+        if !positive(region.health) {
+            problems.push(invalid(
+                ship,
+                key.clone(),
+                format!("armour region `{}` health must be > 0", region.id),
+            ));
+        }
+        if !(3..=8).contains(&region.polygon.len()) {
+            problems.push(invalid(
+                ship,
+                key.clone(),
+                format!("armour region `{}` must have 3-8 vertices", region.id),
+            ));
+            continue;
+        }
+        if !polygon_is_convex_ccw(&region.polygon) {
+            problems.push(invalid(
+                ship,
+                key.clone(),
+                format!(
+                    "armour region `{}` must be convex and counter-clockwise",
+                    region.id
+                ),
+            ));
+        }
+        let bound = ship.radius.max(0.0) * 1.25;
+        for point in &region.polygon {
+            if point.length() > bound + 1e-3 {
+                problems.push(invalid(
+                    ship,
+                    key.clone(),
+                    format!(
+                        "armour region `{}` has a vertex outside 1.25 × radius",
+                        region.id
+                    ),
+                ));
+                break;
+            }
+        }
+    }
+    for (index, a) in ship.armor_regions.iter().enumerate() {
+        for b in ship.armor_regions.iter().skip(index + 1) {
+            if polygons_overlap(&a.polygon, &b.polygon) {
+                problems.push(invalid(
+                    ship,
+                    key.clone(),
+                    format!("armour regions `{}` and `{}` overlap", a.id, b.id),
+                ));
+            }
+        }
+    }
+
     let mut mount_ids = std::collections::BTreeSet::new();
     for mount in &ship.mounts {
         if mount.id.trim().is_empty() {
@@ -314,6 +466,18 @@ fn check_ship(problems: &mut Vec<ContentError>, ship: &Sourced<ShipDef>) {
                 ship,
                 key.clone(),
                 format!("mount `{}` has a non-finite angle", mount.id),
+            ));
+        }
+        if let Some(region) = &mount.armor_region
+            && !region_ids.contains(region)
+        {
+            problems.push(invalid(
+                ship,
+                key.clone(),
+                format!(
+                    "mount `{}` names unknown armour region `{region}`",
+                    mount.id
+                ),
             ));
         }
         check_tags(

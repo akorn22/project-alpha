@@ -1607,7 +1607,7 @@ fn comparison_rows(
     if candidate_armor.is_some() || equipped_armor.is_some() {
         push_numeric(
             &mut rows,
-            "Hull bonus",
+            "Armour",
             candidate_armor,
             equipped_armor,
             0,
@@ -1850,7 +1850,11 @@ fn engine_of(module: Option<&ModuleDef>) -> Option<(f32, EngineControl)> {
 
 fn armor_of(module: Option<&ModuleDef>) -> Option<f32> {
     match &module?.effect {
-        ModuleKind::Armor { hull_bonus } => Some(*hull_bonus),
+        ModuleKind::Armor {
+            armor_bonus,
+            structure_bonus,
+            ..
+        } => Some(*armor_bonus + *structure_bonus),
         _ => None,
     }
 }
@@ -1992,7 +1996,15 @@ fn module_summary(db: &ContentDb, module: &ModuleDef) -> String {
         ModuleKind::Engine { thrust, control } => {
             format!("{thrust:.0} thrust, {}", control_label(*control))
         }
-        ModuleKind::Armor { hull_bonus } => format!("+{hull_bonus:.0} hull"),
+        ModuleKind::Armor {
+            region,
+            armor_bonus,
+            health_bonus,
+            structure_bonus,
+        } => match region {
+            Some(region) => format!("{region}: +{armor_bonus:.0} armour, +{health_bonus:.0} hp"),
+            None => format!("+{structure_bonus:.0} structure"),
+        },
         ModuleKind::Shield { capacity, regen } => {
             format!("+{capacity:.0} shield, {regen:.1}/s")
         }

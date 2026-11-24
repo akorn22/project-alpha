@@ -484,3 +484,35 @@ can be judged in play. Presets, shields, utility and power/heat remain open work
 roadmap and docs mark them as deferred rather than forgotten. `FleetRefit` is
 the seam for a future saved-loadout format: save it as scenario-independent
 `ShipId` + mount/module IDs and validate on load.
+
+---
+
+## 0024 — Combat and fitting plan accepted; regional armour first
+
+**Context:** the refit screen made fitting usable, but combat still had one global
+hull pool, no regional armour, no weapon-mount types, no projectile physics, no
+groups, no simulated shields and no energy. The detailed proposal lives in
+[COMBAT_AND_FITTING_PLAN.md](COMBAT_AND_FITTING_PLAN.md).
+
+**Decision:**
+
+* Accept the combat and fitting plan as the direction for the next combat pass.
+  Implement it in its milestones, keeping each step playable and testable.
+* The plan supersedes 0023's "no power/heat model" clause: energy is in scope.
+  Heat stays out of scope.
+* Begin with **A1: structure and regional armour**. A ship has a global
+  `structure` pool plus convex, non-overlapping hull regions with their own
+  armour value and armour health. Armour plates reinforce a named region;
+  `hull_bonus` remains an API-2 alias for a structure brace.
+* Damage is resolved region → armour → structure. Only damage that reaches
+  structure can damage internal modules; armour absorbed damage never does.
+* Region polygons are hull data, validated as convex, counter-clockwise,
+  non-overlapping and within the hull's allowed extent.
+* Content API 2 remains loadable; new fields default and `CONTENT_API_VERSION`
+  becomes 3 for new content. Mods using API-3 fields must declare it.
+
+**Consequences:** armour is now a real fitting choice and damage is location
+aware. Old mods and hulls without regions still behave as global-hull ships.
+The remaining milestones (damage-type tuning, weapons, projectiles, groups,
+energy, shields and the refit layer UI) are still pending and tracked in the
+plan.

@@ -10,9 +10,9 @@
 //! definition came from so those warnings can name the file.
 
 use crate::defs::{
-    Definition, DefinitionKey, FactionDef, HandlingDef, ModManifest, ModuleDef, ModuleKind,
-    MountDef, MountFitting, MountKind, MountSize, ScenarioDef, ShipClass, ShipDef, ShipSpawn,
-    WeaponDef,
+    ArmorRegionDef, Definition, DefinitionKey, FactionDef, HandlingDef, ModManifest, ModuleDef,
+    ModuleKind, MountDef, MountFitting, MountKind, MountSize, ScenarioDef, ShipClass, ShipDef,
+    ShipSpawn, WeaponDef,
 };
 use crate::id::{FactionId, ModId, ModuleId, ScenarioId, ShipId, WeaponId};
 use std::collections::BTreeMap;
@@ -147,6 +147,7 @@ impl ContentDb {
             radius: ship.radius,
             length: ship.length,
             width,
+            armor_regions: ship.armor_regions.clone(),
             handling: ship.handling,
             inertia: 0.0,
             fitted: Vec::new(),
@@ -251,7 +252,54 @@ impl ContentDb {
                     })?;
                 fitted_weapon = Some(weapon_def.def.clone());
             }
-            ModuleKind::Armor { hull_bonus } => build.hull += hull_bonus,
+            ModuleKind::Armor {
+                region,
+                armor_bonus,
+                health_bonus,
+                structure_bonus,
+            } => {
+                build.hull += *structure_bonus;
+                match (mount.armor_region.as_deref(), region.as_deref()) {
+                    (Some(mount_region), Some(module_region)) => {
+                        if mount_region != module_region {
+                            return Err(BuildError::ArmorRegionMismatch {
+                                mount: mount.id.clone(),
+                                mount_region: mount_region.to_owned(),
+                                module_region: module_region.to_owned(),
+                            });
+                        }
+                        let Some(armor_region) = build
+                            .armor_regions
+                            .iter_mut()
+                            .find(|candidate| candidate.id == mount_region)
+                        else {
+                            return Err(BuildError::UnknownArmorRegion {
+                                ship: ship.id.clone(),
+                                region: mount_region.to_owned(),
+                            });
+                        };
+                        armor_region.armor += *armor_bonus;
+                        armor_region.health += *health_bonus;
+                    }
+                    (None, None) => {
+                        if *structure_bonus <= 0.0 {
+                            return Err(BuildError::ArmorWithoutRegion {
+                                module: module.id.clone(),
+                            });
+                        }
+                    }
+                    // API-2 compatibility: a `hull_bonus` module reads as a
+                    // structure brace even if it is fitted to a region mount.
+                    (Some(_), None) if *structure_bonus > 0.0 => {}
+                    _ => {
+                        return Err(BuildError::ArmorRegionMismatch {
+                            mount: mount.id.clone(),
+                            mount_region: mount.armor_region.clone().unwrap_or_default(),
+                            module_region: region.clone().unwrap_or_default(),
+                        });
+                    }
+                }
+            }
             ModuleKind::Shield { capacity, regen } => {
                 build.shield += capacity;
                 build.shield_regen += regen;
@@ -321,6 +369,8 @@ pub struct ShipBuild {
     pub radius: f32,
     pub length: f32,
     pub width: f32,
+    /// Regional armour after fitted plates have been applied.
+    pub armor_regions: Vec<ArmorRegionDef>,
     /// Moment of inertia, derived from hull size/mass and fitted module masses.
     pub inertia: f32,
     pub handling: HandlingDef,
@@ -381,6 +431,18 @@ pub enum BuildError {
     UnknownModule { module: ModuleId },
     #[error("unknown weapon `{weapon}` (needed by module `{module}`)")]
     UnknownWeapon { module: ModuleId, weapon: WeaponId },
+    #[error("unknown armour region `{region}` on ship `{ship}`")]
+    UnknownArmorRegion { ship: ShipId, region: String },
+    #[error(
+        "mount `{mount}` protects region `{mount_region}`, but module `{module_region}` reinforces a different region"
+    )]
+    ArmorRegionMismatch {
+        mount: String,
+        mount_region: String,
+        module_region: String,
+    },
+    #[error("armour module `{module}` has no region and no structure bonus")]
+    ArmorWithoutRegion { module: ModuleId },
     #[error(
         "ship `{ship}` mount `{mount}` is a {mount_kind} mount, but module `{module}` is a {module_kind} module"
     )]

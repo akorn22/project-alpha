@@ -33,7 +33,7 @@ pub use registry::{
 };
 
 /// Bump on breaking changes to the RON data model.
-pub const CONTENT_API_VERSION: u32 = 2;
+pub const CONTENT_API_VERSION: u32 = 3;
 
 /// Oldest content API this build still accepts. Equals the current version
 /// after a breaking change; additive changes keep it as-is.

@@ -8,7 +8,8 @@
 //! Modules:
 //!
 //! * [`flight`] — thrust, drag, turning, boost.
-//! * [`combat`] — weapon cadence, projectiles, hull damage.
+//! * [`combat`] — weapon cadence, projectiles, legacy hull helpers.
+//! * [`damage`] — structure, regional armour and damage resolution.
 //! * [`arena`] — rectangular bounds with a soft inward push at the edges.
 //! * [`collision`] — circle overlap and swept projectile hits.
 //! * [`ai`] — a small placeholder pilot.
@@ -26,6 +27,7 @@ pub mod ai;
 pub mod arena;
 pub mod collision;
 pub mod combat;
+pub mod damage;
 pub mod flight;
 pub mod math;
 pub mod rng;

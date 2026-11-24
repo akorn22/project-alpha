@@ -9,6 +9,26 @@
     radius: 26.0,
     length: 78.0,
     width: 50.0,
+    armor_regions: [
+        (
+            id: "nose",
+            polygon: [(8.0, -14.0), (31.0, 0.0), (8.0, 14.0)],
+            armor: 12.0,
+            health: 100.0,
+        ),
+        (
+            id: "core",
+            polygon: [(-14.0, -20.0), (8.0, -20.0), (8.0, 20.0), (-14.0, 20.0)],
+            armor: 15.0,
+            health: 140.0,
+        ),
+        (
+            id: "rear",
+            polygon: [(-31.0, 0.0), (-14.0, -14.0), (-14.0, 14.0)],
+            armor: 10.0,
+            health: 80.0,
+        ),
+    ],
     handling: (
         linear_drag: 0.35,
         angular_drag: 0.40,
@@ -27,6 +47,6 @@
         (id: "nose", offset: (39.0, 0.0), size: medium, kind: weapon, accepts: ["kinetic"]),
         (id: "left_wing", offset: (12.0, 22.0), size: small, kind: weapon, accepts: ["laser"]),
         (id: "right_wing", offset: (12.0, -22.0), size: small, kind: weapon, accepts: ["laser"]),
-        (id: "plating", offset: (0.0, 0.0), size: medium, kind: armor),
+        (id: "plating", offset: (0.0, 0.0), size: medium, kind: armor, armor_region: "core"),
     ],
 )

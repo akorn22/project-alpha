@@ -5,8 +5,9 @@
 //! team-based: hostile shots only hurt the player, player shots only hurt
 //! hostiles. Friendly fire is a later, data-driven decision.
 
-use alpha_sim::collision::{closest_point_on_segment, segment_hits_circle};
+use alpha_sim::collision::segment_circle_entry;
 use alpha_sim::combat::Projectile;
+use alpha_sim::damage::DamageType;
 use alpha_sim::rng::Rng;
 use bevy::prelude::*;
 
@@ -139,31 +140,32 @@ fn step_bullets(
             let Ok(mut health) = health.get_mut(ship) else {
                 continue;
             };
-            if health.hull.is_destroyed() {
+            if health.is_destroyed() {
                 continue;
             }
-            if !segment_hits_circle(
+            let Some((_, impact)) = segment_circle_entry(
                 from,
                 to,
                 body.state.pos,
                 body.radius + bullet.projectile.radius,
-            ) {
+            ) else {
                 continue;
-            }
+            };
 
-            let impact = closest_point_on_segment(from, to, body.state.pos);
             let local_impact =
                 Vec2::from_angle(-body.state.heading).rotate(impact - body.state.pos);
+            let result =
+                health.resolve_hit(local_impact, bullet.projectile.damage, DamageType::Kinetic);
 
-            // Damage a system near the impact. Weapons and engines stop working
-            // when their module is destroyed; the flight step reads the flag on
-            // the next tick.
-            if let Ok(mut systems) = systems.get_mut(ship)
+            // Only damage that reaches structure can hurt an internal system.
+            if result.structure_damage > 0.0
+                && let Ok(mut systems) = systems.get_mut(ship)
                 && let Some(index) = systems.nearest_module(local_impact, body.radius * 2.0)
             {
                 let module_name = systems.modules[index].module.name.clone();
                 let mount = systems.modules[index].mount.clone();
-                if systems.damage_module(index, bullet.projectile.damage * 0.7) {
+                let damage = result.structure_damage * DamageType::Kinetic.profile().module_damage;
+                if systems.damage_module(index, damage) {
                     let module_pos =
                         body.state.pos + mount.offset.rotate(Vec2::from_angle(body.state.heading));
                     info!("module destroyed: {module_name}");
@@ -177,18 +179,16 @@ fn step_bullets(
                 }
             }
 
-            let outcome = health.hull.damage(bullet.projectile.damage);
             hit = true;
-            if outcome != alpha_sim::combat::Damage::Ignored {
-                visuals::spawn_burst(
-                    &mut commands,
-                    &mut fx.0,
-                    impact,
-                    Color::srgb(1.0, 0.7, 0.3),
-                    4,
-                );
+            if !result.ignored {
+                let color = if result.newly_stripped {
+                    Color::srgb(1.0, 0.45, 0.2)
+                } else {
+                    Color::srgb(1.0, 0.7, 0.3)
+                };
+                visuals::spawn_burst(&mut commands, &mut fx.0, impact, color, 4);
             }
-            if outcome == alpha_sim::combat::Damage::Destroyed {
+            if result.destroyed {
                 commands.entity(ship).despawn();
                 if player.is_some() {
                     next.set(AppState::Dead);
@@ -213,7 +213,7 @@ fn check_outcome(
     let Ok(player) = player.single() else {
         return;
     };
-    if player.hull.is_destroyed() {
+    if player.is_destroyed() {
         return;
     }
     // Scenarios with no hostiles are free-flight/test setups, not victories.
@@ -223,7 +223,7 @@ fn check_outcome(
     // Only hostile ships count; allies also have AiPilot.
     let hostiles_alive = ships
         .iter()
-        .any(|(health, team)| *team == Team::Hostile && !health.hull.is_destroyed());
+        .any(|(health, team)| *team == Team::Hostile && !health.is_destroyed());
     if !hostiles_alive {
         next.set(AppState::Victory);
     }
@@ -241,7 +241,7 @@ mod outcome_tests {
     use super::*;
     use crate::arena::Encounter;
     use crate::ship::{Health, PlayerShip};
-    use alpha_sim::combat::Hull;
+    use alpha_sim::damage::Structure;
 
     fn app() -> App {
         let mut app = App::new();
@@ -255,7 +255,8 @@ mod outcome_tests {
         app.world_mut().spawn((
             PlayerShip,
             Health {
-                hull: Hull::new(hull),
+                structure: Structure::new(hull),
+                armor: Vec::new(),
             },
         ));
     }

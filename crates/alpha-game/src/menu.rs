@@ -401,12 +401,12 @@ fn result_screen(
     let dead = *state.get() == AppState::Dead;
     let title = if dead { "SHIP DESTROYED" } else { "AREA CLEAR" };
     let run_info = run.as_ref();
-    let hull = if dead {
+    let structure = if dead {
         0.0
     } else {
-        run_info.map_or(0.0, |info| info.hull)
+        run_info.map_or(0.0, |info| info.structure)
     };
-    let hull_max = run_info.map_or(0.0, |info| info.hull_max);
+    let structure_max = run_info.map_or(0.0, |info| info.structure_max);
     let elapsed = run_info.map_or(0.0, |info| info.elapsed);
     let lost = run_info.map_or_else(String::new, |info| info.lost.join(", "));
     let hostiles = run_info.map_or(0, |info| info.hostiles_start);
@@ -416,7 +416,7 @@ fn result_screen(
         lost
     };
     let footer = format!(
-        "Time: {elapsed:.1}s\nHull: {hull:.0} / {hull_max:.0}\nHostiles at start: {hostiles}\nSystems lost: {lost}\n\nEnter confirm | Esc menu"
+        "Time: {elapsed:.1}s\nStructure: {structure:.0} / {structure_max:.0}\nHostiles at start: {hostiles}\nSystems lost: {lost}\n\nEnter confirm | Esc menu"
     );
 
     if let Ok(mut text) = text.single_mut() {
@@ -469,8 +469,8 @@ fn update_run_stats(
 ) {
     stats.elapsed += time.delta_secs();
     if let Ok((health, systems)) = player.single() {
-        stats.hull = health.hull.current;
-        stats.hull_max = health.hull.max;
+        stats.structure = health.structure.current;
+        stats.structure_max = health.structure.max;
         stats.lost = systems
             .destroyed_names()
             .into_iter()

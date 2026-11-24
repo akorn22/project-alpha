@@ -79,6 +79,39 @@ fn the_default_scenario_is_base_content() {
 }
 
 #[test]
+fn base_hulls_have_regional_armour_and_plating_reinforces_it() {
+    let report = load_mods(&mods_root());
+    let scenario = report.db.default_scenario().expect("a default scenario");
+    let hull = report
+        .db
+        .ship(&scenario.player.ship)
+        .expect("the player hull exists");
+    assert!(
+        hull.armor_regions.len() >= 3,
+        "base hulls should have several armour regions"
+    );
+    let build = report
+        .db
+        .build_ship(&scenario.player)
+        .expect("the Kestrel builds");
+    assert_eq!(build.armor_regions.len(), hull.armor_regions.len());
+    let base_core = hull
+        .armor_regions
+        .iter()
+        .find(|region| region.id == "core")
+        .expect("the Kestrel has a core region");
+    let fitted_core = build
+        .armor_regions
+        .iter()
+        .find(|region| region.id == "core")
+        .expect("the core region survives fitting");
+    assert!(
+        fitted_core.armor > base_core.armor && fitted_core.health > base_core.health,
+        "light plating should reinforce the core region"
+    );
+}
+
+#[test]
 fn base_ships_are_built_from_engines_and_inertia() {
     use alpha_content::defs::ModuleKind;
 

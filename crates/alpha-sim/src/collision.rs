@@ -96,6 +96,45 @@ pub fn segment_hits_circle(from: Vec2, to: Vec2, center: Vec2, radius: f32) -> b
     closest_point_on_segment(from, to, center).distance_squared(center) <= radius * radius
 }
 
+/// First entry of the segment `from → to` into a circle.
+///
+/// Returns the parameter in `[0, 1]` and the world-space entry point. A segment
+/// that starts inside the circle returns `(0, from)`. This is the impact point
+/// used by the armour-region resolver: it is the hull entry point, not the
+/// closest point on the projectile path.
+#[must_use]
+pub fn segment_circle_entry(
+    from: Vec2,
+    to: Vec2,
+    center: Vec2,
+    radius: f32,
+) -> Option<(f32, Vec2)> {
+    let radius = radius.max(0.0);
+    let offset = from - center;
+    if offset.length_squared() <= radius * radius {
+        return Some((0.0, from));
+    }
+
+    let delta = to - from;
+    let a = delta.length_squared();
+    if a <= f32::EPSILON {
+        return None;
+    }
+    let b = 2.0 * offset.dot(delta);
+    let c = offset.length_squared() - radius * radius;
+    let discriminant = b * b - 4.0 * a * c;
+    if discriminant < 0.0 {
+        return None;
+    }
+    let root = discriminant.sqrt();
+    let denominator = 2.0 * a;
+    let t = (-b - root) / denominator;
+    if !(0.0..=1.0).contains(&t) {
+        return None;
+    }
+    Some((t, from + delta * t))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -190,5 +229,23 @@ mod tests {
         let point = Vec2::new(3.0, 4.0);
         assert!(segment_hits_circle(point, point, Vec2::ZERO, 5.0));
         assert!(!segment_hits_circle(point, point, Vec2::ZERO, 4.9));
+    }
+
+    #[test]
+    fn circle_entry_returns_the_first_hull_contact() {
+        let (t, point) =
+            segment_circle_entry(Vec2::new(-10.0, 0.0), Vec2::new(10.0, 0.0), Vec2::ZERO, 5.0)
+                .expect("segment crosses the circle");
+        assert!((t - 0.25).abs() < 1e-5, "t={t}");
+        assert!((point - Vec2::new(-5.0, 0.0)).length() < 1e-5);
+    }
+
+    #[test]
+    fn circle_entry_handles_a_start_inside() {
+        let start = Vec2::new(1.0, 0.0);
+        let (t, point) =
+            segment_circle_entry(start, Vec2::new(20.0, 0.0), Vec2::ZERO, 5.0).unwrap();
+        assert_eq!(t, 0.0);
+        assert_eq!(point, start);
     }
 }

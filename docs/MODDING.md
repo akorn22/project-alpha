@@ -55,7 +55,7 @@ assets/mods/
     name: "My Mod",
     description: "What it changes.",
     version: "0.1.0",
-    api_version: 2,
+    api_version: 3,
     authors: ["you"],
     depends_on: ["base"],     // hard requirement: load before this mod
     load_after: [],           // soft ordering if the mod is present
@@ -106,9 +106,11 @@ with defaults do not bump it. `MIN_CONTENT_API_VERSION` is raised when an old
 data shape is no longer understood; the game rejects both too-new and too-old
 mods with an explanation.
 
-Current version: **2** (minimum **2**). Version 2 replaced the abstract handling
-numbers with real engine modules and rectangular arenas; see
-`docs/DECISIONS.md`.
+Current version: **3** (minimum **2**). Version 2 replaced the abstract handling
+numbers with real engine modules and rectangular arenas. Version 3 adds regional
+armour, weapon mount types and the combat/energy fields from
+[COMBAT_AND_FITTING_PLAN.md](COMBAT_AND_FITTING_PLAN.md); API-2 mods still load
+with defaults.
 
 ## Definition reference
 
@@ -130,6 +132,15 @@ strings.
     radius: 16.0,                // collision circle
     length: 56.0,                // visual triangle length
     width: 36.0,                 // hull rectangle width (inertia estimate)
+    armor_regions: [
+        (id: "nose", polygon: [(4.0, -10.0), (20.0, 0.0), (4.0, 10.0)],
+         armor: 6.0, health: 50.0),
+        (id: "core", polygon: [(-10.0, -12.0), (4.0, -12.0),
+                               (4.0, 12.0), (-10.0, 12.0)],
+         armor: 8.0, health: 70.0),
+        (id: "rear", polygon: [(-20.0, 0.0), (-10.0, -10.0), (-10.0, 10.0)],
+         armor: 5.0, health: 40.0),
+    ],
     handling: (
         linear_drag: 0.30,       // 1/s; low = long coasting
         angular_drag: 0.50,      // 1/s; low = lots of rotational inertia
@@ -157,7 +168,8 @@ strings.
         // Weapons and armour.
         (id: "nose", offset: (28.0, 0.0), size: small, kind: weapon, accepts: ["laser"]),
         (id: "left_wing", offset: (8.0, 16.0), size: small, kind: weapon, accepts: ["laser"]),
-        (id: "plating", offset: (0.0, 0.0), size: small, kind: armor),
+        (id: "plating", offset: (0.0, 0.0), size: small, kind: armor,
+         armor_region: "core"),
     ],
     sprite: "sprites/falcon.png", // optional, reserved: not rendered yet
 )
@@ -279,7 +291,7 @@ and duplicates.
 | Effect | Fields | Applied today |
 |---|---|---|
 | `weapon` | `weapon` | yes, fires if the module is operational |
-| `armor` | `hull_bonus` | yes, adds hull at spawn |
+| `armor` | `region`, `armor_bonus`, `health_bonus`, `structure_bonus` | yes; reinforces a hull region or adds structure. The API-2 `hull_bonus` alias maps to `structure_bonus`. |
 | `engine` | `thrust`, `control` | yes, becomes a thruster |
 | `shield` | `capacity`, `regen` | parsed, validated, not simulated yet |
 | `reactor` | `power` | parsed, reserved |

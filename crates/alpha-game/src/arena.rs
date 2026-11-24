@@ -42,8 +42,8 @@ pub struct Encounter {
 #[derive(Resource, Debug, Clone, Default)]
 pub struct RunStats {
     pub elapsed: f32,
-    pub hull: f32,
-    pub hull_max: f32,
+    pub structure: f32,
+    pub structure_max: f32,
     pub lost: Vec<String>,
     pub hostiles_start: usize,
 }

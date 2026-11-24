@@ -14,7 +14,8 @@
 use alpha_content::defs::{AiOrder, EngineControl, ModuleDef, ModuleKind, MountDef, ShipSpawn};
 use alpha_content::{ContentDb, ShipBuild};
 use alpha_sim::ai::AiParams;
-use alpha_sim::combat::{Hull, WeaponSpec, WeaponState};
+use alpha_sim::combat::{WeaponSpec, WeaponState};
+use alpha_sim::damage::{ArmorRegion, ShipHealth, Structure};
 use alpha_sim::flight::{ControlInput, FlightParams, ShipState, Thruster, ThrusterControl};
 use alpha_sim::math::lerp_angle;
 use bevy::prelude::*;
@@ -59,9 +60,51 @@ pub struct ShipBody {
     pub control: ControlInput,
 }
 
-#[derive(Component, Debug, Clone, Copy)]
+/// Structure plus regional armour. The actual resolver lives in `alpha-sim`.
+#[derive(Component, Debug, Clone)]
 pub struct Health {
-    pub hull: Hull,
+    pub structure: Structure,
+    pub armor: Vec<ArmorRegion>,
+}
+
+impl Health {
+    #[must_use]
+    pub fn from_build(build: &ShipBuild) -> Self {
+        let armor = build
+            .armor_regions
+            .iter()
+            .map(|region| {
+                ArmorRegion::new(
+                    region.id.clone(),
+                    region.polygon.clone(),
+                    region.armor,
+                    region.health,
+                )
+            })
+            .collect();
+        Self {
+            structure: Structure::new(build.hull),
+            armor,
+        }
+    }
+
+    #[must_use]
+    pub fn is_destroyed(&self) -> bool {
+        self.structure.is_destroyed()
+    }
+
+    pub fn resolve_hit(
+        &mut self,
+        local_point: Vec2,
+        damage: f32,
+        damage_type: alpha_sim::damage::DamageType,
+    ) -> alpha_sim::damage::HitResult {
+        let mut state = ShipHealth::new(self.structure, std::mem::take(&mut self.armor));
+        let result = state.resolve_hit(local_point, damage, damage_type);
+        self.structure = state.structure;
+        self.armor = state.armor;
+        result
+    }
 }
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -365,9 +408,7 @@ pub fn spawn_ship(
             radius: build.radius,
             control: ControlInput::default(),
         },
-        Health {
-            hull: Hull::new(build.hull),
-        },
+        Health::from_build(&build),
         systems,
         ShipInfo {
             name: build.name.clone(),
@@ -433,6 +474,7 @@ mod tests {
                 size: MountSize::Small,
                 kind: MountKind::Utility,
                 accepts: Vec::new(),
+                armor_region: None,
             },
             module: ModuleDef {
                 id: ModuleId::new(format!("test.module.{name}")).unwrap(),

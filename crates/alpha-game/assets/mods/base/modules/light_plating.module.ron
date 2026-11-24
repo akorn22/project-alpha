@@ -2,10 +2,16 @@
     kind: "module",
     id: "base.module.light_plating",
     name: "Light Plating",
-    description: "A little more hull in exchange for a little more mass.",
+    description: "Adds a layer of armour to the core region in exchange for a little more mass.",
     size: small,
     tags: ["plating"],
     mass: 2.5,
     health: 80.0,
-    effect: ( type: "armor", hull_bonus: 25.0 ),
+    effect: (
+    type: "armor",
+    region: "core",
+    armor_bonus: 3.0,
+    health_bonus: 30.0,
+    structure_bonus: 0.0,
+),
 )

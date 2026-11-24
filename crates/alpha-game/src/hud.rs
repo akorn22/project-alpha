@@ -238,7 +238,10 @@ fn update_hud(
                 if assist.0 { "ON" } else { "OFF" }
             );
         } else if hull_text.is_some() {
-            text.0 = format!("HULL {:.0} / {:.0}", health.hull.current, health.hull.max);
+            text.0 = format!(
+                "STRUCTURE {:.0} / {:.0}",
+                health.structure.current, health.structure.max
+            );
         } else if systems_text.is_some() {
             let current: f32 = systems.modules.iter().map(|module| module.health).sum();
             let max: f32 = systems.modules.iter().map(|module| module.max_health).sum();
@@ -269,7 +272,7 @@ fn update_hud(
         }
     }
 
-    let fraction = health.hull.fraction();
+    let fraction = health.structure.fraction();
     if let Ok((mut node, mut color)) = hull_fill.single_mut() {
         node.width = percent(fraction * 100.0);
         let tint = if fraction > 0.6 {

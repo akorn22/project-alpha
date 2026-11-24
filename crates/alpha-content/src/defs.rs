@@ -131,6 +131,10 @@ pub struct ShipDef {
     /// hit geometry. Defaults to 0.64 × length when omitted.
     #[serde(default)]
     pub width: Option<f32>,
+    /// Regional armour plates. Empty means the hull takes all damage directly
+    /// on structure, matching old content.
+    #[serde(default)]
+    pub armor_regions: Vec<ArmorRegionDef>,
     #[serde(default)]
     pub handling: HandlingDef,
     /// Fitting points. Empty means the hull cannot carry modules yet.
@@ -199,6 +203,21 @@ impl Default for HandlingDef {
     }
 }
 
+/// A convex hull-local armour region.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArmorRegionDef {
+    /// Unique within the hull, e.g. `nose`, `core`, `rear`.
+    pub id: String,
+    /// Convex polygon in hull-local coordinates, counter-clockwise, +X forward.
+    pub polygon: Vec<Vec2>,
+    /// Mitigation value while the region is not stripped.
+    #[serde(default)]
+    pub armor: f32,
+    /// Armour hit points.
+    pub health: f32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MountDef {
@@ -219,6 +238,10 @@ pub struct MountDef {
     /// A module must carry at least one of these tags (OR semantics).
     #[serde(default)]
     pub accepts: Vec<String>,
+    /// Armour region reinforced by a fitted armour plate. The region must exist
+    /// on the hull.
+    #[serde(default)]
+    pub armor_region: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -346,7 +369,18 @@ pub enum ModuleKind {
         weapon: WeaponId,
     },
     Armor {
-        hull_bonus: f32,
+        /// Armour region reinforced by this module. Omit for a structure brace.
+        #[serde(default)]
+        region: Option<String>,
+        /// Additional mitigation value for the region.
+        #[serde(default)]
+        armor_bonus: f32,
+        /// Additional armour hit points for the region.
+        #[serde(default)]
+        health_bonus: f32,
+        /// Additional structure hit points. `hull_bonus` is the API-2 alias.
+        #[serde(default, alias = "hull_bonus")]
+        structure_bonus: f32,
     },
     Shield {
         capacity: f32,
@@ -587,6 +621,33 @@ mod tests {
         let bad = SHIP.replace("name: \"Kestrel\",", "name: \"Kestrel\", hack: true,");
         let err = ron::from_str::<Definition>(&bad).unwrap_err();
         assert!(err.to_string().contains("hack"), "{err}");
+    }
+
+    #[test]
+    fn the_old_armor_hull_bonus_is_read_as_structure_bonus() {
+        let text = r#"(
+            kind: "module",
+            id: "test.module.plate",
+            name: "Plate",
+            effect: (type: "armor", hull_bonus: 25.0),
+        )"#;
+        let def: Definition = ron::from_str(text).unwrap();
+        let Definition::Module(module) = &def else {
+            panic!("expected module, got {def:?}");
+        };
+        let ModuleKind::Armor {
+            region,
+            armor_bonus,
+            health_bonus,
+            structure_bonus,
+        } = &module.effect
+        else {
+            panic!("expected armour, got {:?}", module.effect);
+        };
+        assert_eq!(region, &None);
+        assert_eq!(*armor_bonus, 0.0);
+        assert_eq!(*health_bonus, 0.0);
+        assert_eq!(*structure_bonus, 25.0);
     }
 
     #[test]
