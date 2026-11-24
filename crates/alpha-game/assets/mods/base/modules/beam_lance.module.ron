@@ -1,0 +1,11 @@
+(
+    kind: "module",
+    id: "base.module.beam_lance",
+    name: "Beam Lance",
+    description: "A small hardpoint beam that rewards sustained aim.",
+    size: small,
+    tags: ["laser", "energy"],
+    mass: 2.0,
+    health: 35.0,
+    effect: (type: "weapon", weapon: "base.weapon.beam_lance"),
+)

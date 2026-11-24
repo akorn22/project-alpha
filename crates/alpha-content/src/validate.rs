@@ -337,6 +337,22 @@ fn check_weapon(problems: &mut Vec<ContentError>, weapon: &Sourced<WeaponDef>) {
                 }
             }
         }
+        if let Some(dps) = weapon.beam_dps
+            && !positive(dps)
+        {
+            problems.push(invalid(
+                weapon,
+                key.clone(),
+                format!("beam_dps must be > 0, got {dps}"),
+            ));
+        }
+        if projectile.kind == crate::defs::ProjectileKind::Beam && weapon.beam_dps.is_none() {
+            problems.push(invalid(
+                weapon,
+                key.clone(),
+                "beam projectile requires beam_dps",
+            ));
+        }
         if let Some(distance) = projectile.damage_distance
             && !positive(distance)
         {

@@ -448,6 +448,9 @@ pub struct WeaponDef {
     /// fields below define a ballistic projectile.
     #[serde(default)]
     pub projectile: Option<ProjectileDef>,
+    /// Beam damage per second. Required for `kind: beam`.
+    #[serde(default)]
+    pub beam_dps: Option<f32>,
     /// Seconds between shots.
     pub cooldown: f32,
     /// Projectile muzzle speed, relative to the firing ship.

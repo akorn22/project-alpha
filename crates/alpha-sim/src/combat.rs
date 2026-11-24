@@ -158,6 +158,8 @@ pub struct WeaponSpec {
     /// Random cone half-angle in radians.
     pub spread: f32,
     pub projectile: ProjectileSpec,
+    /// Damage per second for held beam weapons.
+    pub beam_dps: Option<f32>,
     /// Reserved for the energy system.
     pub energy_cost: f32,
     /// Turret tracking rate. `None` means the weapon is hardpoint-only.
@@ -172,6 +174,7 @@ impl Default for WeaponSpec {
             cooldown: 0.15,
             spread: 0.0,
             projectile: ProjectileSpec::default(),
+            beam_dps: None,
             energy_cost: 0.0,
             turret_turn_rate: None,
         }

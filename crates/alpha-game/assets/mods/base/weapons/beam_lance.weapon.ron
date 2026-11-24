@@ -1,0 +1,20 @@
+(
+    kind: "weapon",
+    id: "base.weapon.beam_lance",
+    name: "Beam Lance",
+    description: "A short-range held thermal beam. Cuts armour, drains energy.",
+    damage: 1.0,
+    damage_type: thermal,
+    mounts: [hardpoint],
+    cooldown: 0.10,
+    beam_dps: 45.0,
+    projectile_speed: 600.0,
+    spread: 0.0,
+    projectile_lifetime: 1.0,
+    projectile_radius: 3.0,
+    projectile: (
+        kind: beam,
+        damage_distance: 450.0,
+        falloff_fraction: 0.05,
+    ),
+)

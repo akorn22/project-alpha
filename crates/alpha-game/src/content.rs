@@ -23,8 +23,22 @@ impl Plugin for ContentPlugin {
 }
 
 /// Resolved global combat tuning used by damage and impact systems.
-#[derive(Resource, Debug, Clone, Copy, Default)]
-pub struct CombatRules(pub DamageRules);
+#[derive(Resource, Debug, Clone, Copy)]
+pub struct CombatRules {
+    pub damage: DamageRules,
+    pub impulse_gain: f32,
+    pub beam_pulse_interval: f32,
+}
+
+impl Default for CombatRules {
+    fn default() -> Self {
+        Self {
+            damage: DamageRules::default(),
+            impulse_gain: 1.0,
+            beam_pulse_interval: 0.1,
+        }
+    }
+}
 
 #[derive(Resource)]
 pub struct GameContent {
@@ -55,14 +69,18 @@ pub fn mods_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/mods")
 }
 
-fn combat_rules(db: &ContentDb) -> DamageRules {
-    db.combat().map_or_else(DamageRules::default, |combat| {
+fn combat_rules(db: &ContentDb) -> CombatRules {
+    db.combat().map_or_else(CombatRules::default, |combat| {
         let table = &combat.damage_types;
-        DamageRules {
-            kinetic: damage_profile(&table.kinetic),
-            thermal: damage_profile(&table.thermal),
-            explosive: damage_profile(&table.explosive),
-            ion: damage_profile(&table.ion),
+        CombatRules {
+            damage: DamageRules {
+                kinetic: damage_profile(&table.kinetic),
+                thermal: damage_profile(&table.thermal),
+                explosive: damage_profile(&table.explosive),
+                ion: damage_profile(&table.ion),
+            },
+            impulse_gain: combat.impulse_gain,
+            beam_pulse_interval: combat.beam_pulse_interval,
         }
     })
 }
@@ -91,7 +109,7 @@ fn reload(mut commands: Commands, mut next: ResMut<NextState<AppState>>) {
     info!("loaded {} from {}", report.summary(), root.display());
 
     let playable = report.db.default_scenario().is_some();
-    commands.insert_resource(CombatRules(combat_rules(&report.db)));
+    commands.insert_resource(combat_rules(&report.db));
     commands.insert_resource(GameContent { report, root });
     next.set(if playable {
         AppState::MainMenu

@@ -7,8 +7,8 @@
 
 use alpha_content::defs::MountType;
 use alpha_sim::collision::segment_circle_entry;
-use alpha_sim::combat::{Projectile, ProjectileSpec};
-use alpha_sim::damage::{DamageRules, DamageType};
+use alpha_sim::combat::{Projectile, ProjectileKind, ProjectileSpec};
+use alpha_sim::damage::DamageType;
 use alpha_sim::math::{angle_difference, wrap_angle};
 use alpha_sim::rng::Rng;
 use bevy::prelude::*;
@@ -134,13 +134,17 @@ fn earliest_ship_hit(
     best
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn fire_weapons(
     mut commands: Commands,
     mut rng: ResMut<SimRng>,
     mut ids: ResMut<ProjectileIds>,
+    rules: Option<Res<CombatRules>>,
     mut ships: Query<(Entity, &ShipBody, &mut ShipSystems, &Team, &mut FireRequest)>,
 ) {
+    let beam_interval = rules.as_ref().map_or(0.1, |rules| {
+        rules.beam_pulse_interval.max(alpha_sim::FIXED_DT)
+    });
     for (owner, body, mut systems, team, mut request) in &mut ships {
         if !request.trigger {
             continue;
@@ -184,6 +188,36 @@ fn fire_weapons(
                 {
                     can_fire = false;
                 }
+            }
+
+            if weapon.spec.projectile.kind == ProjectileKind::Beam {
+                if !can_fire {
+                    weapon.beam_timer = 0.0;
+                    continue;
+                }
+                let Some(dps) = weapon.spec.beam_dps else {
+                    continue;
+                };
+                weapon.beam_timer = (weapon.beam_timer - alpha_sim::FIXED_DT).max(0.0);
+                if weapon.beam_timer > 0.0 {
+                    continue;
+                }
+                weapon.beam_timer = beam_interval;
+                commands.spawn((
+                    Name::new("beam"),
+                    Hitscan {
+                        owner,
+                        from: muzzle,
+                        direction: Vec2::from_angle(fire_angle),
+                        range: weapon.spec.projectile.nominal_range(),
+                        damage: dps * beam_interval,
+                        damage_type: weapon.spec.damage_type,
+                        projectile: weapon.spec.projectile,
+                        order: ids.next(),
+                    },
+                    DespawnOnExit(AppState::Combat),
+                ));
+                continue;
             }
 
             if !can_fire {
@@ -310,7 +344,7 @@ fn step_bullets(
 ) {
     let rules = rules
         .as_ref()
-        .map_or_else(DamageRules::default, |rules| rules.0);
+        .map_or_else(CombatRules::default, |rules| **rules);
     for (entity, mut bullet, mut transform) in &mut bullets {
         let Some((from, to)) = bullet.projectile.step(alpha_sim::FIXED_DT) else {
             commands.entity(entity).despawn();
@@ -345,10 +379,11 @@ fn step_bullets(
         let Some((_, target, point, target_velocity)) = best else {
             continue;
         };
-        let profile = rules.profile(bullet.projectile.damage_type);
+        let profile = rules.damage.profile(bullet.projectile.damage_type);
         let impulse = (bullet.projectile.vel - target_velocity)
             * bullet.projectile.projectile.mass
-            * profile.impulse;
+            * profile.impulse
+            * rules.impulse_gain;
         impacts.write(ProjectileImpact {
             order: bullet.order,
             target,
@@ -357,6 +392,50 @@ fn step_bullets(
             damage_type: bullet.projectile.damage_type,
             impulse,
         });
+
+        if let Some(blast_radius) = bullet.projectile.projectile.blast_radius
+            && blast_radius > 0.0
+        {
+            for (ship, body, health) in &ships {
+                if health.is_some_and(Health::is_destroyed) {
+                    continue;
+                }
+                let delta = point - body.state.pos;
+                let distance = delta.length();
+                if distance > blast_radius {
+                    continue;
+                }
+                let scale = (1.0 - distance / blast_radius).clamp(0.0, 1.0);
+                if scale <= 0.0 {
+                    continue;
+                }
+                let radial = if distance > 1e-4 {
+                    (-delta) / distance
+                } else {
+                    Vec2::ZERO
+                };
+                let blast_point = if distance > 1e-4 {
+                    body.state.pos + delta / distance * body.radius
+                } else {
+                    body.state.pos
+                };
+                let blast_impulse = radial
+                    * bullet.projectile.projectile.mass
+                    * bullet.projectile.vel.length()
+                    * profile.impulse
+                    * rules.impulse_gain
+                    * 0.5
+                    * scale;
+                impacts.write(ProjectileImpact {
+                    order: bullet.order,
+                    target: ship,
+                    point: blast_point,
+                    damage: bullet.projectile.damage * scale,
+                    damage_type: bullet.projectile.damage_type,
+                    impulse: blast_impulse,
+                });
+            }
+        }
         commands.entity(entity).despawn();
     }
 }
@@ -377,9 +456,9 @@ fn apply_impacts(
 ) {
     let rules = rules
         .as_ref()
-        .map_or_else(DamageRules::default, |rules| rules.0);
+        .map_or_else(CombatRules::default, |rules| **rules);
     let mut ordered: Vec<ProjectileImpact> = impacts.read().cloned().collect();
-    ordered.sort_by_key(|impact| impact.order);
+    ordered.sort_by_key(|impact| (impact.order, impact.target.to_bits()));
 
     for impact in ordered {
         let Ok((mut body, mut health, mut systems, player)) = ships.get_mut(impact.target) else {
@@ -390,8 +469,12 @@ fn apply_impacts(
         }
         let local_impact =
             Vec2::from_angle(-body.state.heading).rotate(impact.point - body.state.pos);
-        let result =
-            health.resolve_hit_with_rules(local_impact, impact.damage, impact.damage_type, &rules);
+        let result = health.resolve_hit_with_rules(
+            local_impact,
+            impact.damage,
+            impact.damage_type,
+            &rules.damage,
+        );
         if impact.impulse.length_squared() > f32::EPSILON {
             body.apply_impulse(local_impact, impact.impulse);
         }
@@ -401,7 +484,8 @@ fn apply_impacts(
         {
             let module_name = systems.modules[index].module.name.clone();
             let mount = systems.modules[index].mount.clone();
-            let damage = result.structure_damage * rules.profile(impact.damage_type).module_damage;
+            let damage =
+                result.structure_damage * rules.damage.profile(impact.damage_type).module_damage;
             let disabled_module = systems.modules[index].module.clone();
             if systems.damage_module(index, damage) {
                 health.apply_disabled_module(&disabled_module);
@@ -565,6 +649,35 @@ mod outcome_tests {
         )
         .expect("the ray hits something");
         assert_eq!(hit.1, ally, "friendly fire should hit the nearest ally");
+    }
+
+    #[test]
+    #[ignore = "manual performance budget check"]
+    fn projectile_sweep_benchmark() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        let mut ships = Vec::new();
+        for index in 0_u16..40 {
+            let entity = app.world_mut().spawn_empty().id();
+            let x = f32::from(index % 8) * 100.0;
+            let y = f32::from(index / 8) * 100.0;
+            ships.push((entity, Vec2::new(x, y), 8.0, Vec2::ZERO, false));
+        }
+        let start = std::time::Instant::now();
+        let mut hits = 0;
+        for index in 0_u16..500 {
+            let from = Vec2::new(f32::from(index % 20) * 20.0, -100.0);
+            let to = from + Vec2::new(0.0, 1200.0);
+            if earliest_ship_hit(from, to, Entity::PLACEHOLDER, 0.0, ships.iter().copied())
+                .is_some()
+            {
+                hits += 1;
+            }
+        }
+        println!(
+            "projectile sweep benchmark: 500 rays x 40 ships in {:?} ({hits} hits)",
+            start.elapsed()
+        );
     }
 
     #[test]

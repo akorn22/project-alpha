@@ -239,6 +239,8 @@ pub struct WeaponRuntime {
     pub state: WeaponState,
     /// Hull-local angle of a turret. Hardpoints keep their mount angle.
     pub current_angle: f32,
+    /// Countdown to the next beam damage pulse.
+    pub beam_timer: f32,
 }
 
 /// One fitted module instance. The mount keeps the position/facing, the module
@@ -352,6 +354,7 @@ pub fn weapon_spec(def: &alpha_content::defs::WeaponDef) -> WeaponSpec {
         cooldown: def.cooldown,
         spread: def.spread,
         projectile,
+        beam_dps: def.beam_dps,
         energy_cost: def.energy_cost,
         turret_turn_rate: def.turn_rate,
     }
@@ -415,6 +418,7 @@ fn build_systems(build: &ShipBuild) -> (FlightParams, ShipSystems) {
                         spec: weapon_spec(def),
                         state: WeaponState::default(),
                         current_angle: mount.angle,
+                        beam_timer: 0.0,
                     });
                 }
             }

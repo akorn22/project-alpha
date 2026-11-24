@@ -232,7 +232,10 @@ scale everything, and `inertia_multiplier` is the per-hull feel knob.
         kind: hitscan,            // ballistic | hitscan | rocket | beam
         damage_distance: 600.0,   // full damage out to here
         falloff_fraction: 0.05,   // laser falloff tail
+        // rocket fields: thrust: (accel: 80.0, fuel_time: 2.5),
+        //                blast_radius: 60.0, health: 8.0,
     ),
+    // beam_dps: 45.0,            // required for kind: beam
 )
 ```
 Weapons with `mounts` containing `turret` must set `turn_rate > 0`; hardpoint-only
@@ -241,6 +244,9 @@ weapons must not set it. `mount_type` is a mount property (`hardpoint` or
 for hardpoints and 120° for turrets. The projectile `kind` controls range:
 ballistic shots slow with drag and expire, rockets thrust for `fuel_time` then
 coast, and hitscan/beam weapons use `damage_distance` plus the falloff tail.
+Beam weapons use `beam_dps` and apply damage in pulses at the combat ruleset's
+`beam_pulse_interval`; their projectile block still supplies the range and
+falloff. Rockets can carry `health` (for point defence) and `blast_radius`.
 
 ### Combat rules
 
