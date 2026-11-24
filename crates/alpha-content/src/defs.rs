@@ -767,6 +767,13 @@ pub struct CombatDef {
     /// Seconds a disrupted system stays offline.
     #[serde(default = "default_shield_disruption_time")]
     pub shield_disruption_time: f32,
+    /// Share of a module's max health the crew repairs per second, assuming a
+    /// full crew. The crew works on one module at a time.
+    #[serde(default = "default_module_repair_rate")]
+    pub module_repair_rate: f32,
+    /// Share of max health at which a disabled module comes back online.
+    #[serde(default = "default_module_online_fraction")]
+    pub module_online_fraction: f32,
 }
 
 fn default_impulse_gain() -> f32 {
@@ -795,6 +802,12 @@ fn default_shield_disruption_count() -> u32 {
 }
 fn default_shield_disruption_time() -> f32 {
     3.0
+}
+fn default_module_repair_rate() -> f32 {
+    0.05
+}
+fn default_module_online_fraction() -> f32 {
+    0.5
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

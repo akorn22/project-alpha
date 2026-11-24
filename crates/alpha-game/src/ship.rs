@@ -148,15 +148,22 @@ impl Health {
         ))
     }
 
-    /// Apply the effect of a module reaching zero health.
-    pub fn apply_disabled_module(&mut self, module: &ModuleDef) {
+    /// Remove or restore a module's armour and shield bonuses when it goes
+    /// offline or comes back online.
+    fn set_module_bonus(&mut self, module: &ModuleDef, online: bool) {
         match &module.effect {
             ModuleKind::Armor {
                 region: Some(region),
                 armor_bonus,
                 health_bonus,
                 ..
-            } => self.remove_armor_bonus(region, *armor_bonus, *health_bonus),
+            } => {
+                if online {
+                    self.restore_armor_bonus(region, *armor_bonus, *health_bonus);
+                } else {
+                    self.remove_armor_bonus(region, *armor_bonus, *health_bonus);
+                }
+            }
             ModuleKind::Shield {
                 capacity,
                 regen,
@@ -165,7 +172,11 @@ impl Health {
                 ..
             } => {
                 if let Some(shield) = &mut self.shield {
-                    shield.disable_module(*capacity, *regen, *upkeep, *regen_cost);
+                    if online {
+                        shield.restore_module(*capacity, *regen, *upkeep, *regen_cost);
+                    } else {
+                        shield.disable_module(*capacity, *regen, *upkeep, *regen_cost);
+                    }
                 }
             }
             _ => {}
@@ -185,6 +196,41 @@ impl Health {
             region.health = 0.0;
             region.stripped = true;
         }
+    }
+
+    /// Give a repaired armour plate's armour and health back to its region.
+    fn restore_armor_bonus(&mut self, region_id: &str, armor_bonus: f32, health_bonus: f32) {
+        let Some(region) = self.armor.iter_mut().find(|region| region.id == region_id) else {
+            return;
+        };
+        region.armor += armor_bonus.max(0.0);
+        region.max_health += health_bonus.max(0.0);
+        region.health = (region.health + health_bonus.max(0.0)).min(region.max_health);
+        if region.health > 0.0 {
+            region.stripped = false;
+        }
+    }
+}
+
+/// Apply a module going offline (`online == false`) or coming back online:
+/// its armour, shield, reactor and battery contributions are removed or
+/// restored. Weapons and engines only check `operational`.
+pub fn set_module_online(
+    health: &mut Health,
+    energy: Option<&mut EnergyState>,
+    module: &ModuleDef,
+    online: bool,
+) {
+    health.set_module_bonus(module, online);
+    let Some(energy) = energy else {
+        return;
+    };
+    match module.effect {
+        ModuleKind::Reactor { power } if online => energy.restore_reactor(power),
+        ModuleKind::Reactor { power } => energy.disable_reactor(power),
+        ModuleKind::Battery { capacity } if online => energy.restore_battery(capacity),
+        ModuleKind::Battery { capacity } => energy.disable_battery(capacity),
+        _ => {}
     }
 }
 
@@ -321,6 +367,8 @@ pub struct ShipSystems {
     /// Per-ship RNG for shield-collapse disruption. Seeded from the scenario
     /// and spawn index so a replay makes the same choices.
     pub rng: Rng,
+    /// The module the crew is repairing, if any.
+    pub repair_target: Option<usize>,
 }
 
 impl Default for ShipSystems {
@@ -331,13 +379,14 @@ impl Default for ShipSystems {
             autofire_groups: 0,
             group_priorities: [AutofirePriority::Target; 5],
             rng: Rng::default(),
+            repair_target: None,
         }
     }
 }
 
 impl ShipSystems {
     /// Nearest module to a hull-local impact point, within `max_distance`.
-    /// Destroyed modules are ignored so later hits go to something alive.
+    /// Offline modules are ignored so later hits go to something working.
     pub fn nearest_module(&self, local: Vec2, max_distance: f32) -> Option<usize> {
         self.modules
             .iter()
@@ -353,7 +402,7 @@ impl ShipSystems {
             .map(|(index, _)| index)
     }
 
-    /// Damage a module. Returns `true` if this hit destroyed it.
+    /// Damage a module. Returns `true` if this hit took it offline.
     pub fn damage_module(&mut self, index: usize, amount: f32) -> bool {
         let Some(module) = self.modules.get_mut(index) else {
             return false;
@@ -375,6 +424,43 @@ impl ShipSystems {
             .iter()
             .filter(|module| module.operational)
             .count()
+    }
+
+    /// The module the crew should work on: an offline module first (the one
+    /// already in progress, else the first in fitting order), then a damaged
+    /// working one, again keeping the current one.
+    fn pick_repair_target(&self) -> Option<usize> {
+        let current = self
+            .repair_target
+            .filter(|index| self.modules.get(*index).is_some());
+        let offline = |index: &usize| !self.modules[*index].operational;
+        let damaged = |index: &usize| {
+            let module = &self.modules[*index];
+            module.health < module.max_health
+        };
+        current
+            .filter(offline)
+            .or_else(|| (0..self.modules.len()).find(offline))
+            .or_else(|| current.filter(damaged))
+            .or_else(|| (0..self.modules.len()).find(damaged))
+    }
+
+    /// Let the crew repair one module for `dt`. `rate` is the share of max
+    /// health repaired per second. Returns the module that came back online,
+    /// so the caller can restore its effects.
+    pub fn repair(&mut self, dt: f32, rate: f32, online_fraction: f32) -> Option<usize> {
+        self.repair_target = self.pick_repair_target();
+        let index = self.repair_target?;
+        let module = &mut self.modules[index];
+        module.health =
+            (module.health + module.max_health * rate.max(0.0) * dt).min(module.max_health);
+        if !module.operational
+            && module.health >= module.max_health * online_fraction.clamp(0.0, 1.0)
+        {
+            module.operational = true;
+            return Some(index);
+        }
+        None
     }
 
     /// Advance disruption timers. Disrupted modules keep their health.
@@ -429,8 +515,8 @@ impl ShipSystems {
         self.modules.len()
     }
 
-    /// Names of destroyed modules, for the HUD.
-    pub fn destroyed_names(&self) -> Vec<&str> {
+    /// Names of offline modules, for the HUD and the result screen.
+    pub fn offline_names(&self) -> Vec<&str> {
         self.modules
             .iter()
             .filter(|module| !module.operational)
@@ -670,6 +756,7 @@ fn build_systems(build: &ShipBuild, player: bool, seed: u64) -> (FlightParams, S
             autofire_groups,
             group_priorities,
             rng: Rng::new(seed),
+            repair_target: None,
         },
     )
 }
@@ -981,7 +1068,7 @@ mod tests {
     }
 
     #[test]
-    fn disabling_an_armour_plate_removes_its_bonus() {
+    fn an_armour_plate_loses_its_bonus_offline_and_regains_it_online() {
         let mut health = Health(ShipHealth::new(
             Structure::new(100.0),
             vec![ArmorRegion::new(
@@ -1011,10 +1098,91 @@ mod tests {
                 structure_bonus: 0.0,
             },
         };
-        health.apply_disabled_module(&module);
+        set_module_online(&mut health, None, &module, false);
         assert_eq!(health.armor[0].armor, 5.0);
         assert_eq!(health.armor[0].max_health, 70.0);
         assert!(health.armor[0].health <= 70.0);
+
+        set_module_online(&mut health, None, &module, true);
+        assert_eq!(health.armor[0].armor, 8.0);
+        assert_eq!(health.armor[0].max_health, 100.0);
+        assert_eq!(health.armor[0].health, 100.0);
+    }
+
+    #[test]
+    fn a_repaired_reactor_gives_its_output_back() {
+        let reactor = ModuleDef {
+            effect: ModuleKind::Reactor { power: 6.0 },
+            ..module("reactor", Vec2::ZERO, 10.0).module
+        };
+        let mut health = Health(ShipHealth::new(Structure::new(100.0), Vec::new()));
+        let mut energy = EnergyState::new(10.0, 6.0, true);
+        set_module_online(&mut health, Some(&mut energy), &reactor, false);
+        assert!(energy.output.abs() < 1e-5);
+        set_module_online(&mut health, Some(&mut energy), &reactor, true);
+        assert!((energy.output - 6.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn the_crew_repairs_offline_modules_first_one_at_a_time() {
+        let mut systems = ShipSystems {
+            modules: vec![
+                module("damaged", Vec2::ZERO, 10.0),
+                module("first", Vec2::ZERO, 10.0),
+                module("second", Vec2::ZERO, 10.0),
+            ],
+            ..ShipSystems::default()
+        };
+        systems.damage_module(0, 5.0);
+        systems.damage_module(2, 10.0);
+        systems.damage_module(1, 10.0);
+
+        // 10% per second, online at half health: five seconds per module.
+        let mut online = Vec::new();
+        for _ in 0..600 {
+            if let Some(index) = systems.repair(alpha_sim::FIXED_DT, 0.1, 0.5) {
+                online.push((index, systems.modules[0].health));
+            }
+        }
+        assert_eq!(online.len(), 2);
+        assert_eq!(online[0].0, 1, "offline modules go in fitting order");
+        assert_eq!(online[1].0, 2);
+        assert!(
+            (online[1].1 - 5.0).abs() < 1e-4,
+            "the damaged working module waits until nothing is offline"
+        );
+        assert!(systems.modules[2].operational);
+        assert!((systems.modules[2].health - 5.0).abs() < 0.1);
+
+        // Then everything is patched up to full, one module at a time.
+        for _ in 0..3000 {
+            systems.repair(alpha_sim::FIXED_DT, 0.1, 0.5);
+        }
+        assert!(
+            systems
+                .modules
+                .iter()
+                .all(|module| (module.health - module.max_health).abs() < 1e-4)
+        );
+        assert_eq!(systems.repair_target, None);
+    }
+
+    #[test]
+    fn the_crew_finishes_the_offline_module_it_started() {
+        let mut systems = ShipSystems {
+            modules: vec![module("a", Vec2::ZERO, 10.0), module("b", Vec2::ZERO, 10.0)],
+            ..ShipSystems::default()
+        };
+        systems.damage_module(1, 10.0);
+        systems.repair(1.0, 0.1, 0.5);
+        assert_eq!(systems.repair_target, Some(1));
+        systems.damage_module(0, 10.0);
+        systems.repair(1.0, 0.1, 0.5);
+        assert_eq!(
+            systems.repair_target,
+            Some(1),
+            "the crew finishes the offline module it started"
+        );
     }
 
     #[test]
@@ -1077,7 +1245,7 @@ mod tests {
         assert!(systems.damage_module(0, 10.0));
         assert!(!systems.modules[0].operational);
         assert_eq!(systems.operational(), 1);
-        assert_eq!(systems.destroyed_names(), vec!["nose"]);
+        assert_eq!(systems.offline_names(), vec!["nose"]);
         assert_eq!(systems.nearest_module(Vec2::new(25.0, 0.0), 40.0), Some(1));
     }
 }

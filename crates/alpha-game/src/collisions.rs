@@ -2,7 +2,6 @@
 //! module. High closing speeds are meant to hurt; the AI gets a matching
 //! avoidance nudge in `flight::apply_ai_input`.
 
-use alpha_content::defs::ModuleKind;
 use alpha_sim::collision::{CircleBody, collide_circles};
 use alpha_sim::damage::DamageType;
 use bevy::ecs::system::ParamSet;
@@ -10,7 +9,7 @@ use bevy::prelude::*;
 use std::collections::BTreeMap;
 
 use crate::content::CombatRules;
-use crate::ship::{Health, PlayerShip, ShipBody, ShipEnergy, ShipSystems};
+use crate::ship::{Health, PlayerShip, ShipBody, ShipEnergy, ShipSystems, set_module_online};
 use crate::state::AppState;
 use crate::visuals::{self, FxRng};
 
@@ -134,15 +133,13 @@ pub fn ship_collisions(
             let module_name = systems.modules[index].module.name.clone();
             let disabled_module = systems.modules[index].module.clone();
             if systems.damage_module(index, module_damage) {
-                health.apply_disabled_module(&disabled_module);
-                if let Some(energy) = energy.as_deref_mut() {
-                    match disabled_module.effect {
-                        ModuleKind::Reactor { power } => energy.disable_reactor(power),
-                        ModuleKind::Battery { capacity } => energy.disable_battery(capacity),
-                        _ => {}
-                    }
-                }
-                info!("module destroyed by collision: {module_name}");
+                set_module_online(
+                    &mut health,
+                    energy.as_deref_mut().map(|energy| &mut energy.0),
+                    &disabled_module,
+                    false,
+                );
+                info!("module disabled by collision: {module_name}");
             }
         }
 

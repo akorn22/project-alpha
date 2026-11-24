@@ -164,7 +164,7 @@ fit the clicked socket. Every interaction goes through `FleetRefit`, and the
 drawing systems redraw from that single resource.
 
 `RunStats` is reset by the arena and snapshotted while the player exists
-(time, hull, lost systems); the result screen reads the last snapshot even after
+(time, hull, offline systems); the result screen reads the last snapshot even after
 the player entity is despawned. Settings hold fullscreen and a volume value; only
 fullscreen is applied until audio and input rebinding exist.
 

@@ -408,15 +408,15 @@ fn result_screen(
     };
     let structure_max = run_info.map_or(0.0, |info| info.structure_max);
     let elapsed = run_info.map_or(0.0, |info| info.elapsed);
-    let lost = run_info.map_or_else(String::new, |info| info.lost.join(", "));
+    let offline = run_info.map_or_else(String::new, |info| info.offline.join(", "));
     let hostiles = run_info.map_or(0, |info| info.hostiles_start);
-    let lost = if lost.is_empty() {
+    let offline = if offline.is_empty() {
         "none".to_owned()
     } else {
-        lost
+        offline
     };
     let footer = format!(
-        "Time: {elapsed:.1}s\nStructure: {structure:.0} / {structure_max:.0}\nHostiles at start: {hostiles}\nSystems lost: {lost}\n\nEnter confirm | Esc menu"
+        "Time: {elapsed:.1}s\nStructure: {structure:.0} / {structure_max:.0}\nHostiles at start: {hostiles}\nSystems offline: {offline}\n\nEnter confirm | Esc menu"
     );
 
     if let Ok(mut text) = text.single_mut() {
@@ -471,8 +471,8 @@ fn update_run_stats(
     if let Ok((health, systems)) = player.single() {
         stats.structure = health.structure.current;
         stats.structure_max = health.structure.max;
-        stats.lost = systems
-            .destroyed_names()
+        stats.offline = systems
+            .offline_names()
             .into_iter()
             .map(ToOwned::to_owned)
             .collect();

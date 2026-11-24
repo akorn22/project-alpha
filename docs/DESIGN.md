@@ -163,7 +163,9 @@ Deliberate simplifications for now:
 
 * No heat budget or detailed power allocation. Power is a fixed-priority pool
   (thrusters → shields → beams, then discrete shots), not a fitting constraint.
-* No crew. Subsystem damage is implemented for weapons, engines, armour, shields,
+* No crew model yet. Modules are never destroyed, only disabled; a full crew is
+  assumed and repairs one module at a time during combat (DECISIONS 0026).
+  Subsystem damage is implemented for weapons, engines, armour, shields,
   reactors and batteries; utility effects remain reserved.
 * Fitting tags are an OR set of short strings. If a specific hull needs a more
   complex rule ("medium kinetic only, no missiles"), extend the data model

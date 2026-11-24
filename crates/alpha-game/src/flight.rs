@@ -466,9 +466,11 @@ fn apply_ai_input(
     }
 }
 
-/// Grant this tick's continuous energy demand and advance shield/disruption
-/// timers before flight and weapons consume the grants.
+/// Grant this tick's continuous energy demand, advance shield/disruption
+/// timers and let the crew repair, before flight and weapons consume the
+/// grants.
 pub(crate) fn tick_power(
+    rules: Option<Res<crate::content::CombatRules>>,
     mut ships: Query<(
         &ShipBody,
         &mut ShipSystems,
@@ -477,9 +479,10 @@ pub(crate) fn tick_power(
     )>,
 ) {
     let dt = alpha_sim::FIXED_DT;
-    for (body, mut systems, mut health, energy) in &mut ships {
+    let rules = rules.as_deref().copied().unwrap_or_default();
+    for (body, mut systems, mut health, mut energy) in &mut ships {
         let mut grants = EnergyGrants::default();
-        if let Some(mut energy) = energy {
+        if let Some(energy) = energy.as_deref_mut() {
             let shield_demand = health
                 .shield
                 .as_ref()
@@ -509,6 +512,18 @@ pub(crate) fn tick_power(
             shield.tick(dt, grants.shields);
         }
         systems.update_disruption(dt);
+        if let Some(index) =
+            systems.repair(dt, rules.module_repair_rate, rules.module_online_fraction)
+        {
+            let module = systems.modules[index].module.clone();
+            crate::ship::set_module_online(
+                &mut health,
+                energy.as_deref_mut().map(|energy| &mut energy.0),
+                &module,
+                true,
+            );
+            info!("module back online: {}", module.name);
+        }
     }
 }
 

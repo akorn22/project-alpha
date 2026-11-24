@@ -334,7 +334,7 @@ fn update_hud(
         } else if systems_text.is_some() {
             let current: f32 = systems.modules.iter().map(|module| module.health).sum();
             let max: f32 = systems.modules.iter().map(|module| module.max_health).sum();
-            let destroyed = systems.destroyed_names();
+            let offline = systems.offline_names();
             let disrupted = systems.disrupted_names();
             let mut message = format!(
                 "SYS {}/{} ({:.0}%)",
@@ -346,9 +346,16 @@ fn update_hud(
                     0.0
                 }
             );
-            if !destroyed.is_empty() {
-                message.push_str(" | LOST: ");
-                message.push_str(&destroyed.join(", "));
+            if !offline.is_empty() {
+                message.push_str(" | OFFLINE: ");
+                message.push_str(&offline.join(", "));
+            }
+            if let Some(module) = systems
+                .repair_target
+                .and_then(|index| systems.modules.get(index))
+            {
+                message.push_str(" | REPAIRING: ");
+                message.push_str(&module.module.name);
             }
             if !disrupted.is_empty() {
                 message.push_str(" | DISRUPTED: ");

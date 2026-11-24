@@ -173,15 +173,25 @@ impl EnergyState {
         true
     }
 
-    /// Remove a destroyed reactor's output.
+    /// Remove a disabled reactor's output.
     pub fn disable_reactor(&mut self, power: f32) {
         self.output = (self.output - power.max(0.0)).max(0.0);
     }
 
-    /// Remove a destroyed battery's storage and clamp the charge.
+    /// Add a repaired reactor's output back.
+    pub fn restore_reactor(&mut self, power: f32) {
+        self.output += power.max(0.0);
+    }
+
+    /// Remove a disabled battery's storage and clamp the charge.
     pub fn disable_battery(&mut self, capacity: f32) {
         self.capacity = (self.capacity - capacity.max(0.0)).max(0.0);
         self.stored = self.stored.min(self.capacity);
+    }
+
+    /// Add a repaired battery's storage back. It comes back empty.
+    pub fn restore_battery(&mut self, capacity: f32) {
+        self.capacity += capacity.max(0.0);
     }
 
     /// Time until the battery is empty at a sustained net draw. `None` means

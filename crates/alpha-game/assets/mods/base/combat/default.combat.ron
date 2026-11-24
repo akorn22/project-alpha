@@ -14,6 +14,8 @@
     shield_chargeup_time: 0.5,
     shield_disruption_count: 2,
     shield_disruption_time: 3.0,
+    module_repair_rate: 0.05,
+    module_online_fraction: 0.5,
     damage_types: (
         kinetic: (
             armor_resistance: 1.0,

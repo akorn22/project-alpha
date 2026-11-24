@@ -190,6 +190,7 @@ fn check_combat(problems: &mut Vec<ContentError>, combat: &Sourced<CombatDef>) {
         ("collision_min_impulse", combat.collision_min_impulse),
         ("shield_chargeup_time", combat.shield_chargeup_time),
         ("shield_disruption_time", combat.shield_disruption_time),
+        ("module_repair_rate", combat.module_repair_rate),
     ] {
         if !non_negative(value) {
             problems.push(invalid(
@@ -198,6 +199,16 @@ fn check_combat(problems: &mut Vec<ContentError>, combat: &Sourced<CombatDef>) {
                 format!("{field} must be >= 0, got {value}"),
             ));
         }
+    }
+    if !(0.0..=1.0).contains(&combat.module_online_fraction) {
+        problems.push(invalid(
+            combat,
+            key.clone(),
+            format!(
+                "module_online_fraction must be between 0 and 1, got {}",
+                combat.module_online_fraction
+            ),
+        ));
     }
     if !positive(combat.beam_pulse_interval) {
         problems.push(invalid(

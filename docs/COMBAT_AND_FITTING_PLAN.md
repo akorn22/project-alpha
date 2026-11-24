@@ -244,20 +244,30 @@ asserts time-to-kill within a band.
 
 ### Module effects when disabled
 
-A module at zero health is disabled (0019). Per kind:
+A module at zero health is disabled (0019); it is never destroyed. Per kind:
 
-| Kind | Disabled effect |
-|---|---|
-| Weapon, engine | Stops firing / thrusting (existing). |
-| Armour plate | Its `armor_bonus`, `health_bonus`, `structure_bonus` are removed; current values are clamped to the new maxima. |
-| Shield | Shield max becomes 0 (the shield is down for good). |
-| Reactor | Output becomes 0. |
-| Battery | Capacity is removed; stored energy is clamped. |
-| Utility | No effect yet. |
+| Kind | Disabled effect | Back online |
+|---|---|---|
+| Weapon, engine | Stops firing / thrusting. | Fires / thrusts again. |
+| Armour plate | Its `armor_bonus` and `health_bonus` are removed; current values are clamped to the new maxima. | Armour, max health and the health bonus return to the region. |
+| Shield | Its capacity, regen and costs are removed; with no capacity left the shield is down. | Bonuses return; a shield that had no capacity left comes back overloaded and recharges to full first. |
+| Reactor | Its output is removed. | Output returns. |
+| Battery | Its capacity is removed; stored energy is clamped. | Capacity returns, empty. |
+| Utility | No effect yet. | — |
+
+The crew repairs during combat (0026), one module at a time: offline modules
+first, in fitting order, finishing the one it started; then damaged working
+modules. Repair adds `module_repair_rate` × max health per second (combat
+rules, default 0.05, i.e. 20 s from zero to full). A disabled module comes back
+online at `module_online_fraction` of max health (default 0.5) and the crew then
+moves on; it returns to finish the module once nothing is offline. Disabled
+modules do not take hits, so repair cannot be interrupted until the module is
+back online. A full crew is assumed; a crew factor from the overworld layer
+will scale the rate later.
 
 Damage does not persist between scenarios: every scenario start (and retry)
 resets structure, regions, shields, modules and energy. Persistent damage and
-repair belong to the overworld layer (M7).
+repair between fights belong to the overworld layer (M7).
 
 ### Collisions
 

@@ -215,7 +215,22 @@ impl ShieldState {
         per_second.max(0.0) * dt.max(0.0)
     }
 
-    /// Remove the bonuses of a destroyed shield module. Current charge is
+    /// Add the bonuses of a repaired shield module back. Current charge is
+    /// kept; a shield that had no capacity left comes back overloaded, so it
+    /// recharges to full before it absorbs.
+    pub fn restore_module(&mut self, capacity: f32, regen: f32, upkeep: f32, regen_cost: f32) {
+        let was_present = self.present();
+        self.max += capacity.max(0.0);
+        self.regen += regen.max(0.0);
+        self.upkeep += upkeep.max(0.0);
+        self.regen_cost += regen_cost.max(0.0);
+        if !was_present && self.present() {
+            self.current = 0.0;
+            self.status = ShieldStatus::Overloaded;
+        }
+    }
+
+    /// Remove the bonuses of a disabled shield module. Current charge is
     /// clamped to the new maximum and a zero-capacity shield stays down.
     pub fn disable_module(&mut self, capacity: f32, regen: f32, upkeep: f32, regen_cost: f32) {
         self.max = (self.max - capacity.max(0.0)).max(0.0);
@@ -328,5 +343,16 @@ mod tests {
         shield.disable_module(10.0, 1.0, 0.0, 0.0);
         assert!(!shield.present());
         assert!(shield.current.abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_restored_shield_module_recharges_before_absorbing() {
+        let mut shield = ShieldState::new(10.0, 5.0, 4.0);
+        shield.disable_module(10.0, 5.0, 0.0, 0.0);
+        shield.restore_module(10.0, 5.0, 0.0, 0.0);
+        assert_eq!(shield.status, ShieldStatus::Overloaded);
+        assert!((shield.max - 10.0).abs() < 1e-5);
+        shield.tick(2.0, 1.0);
+        assert_eq!(shield.status, ShieldStatus::Up);
     }
 }

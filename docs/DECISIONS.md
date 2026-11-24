@@ -543,3 +543,25 @@ this showed up as disabled entries and prevented otherwise sensible fits.
 **Consequences:** players can choose a weapon for its role, size, tags, tracking
 rate and arc rather than a separate hardpoint/turret compatibility list. The
 weapon `mounts` field no longer exists.
+
+## 0026 — Modules are disabled, never destroyed; the crew repairs in combat
+
+**Context:** a module at zero health used to be lost for the rest of the
+fight, with its bonuses removed. That made early system hits decisive and gave
+a damaged ship no way back.
+
+**Decision:**
+
+* A module at zero health is disabled, never destroyed.
+* The crew repairs during combat, one module at a time: offline modules first
+  (finishing the one it started), then damaged working ones.
+* Repair speed (`module_repair_rate`) and the health share at which a module
+  comes back online (`module_online_fraction`) are global combat rules. A
+  disabled module's armour, shield, reactor and battery bonuses return when it
+  comes back online.
+* Scenarios assume a full crew. The overworld layer will add a minimum crew per
+  ship; fleets below it repair more slowly.
+
+**Consequences:** focused fire on one ship's systems matters more than spread
+damage, since the crew can only fix one thing at a time. The result screen and
+HUD report offline systems instead of lost ones.

@@ -30,6 +30,8 @@ pub struct CombatRules {
     pub beam_pulse_interval: f32,
     pub shield_disruption_count: u32,
     pub shield_disruption_time: f32,
+    pub module_repair_rate: f32,
+    pub module_online_fraction: f32,
 }
 
 impl Default for CombatRules {
@@ -40,6 +42,8 @@ impl Default for CombatRules {
             beam_pulse_interval: 0.1,
             shield_disruption_count: 2,
             shield_disruption_time: 3.0,
+            module_repair_rate: 0.05,
+            module_online_fraction: 0.5,
         }
     }
 }
@@ -87,6 +91,8 @@ fn combat_rules(db: &ContentDb) -> CombatRules {
             beam_pulse_interval: combat.beam_pulse_interval,
             shield_disruption_count: combat.shield_disruption_count,
             shield_disruption_time: combat.shield_disruption_time,
+            module_repair_rate: combat.module_repair_rate,
+            module_online_fraction: combat.module_online_fraction,
         }
     })
 }

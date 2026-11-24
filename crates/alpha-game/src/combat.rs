@@ -5,7 +5,6 @@
 //! except their owner, including allies. A hit is queued as a
 //! [`ProjectileImpact`] and applied in deterministic spawn order.
 
-use alpha_content::defs::ModuleKind;
 use alpha_sim::collision::segment_circle_entry;
 use alpha_sim::combat::{Projectile, ProjectileKind, ProjectileSpec};
 use alpha_sim::damage::DamageType;
@@ -17,6 +16,7 @@ use crate::arena::{Arena, Encounter};
 use crate::content::CombatRules;
 use crate::ship::{
     FireRequest, Health, PlayerShip, SelectedTarget, ShipBody, ShipEnergy, ShipSystems, Team,
+    set_module_online,
 };
 use crate::state::{AppState, playing};
 use crate::visuals::{self, FxRng};
@@ -906,17 +906,15 @@ fn apply_impacts(
                 result.structure_damage * rules.damage.profile(impact.damage_type).module_damage;
             let disabled_module = systems.modules[index].module.clone();
             if systems.damage_module(index, damage) {
-                health.apply_disabled_module(&disabled_module);
-                if let Some(energy) = energy.as_deref_mut() {
-                    match disabled_module.effect {
-                        ModuleKind::Reactor { power } => energy.disable_reactor(power),
-                        ModuleKind::Battery { capacity } => energy.disable_battery(capacity),
-                        _ => {}
-                    }
-                }
+                set_module_online(
+                    &mut health,
+                    energy.as_deref_mut().map(|energy| &mut energy.0),
+                    &disabled_module,
+                    false,
+                );
                 let module_pos =
                     body.state.pos + mount.offset.rotate(Vec2::from_angle(body.state.heading));
-                info!("module destroyed: {module_name}");
+                info!("module disabled: {module_name}");
                 visuals::spawn_burst(
                     &mut commands,
                     &mut fx.0,
@@ -1250,7 +1248,9 @@ mod outcome_tests {
     #[test]
     fn a_held_beam_browns_out_on_an_empty_battery() {
         use crate::ship::{ModuleRuntime, WeaponRuntime};
-        use alpha_content::defs::{ModuleDef, MountDef, MountKind, MountSize, MountType};
+        use alpha_content::defs::{
+            ModuleDef, ModuleKind, MountDef, MountKind, MountSize, MountType,
+        };
         use alpha_content::id::ModuleId;
         use alpha_sim::combat::{WeaponSpec, WeaponState};
         use alpha_sim::energy::EnergyState;

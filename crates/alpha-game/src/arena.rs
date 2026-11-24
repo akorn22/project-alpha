@@ -44,7 +44,7 @@ pub struct RunStats {
     pub elapsed: f32,
     pub structure: f32,
     pub structure_max: f32,
-    pub lost: Vec<String>,
+    pub offline: Vec<String>,
     pub hostiles_start: usize,
 }
 
