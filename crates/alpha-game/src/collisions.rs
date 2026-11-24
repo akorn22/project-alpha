@@ -124,7 +124,9 @@ pub fn ship_collisions(
             && let Some(index) = systems.nearest_module(local_impact, body.radius * 2.0)
         {
             let module_name = systems.modules[index].module.name.clone();
+            let disabled_module = systems.modules[index].module.clone();
             if systems.damage_module(index, module_damage) {
+                health.apply_disabled_module(&disabled_module);
                 info!("module destroyed by collision: {module_name}");
             }
         }

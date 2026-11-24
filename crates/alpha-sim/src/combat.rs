@@ -3,6 +3,7 @@
 //! A weapon is a cadence plus a `Shot` description; the game decides where the
 //! shot spawns (a hardpoint) and which entity owns it.
 
+use crate::damage::DamageType;
 use crate::rng::Rng;
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
@@ -11,6 +12,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct WeaponSpec {
     pub damage: f32,
+    pub damage_type: DamageType,
     /// Seconds between shots.
     pub cooldown: f32,
     /// Muzzle speed in units/s, relative to the firing ship.
@@ -27,6 +29,7 @@ impl Default for WeaponSpec {
     fn default() -> Self {
         Self {
             damage: 5.0,
+            damage_type: DamageType::Kinetic,
             cooldown: 0.15,
             projectile_speed: 700.0,
             spread: 0.0,
@@ -73,6 +76,7 @@ impl WeaponState {
         Some(Shot {
             velocity: direction * spec.projectile_speed,
             damage: spec.damage,
+            damage_type: spec.damage_type,
             radius: spec.projectile_radius,
             lifetime: spec.projectile_lifetime,
         })
@@ -85,6 +89,7 @@ impl WeaponState {
 pub struct Shot {
     pub velocity: Vec2,
     pub damage: f32,
+    pub damage_type: DamageType,
     pub radius: f32,
     pub lifetime: f32,
 }
@@ -95,6 +100,7 @@ pub struct Projectile {
     pub pos: Vec2,
     pub vel: Vec2,
     pub damage: f32,
+    pub damage_type: DamageType,
     pub radius: f32,
     /// Seconds left before it despawns.
     pub ttl: f32,
@@ -107,6 +113,7 @@ impl Projectile {
             pos,
             vel: shot.velocity,
             damage: shot.damage,
+            damage_type: shot.damage_type,
             radius: shot.radius,
             ttl: shot.lifetime,
         }
@@ -216,6 +223,7 @@ mod tests {
         let shot = Shot {
             velocity: Vec2::X * 10.0,
             damage: 1.0,
+            damage_type: DamageType::Kinetic,
             radius: 1.0,
             lifetime: 0.5,
         };

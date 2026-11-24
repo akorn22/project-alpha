@@ -308,6 +308,16 @@ impl MountKind {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DamageType {
+    #[default]
+    Kinetic,
+    Thermal,
+    Explosive,
+    Ion,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WeaponDef {
@@ -317,6 +327,9 @@ pub struct WeaponDef {
     pub description: String,
     /// Damage per projectile.
     pub damage: f32,
+    /// Damage family used by armour/shield/module resolution.
+    #[serde(default)]
+    pub damage_type: DamageType,
     /// Seconds between shots.
     pub cooldown: f32,
     /// Projectile muzzle speed, relative to the firing ship.

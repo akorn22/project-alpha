@@ -11,11 +11,14 @@
 //! The visual is a vector triangle scaled to the hull length; hand-drawn sprites
 //! are planned (see docs/ART.md).
 
-use alpha_content::defs::{AiOrder, EngineControl, ModuleDef, ModuleKind, MountDef, ShipSpawn};
+use alpha_content::defs::{
+    AiOrder, DamageType as ContentDamageType, EngineControl, ModuleDef, ModuleKind, MountDef,
+    ShipSpawn,
+};
 use alpha_content::{ContentDb, ShipBuild};
 use alpha_sim::ai::AiParams;
 use alpha_sim::combat::{WeaponSpec, WeaponState};
-use alpha_sim::damage::{ArmorRegion, ShipHealth, Structure};
+use alpha_sim::damage::{ArmorRegion, DamageType, ShipHealth, Structure};
 use alpha_sim::flight::{ControlInput, FlightParams, ShipState, Thruster, ThrusterControl};
 use alpha_sim::math::lerp_angle;
 use bevy::prelude::*;
@@ -104,6 +107,37 @@ impl Health {
         self.structure = state.structure;
         self.armor = state.armor;
         result
+    }
+
+    /// Apply the effect of a module reaching zero health.
+    ///
+    /// Only armour has a runtime effect so far; shields/reactors/batteries are
+    /// added with their simulation milestones.
+    pub fn apply_disabled_module(&mut self, module: &ModuleDef) {
+        if let ModuleKind::Armor {
+            region: Some(region),
+            armor_bonus,
+            health_bonus,
+            ..
+        } = &module.effect
+        {
+            self.remove_armor_bonus(region, *armor_bonus, *health_bonus);
+        }
+    }
+
+    /// Remove the bonuses of a disabled armour plate. Current region health is
+    /// clamped to the new maximum.
+    fn remove_armor_bonus(&mut self, region_id: &str, armor_bonus: f32, health_bonus: f32) {
+        let Some(region) = self.armor.iter_mut().find(|region| region.id == region_id) else {
+            return;
+        };
+        region.armor = (region.armor - armor_bonus).max(0.0);
+        region.max_health = (region.max_health - health_bonus).max(0.0);
+        region.health = region.health.min(region.max_health);
+        if region.max_health <= 0.0 {
+            region.health = 0.0;
+            region.stripped = true;
+        }
     }
 }
 
@@ -269,12 +303,22 @@ impl ShipSystems {
 pub fn weapon_spec(def: &alpha_content::defs::WeaponDef) -> WeaponSpec {
     WeaponSpec {
         damage: def.damage,
+        damage_type: damage_type(def.damage_type),
         cooldown: def.cooldown,
         projectile_speed: def.projectile_speed,
         spread: def.spread,
         projectile_lifetime: def.projectile_lifetime,
         projectile_radius: def.projectile_radius,
         energy_cost: def.energy_cost,
+    }
+}
+
+fn damage_type(damage_type: ContentDamageType) -> DamageType {
+    match damage_type {
+        ContentDamageType::Kinetic => DamageType::Kinetic,
+        ContentDamageType::Thermal => DamageType::Thermal,
+        ContentDamageType::Explosive => DamageType::Explosive,
+        ContentDamageType::Ion => DamageType::Ion,
     }
 }
 
@@ -505,6 +549,43 @@ mod tests {
         assert_eq!(systems.nearest_module(Vec2::new(24.0, 3.0), 40.0), Some(0));
         assert_eq!(systems.nearest_module(Vec2::new(-20.0, 2.0), 40.0), Some(1));
         assert_eq!(systems.nearest_module(Vec2::new(0.0, 200.0), 40.0), None);
+    }
+
+    #[test]
+    fn disabling_an_armour_plate_removes_its_bonus() {
+        let mut health = Health {
+            structure: Structure::new(100.0),
+            armor: vec![ArmorRegion::new(
+                "core",
+                vec![
+                    Vec2::new(-10.0, -10.0),
+                    Vec2::new(10.0, -10.0),
+                    Vec2::new(10.0, 10.0),
+                    Vec2::new(-10.0, 10.0),
+                ],
+                8.0,
+                100.0,
+            )],
+        };
+        let module = ModuleDef {
+            id: ModuleId::new("test.module.plate").unwrap(),
+            name: "plate".into(),
+            description: String::new(),
+            size: MountSize::Small,
+            mass: 1.0,
+            health: 1.0,
+            tags: Vec::new(),
+            effect: ModuleKind::Armor {
+                region: Some("core".into()),
+                armor_bonus: 3.0,
+                health_bonus: 30.0,
+                structure_bonus: 0.0,
+            },
+        };
+        health.apply_disabled_module(&module);
+        assert_eq!(health.armor[0].armor, 5.0);
+        assert_eq!(health.armor[0].max_health, 70.0);
+        assert!(health.armor[0].health <= 70.0);
     }
 
     #[test]

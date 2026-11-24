@@ -216,6 +216,7 @@ scale everything, and `inertia_multiplier` is the per-hull feel knob.
     id: "mymod.weapon.repeater",
     name: "Repeater",
     damage: 8.0,
+    damage_type: thermal,        // kinetic | thermal | explosive | ion
     cooldown: 0.22,              // seconds between shots
     projectile_speed: 600.0,
     spread: 0.012,               // random cone half-angle, radians
@@ -246,8 +247,10 @@ hits damage the module nearest the impact; at zero health it becomes
 
 * weapon modules stop firing,
 * engine modules stop producing thrust (their thruster is disabled),
-* other modules are tracked for the HUD/future systems but currently have no
-  effect when destroyed (armour's hull bonus remains, for example).
+* armour modules lose their region bonuses; region health is clamped to the new
+  maximum,
+* shields/reactors/batteries will lose their effects when those systems are
+  simulated (the fields and hooks are reserved).
 
 An engine module:
 

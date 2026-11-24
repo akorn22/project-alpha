@@ -112,6 +112,23 @@ fn base_hulls_have_regional_armour_and_plating_reinforces_it() {
 }
 
 #[test]
+fn shipped_weapons_declare_their_damage_type() {
+    use alpha_content::defs::DamageType;
+
+    let report = load_mods(&mods_root());
+    let pulse = report
+        .db
+        .weapon(&"base.weapon.pulse_laser".parse().unwrap())
+        .expect("pulse laser exists");
+    let autocannon = report
+        .db
+        .weapon(&"base.weapon.autocannon".parse().unwrap())
+        .expect("autocannon exists");
+    assert_eq!(pulse.damage_type, DamageType::Thermal);
+    assert_eq!(autocannon.damage_type, DamageType::Kinetic);
+}
+
+#[test]
 fn base_ships_are_built_from_engines_and_inertia() {
     use alpha_content::defs::ModuleKind;
 

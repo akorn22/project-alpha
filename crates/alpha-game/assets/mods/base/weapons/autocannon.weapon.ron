@@ -4,6 +4,7 @@
     name: "Autocannon",
     description: "Slower shells, heavy punch. Punishes predictable flying.",
     damage: 20.0,
+    damage_type: kinetic,
     cooldown: 0.6,
     projectile_speed: 500.0,
     spread: 0.03,

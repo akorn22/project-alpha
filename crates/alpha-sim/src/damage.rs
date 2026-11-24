@@ -305,6 +305,18 @@ mod tests {
     }
 
     #[test]
+    fn damage_types_have_distinct_profiles() {
+        let kinetic = DamageType::Kinetic.profile();
+        let thermal = DamageType::Thermal.profile();
+        let explosive = DamageType::Explosive.profile();
+        let ion = DamageType::Ion.profile();
+        assert!(kinetic.armor_resistance > thermal.armor_resistance);
+        assert!(explosive.armor_damage > kinetic.armor_damage);
+        assert!(ion.shield_damage > kinetic.shield_damage);
+        assert!(ion.structure_damage < kinetic.structure_damage);
+    }
+
+    #[test]
     fn point_in_polygon_handles_edges_and_outside() {
         let polygon = region("test", 0.0, 10.0).polygon;
         assert!(polygon_contains(&polygon, Vec2::ZERO));

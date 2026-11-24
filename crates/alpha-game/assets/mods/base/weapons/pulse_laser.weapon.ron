@@ -4,6 +4,7 @@
     name: "Pulse Laser",
     description: "Cheap, reliable, light damage. The standard dogfight gun.",
     damage: 8.0,
+    damage_type: thermal,
     cooldown: 0.22,
     projectile_speed: 600.0,
     spread: 0.012,

@@ -7,7 +7,6 @@
 
 use alpha_sim::collision::segment_circle_entry;
 use alpha_sim::combat::Projectile;
-use alpha_sim::damage::DamageType;
 use alpha_sim::rng::Rng;
 use bevy::prelude::*;
 
@@ -154,8 +153,8 @@ fn step_bullets(
 
             let local_impact =
                 Vec2::from_angle(-body.state.heading).rotate(impact - body.state.pos);
-            let result =
-                health.resolve_hit(local_impact, bullet.projectile.damage, DamageType::Kinetic);
+            let damage_type = bullet.projectile.damage_type;
+            let result = health.resolve_hit(local_impact, bullet.projectile.damage, damage_type);
 
             // Only damage that reaches structure can hurt an internal system.
             if result.structure_damage > 0.0
@@ -164,8 +163,10 @@ fn step_bullets(
             {
                 let module_name = systems.modules[index].module.name.clone();
                 let mount = systems.modules[index].mount.clone();
-                let damage = result.structure_damage * DamageType::Kinetic.profile().module_damage;
+                let damage = result.structure_damage * damage_type.profile().module_damage;
+                let disabled_module = systems.modules[index].module.clone();
                 if systems.damage_module(index, damage) {
+                    health.apply_disabled_module(&disabled_module);
                     let module_pos =
                         body.state.pos + mount.offset.rotate(Vec2::from_angle(body.state.heading));
                     info!("module destroyed: {module_name}");
