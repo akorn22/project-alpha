@@ -188,7 +188,7 @@ fn check_combat(problems: &mut Vec<ContentError>, combat: &Sourced<CombatDef>) {
         ("max_hit_spin", combat.max_hit_spin),
         ("collision_damage_scale", combat.collision_damage_scale),
         ("collision_min_impulse", combat.collision_min_impulse),
-        ("shield_overload_time", combat.shield_overload_time),
+        ("shield_chargeup_time", combat.shield_chargeup_time),
         ("shield_disruption_time", combat.shield_disruption_time),
     ] {
         if !non_negative(value) {

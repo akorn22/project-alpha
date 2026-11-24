@@ -758,9 +758,9 @@ pub struct CombatDef {
     pub collision_min_impulse: f32,
     #[serde(default = "default_beam_pulse_interval")]
     pub beam_pulse_interval: f32,
-    /// Seconds a collapsed shield stays overloaded.
-    #[serde(default = "default_shield_overload_time")]
-    pub shield_overload_time: f32,
+    /// Seconds from switching a shield on until it absorbs hits.
+    #[serde(default = "default_shield_chargeup_time")]
+    pub shield_chargeup_time: f32,
     /// Number of systems disrupted when a shield collapses.
     #[serde(default = "default_shield_disruption_count")]
     pub shield_disruption_count: u32,
@@ -787,8 +787,8 @@ fn default_collision_min_impulse() -> f32 {
 fn default_beam_pulse_interval() -> f32 {
     0.1
 }
-fn default_shield_overload_time() -> f32 {
-    8.0
+fn default_shield_chargeup_time() -> f32 {
+    0.5
 }
 fn default_shield_disruption_count() -> u32 {
     2

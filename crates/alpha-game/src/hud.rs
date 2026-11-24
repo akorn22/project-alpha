@@ -303,8 +303,12 @@ fn update_hud(
                         "SHIELD {:.0} / {:.0} (+{:.1}/s)",
                         shield.current, shield.max, shield.regen
                     ),
-                    ShieldStatus::Overloaded => {
-                        format!("SHIELD DOWN - OVERLOAD {:.1}s", shield.overload_remaining)
+                    ShieldStatus::Overloaded => format!(
+                        "SHIELD DOWN - RECHARGING {:.0} / {:.0}",
+                        shield.current, shield.max
+                    ),
+                    ShieldStatus::ChargingUp => {
+                        format!("SHIELD CHARGING {:.1}s", shield.chargeup_remaining)
                     }
                     ShieldStatus::ManuallyDisabled => format!(
                         "SHIELD OFF - {:.0} / {:.0} (+{:.1}/s)",
@@ -389,6 +393,7 @@ fn update_hud(
         let tint = match health.shield.as_ref().map(|shield| shield.status) {
             Some(ShieldStatus::ManuallyDisabled) => Color::srgb(0.45, 0.45, 0.55),
             Some(ShieldStatus::Overloaded) => Color::srgb(0.9, 0.35, 0.35),
+            Some(ShieldStatus::ChargingUp) => Color::srgb(0.65, 0.8, 1.0),
             _ => Color::srgb(0.4, 0.62, 1.0),
         };
         if color.0 != tint {

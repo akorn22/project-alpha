@@ -885,7 +885,7 @@ ShieldState
   current, max
   regen
   recharge_delay
-  state: Up | Overloaded { timer } | ManuallyDisabled
+  state: Up | Overloaded | ManuallyDisabled | ChargingUp { timer }
   since_last_damage: f32
 ```
 
@@ -898,21 +898,25 @@ Damage flow, per hit:
    same hit's remaining damage. This prevents a heavy hit from being fully
    erased by a nearly empty shield. Impulse is applied regardless of shields
    (physical impacts still shove).
-3. On collapse the state becomes `Overloaded` with a cooldown (e.g. 8 s) and the
-   shield **disrupts** up to `disruption_count` (default 2) systems for
+3. On collapse the state becomes `Overloaded` and the shield **disrupts** up to `disruption_count` (default 2) systems for
    `disruption_time` (default 3 s). Candidates are enabled weapon, engine and
    utility modules (not shields, reactors, batteries or armour); selected with
    the ship's RNG without replacement. A disrupted module behaves as disabled
    for the duration but keeps its health.
-4. After the cooldown the shield is `Up` at 0 `current`; regen begins after
-   `recharge_delay` seconds with no shield damage.
+4. While `Overloaded` the shield absorbs nothing and cannot be switched on. It
+   recharges at its normal `regen` rate with no `recharge_delay`, paying
+   `regen_cost` under the brownout grants. When it is full it comes back `Up`
+   on its own, so the next collapse always needs a full pool drained.
 
 Manual disable (`X`):
 
 * While `ManuallyDisabled`, shields absorb nothing, stop upkeep, and regenerate
   at double rate with no `recharge_delay` and no energy cost for regen.
-* The player re-enables manually (`X`). Re-enabling below a minimum charge
-  fraction is allowed; there is no automatic re-enable.
+* The shield can be switched back on (`X`) at any charge. It then spends a
+  short charge-up (`shield_chargeup_time` in the combat rules, default 0.5 s)
+  in `ChargingUp`, absorbing nothing, before it is `Up`. There is no automatic
+  re-enable. Timing the switch is the skill: off to dodge a collapse, back on
+  before the next volley.
 * Disabling before an overload is the intended defence against disruption
   (disruption only triggers on collapse while `Up`).
 * The AI keeps shields on.
@@ -921,7 +925,8 @@ Shield energy: active shields draw upkeep, regeneration draws extra; both
 follow the brownout grants in section 6. If energy is unavailable, regen stops
 and `current` does not grow.
 
-Shield HUD: second bar with current/max, overload timer, disabled state and
+Shield HUD: second bar with current/max, overload refill, charge-up timer,
+disabled state and
 energy draw. A shield module at zero health sets shield max to 0 (section 1).
 
 ## 8. Refit screen changes

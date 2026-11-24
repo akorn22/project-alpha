@@ -26,7 +26,7 @@ use alpha_sim::energy::EnergyState;
 use alpha_sim::flight::{ControlInput, FlightParams, ShipState, Thruster, ThrusterControl};
 use alpha_sim::math::lerp_angle;
 use alpha_sim::rng::Rng;
-use alpha_sim::shield::{DEFAULT_OVERLOAD_TIME, ShieldState};
+use alpha_sim::shield::{DEFAULT_CHARGEUP_TIME, ShieldState};
 use bevy::prelude::*;
 
 use crate::state::AppState;
@@ -139,7 +139,6 @@ impl Health {
             recharge_delay: build.shield_recharge_delay,
             upkeep: build.shield_upkeep,
             regen_cost: build.shield_regen_cost,
-            overload_time: DEFAULT_OVERLOAD_TIME,
             ..Default::default()
         });
         Self(ShipHealth::with_shield(
@@ -756,9 +755,9 @@ pub fn spawn_ship(
     let energy = EnergyState::new(build.battery_capacity, build.reactor_output, powered);
     let mut health = Health::from_build(&build);
     if let Some(shield) = &mut health.shield {
-        shield.overload_time = db
+        shield.chargeup_time = db
             .combat()
-            .map_or(DEFAULT_OVERLOAD_TIME, |combat| combat.shield_overload_time);
+            .map_or(DEFAULT_CHARGEUP_TIME, |combat| combat.shield_chargeup_time);
     }
     debug!(
         ship = %build.name,
