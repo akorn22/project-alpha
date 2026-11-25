@@ -617,6 +617,8 @@ fn spawn_side_panel(parent: &mut ChildSpawnerCommands) {
                     flex_direction: FlexDirection::Column,
                     row_gap: px(8.0),
                     overflow: Overflow::scroll_y(),
+                    // Room for the cards' outlines, which the scroll clip would cut.
+                    padding: UiRect::all(px(1.0)),
                     ..default()
                 },
                 ScrollArea,
@@ -659,6 +661,7 @@ fn card(
         .spawn((
             Node {
                 width: percent(100.0),
+                flex_shrink: 0.0,
                 flex_direction: FlexDirection::Column,
                 padding: UiRect::all(px(9.0)),
                 row_gap: px(4.0),
@@ -1700,6 +1703,7 @@ fn spawn_drawer_table(
                 min_height: px(0.0),
                 flex_direction: FlexDirection::Column,
                 overflow: Overflow::scroll_y(),
+                padding: UiRect::all(px(1.0)),
                 row_gap: px(1.0),
                 ..default()
             },
