@@ -158,12 +158,21 @@ scenario, so choosing another scenario rebuilds it from that scenario's data.
 the matching slot, leaving position, heading, faction and AI order to the
 scenario. Retry keeps the refit; changing scenario discards it.
 
+All UI is laid out for a 720 px tall window; `ui_scale.rs` sets Bevy's
+`UiScale` from the window height (never below 1), so menus, refit and the combat
+HUD keep their proportions at larger sizes. Code that converts between UI and
+window or world coordinates must account for `UiScale`.
+
 The refit screen is mouse-driven. `hangar::scene` draws the selected hull and
 its mount sockets in world space, with the regular 2D camera repurposed for
-zoom and pan; `hangar::ui` draws the fleet list, statistics and component picker
-as floating UI nodes above it. Sockets are picked with `bevy_picking`
-(`PointerClick`/`PointerOver` observers), and the picker lists only modules that
-fit the clicked socket. Armour mounts have no socket: in the armour layer each
+zoom and pan, and frames the ship to 60% of the window height; `hangar::ui`
+draws the fleet list, statistics cards, the component drawer docked on the
+right, the bottom action bar and the fire groups dialog as UI nodes above it.
+The statistics compare against the scenario default loadout and show a change
+only where a value differs. Sockets are picked with `bevy_picking`
+(`PointerClick`/`PointerOver` observers, the latter driving the hover tooltip),
+keep a minimum on-screen size so large hulls stay clickable, and the drawer
+lists only modules that fit the clicked socket, the equipped one first. Armour mounts have no socket: in the armour layer each
 armour region is an invisible mesh carrying the `Slot` of the mount that plates
 it, picked through `MeshPickingPlugin` (restricted to entities with `Pickable`
 and the camera marked `MeshPickingCamera`). A click that ends a pan drag is

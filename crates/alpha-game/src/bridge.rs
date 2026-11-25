@@ -12,6 +12,7 @@
 //!   drag in logical window coordinates.
 //! * `alpha/screenshot` — capture the game window natively after the queued
 //!   input, saving a PNG and returning its path.
+//! * `alpha/quit` — exit the game cleanly.
 //!
 //! Inputs are applied over the next few frames by a normal Bevy system, which
 //! keeps the ordered press/release semantics that `bevy_picking` expects. The
@@ -54,7 +55,8 @@ impl Plugin for DevBridgePlugin {
                     .with_method_main("alpha/ui", ui_handler)
                     .with_method_main("alpha/key", key_handler)
                     .with_method_main("alpha/mouse", mouse_handler)
-                    .with_method_main("alpha/screenshot", screenshot_handler),
+                    .with_method_main("alpha/screenshot", screenshot_handler)
+                    .with_method_main("alpha/quit", quit_handler),
                 RemoteHttpPlugin::default().with_port(port),
             ));
 
@@ -250,6 +252,15 @@ fn ui_handler(
         }));
     }
     Ok(Value::Array(nodes))
+}
+
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "BRP handlers must return BrpResult"
+)]
+fn quit_handler(In(_): In<Option<Value>>, mut exit: MessageWriter<AppExit>) -> BrpResult {
+    exit.write(AppExit::Success);
+    Ok(json!({ "quitting": true }))
 }
 
 fn key_handler(In(params): In<Option<Value>>, mut queue: ResMut<DevBridgeQueue>) -> BrpResult {

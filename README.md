@@ -52,21 +52,28 @@ Without Nix you need Rust 1.99.1 (see `rust-toolchain.toml`) and Bevy's
 In the **fleet refit** screen (between scenario select and combat), the scenario
 fixes each hull; you change the modules fitted to the player ship and every AI
 wingman. The selected ship is shown in the background and can be panned by
-dragging and zoomed with the mouse wheel. Click a ship in the fleet list, click a
-mount socket on the ship (or, in the ARMOUR layer, an armour region), then pick
-a component and equip or remove it.
+dragging and zoomed with the mouse wheel; the whole screen scales with the
+window. Click a ship in the fleet list, click a mount socket on the ship (or, in
+the ARMOUR layer, an armour region), then pick a component in the drawer that
+opens on the right. The statistics cards show how each value changed against
+the scenario default. The bottom bar holds BACK, the layer filter, the resets,
+FIRE GROUPS and FINISH.
 
 | Refit input | Action |
 |---|---|
 | drag the background | pan the ship display |
 | mouse wheel | zoom the ship display |
+| hover mount socket | show the mount and what is fitted (empty mounts are dashed) |
 | click fleet row | select that ship |
-| click mount socket | open its component picker |
-| click armour region (ARMOUR layer) | open the plating picker for that region |
-| picker list | choose a component to compare with the equipped one |
-| `EQUIP` / `REMOVE` | apply the chosen component / empty the socket |
-| `Esc` | close the picker, or return to scenario select |
-| `L` | finish refit |
+| click mount socket | open its component drawer |
+| click armour region (ARMOUR layer) | open the plating drawer for that region |
+| drawer list | choose a component to compare with the equipped one |
+| double-click, `Enter` or `EQUIP` | equip the chosen component |
+| `REMOVE` | empty the socket |
+| `SHOW ALL DETAILS` | show the full comparison table |
+| `FIRE GROUPS` | assign weapons to groups 1-5 and set each group's autofire and priority |
+| `Esc` | close the dialog or drawer, or return to scenario select |
+| `L` or `FINISH` | finish refit |
 
 In the tactical view: **left-click** an enemy to focus it, **right-click** to
 set a rally point, `H` hold, `G` engage nearest, `Y` retreat, `Tab`/`Esc` close.

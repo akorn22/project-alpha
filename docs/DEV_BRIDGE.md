@@ -35,6 +35,7 @@ python3 tools/alpha_bridge.py key Enter
 python3 tools/alpha_bridge.py ui "Pale Wing"
 python3 tools/alpha_bridge.py click 68 168
 python3 tools/alpha_bridge.py shot /tmp/alpha.png
+python3 tools/alpha_bridge.py quit
 ```
 
 `shot` waits until the PNG exists and prints its path. Raw requests work too:
@@ -114,6 +115,12 @@ use `tools/alpha_bridge.py shot`.
 
 Screenshots require the game window to be present/rendered. A minimized or fully
 occluded window can produce a black capture; keep it visible but unfocused.
+
+### `alpha/quit`
+
+Exit the game cleanly (writes `AppExit::Success`). The game may close before the
+response arrives; `tools/alpha_bridge.py quit` tolerates that and returns once the
+bridge stops answering.
 
 ## Input timing
 
