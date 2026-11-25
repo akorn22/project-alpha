@@ -215,7 +215,18 @@ def main() -> None:
         usage()
         raise SystemExit(2)
 
-    result = handler(sys.argv[2:])
+    try:
+        result = handler(sys.argv[2:])
+    except ConnectionRefusedError:
+        raise SystemExit(
+            f"no dev bridge at {URL}: is the game running with --features dev-bridge?"
+        ) from None
+    except urllib.error.URLError as error:
+        if isinstance(error.reason, ConnectionRefusedError):
+            raise SystemExit(
+                f"no dev bridge at {URL}: is the game running with --features dev-bridge?"
+            ) from None
+        raise
     if isinstance(result, str):
         print(result)
     else:

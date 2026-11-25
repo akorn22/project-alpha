@@ -1678,7 +1678,7 @@ fn spawn_selection_overlay(
                 &changes,
                 details_open,
             );
-            spawn_drawer_footer(drawer, selection);
+            spawn_drawer_footer(drawer, selection, details_open);
         });
 }
 
@@ -1745,30 +1745,6 @@ fn spawn_drawer_table(
                 spawn_compare_row(table, row);
             }
 
-            table
-                .spawn((
-                    Node {
-                        margin: UiRect::top(px(8.0)),
-                        padding: UiRect::axes(px(8.0), px(5.0)),
-                        align_self: AlignSelf::FlexStart,
-                        ..default()
-                    },
-                    BackgroundColor(button_background(false, false)),
-                    Outline::new(px(1.0), px(0.0), button_outline(false, false)),
-                    ButtonVisual { primary: false },
-                    DetailsToggle,
-                ))
-                .with_children(|button| {
-                    button.spawn(label(
-                        if details_open {
-                            "HIDE DETAILS"
-                        } else {
-                            "SHOW ALL DETAILS"
-                        },
-                        10.0,
-                        Color::srgb(0.62, 0.72, 0.82),
-                    ));
-                });
             if details_open {
                 for row in attributes.iter().filter(|row| !row.section) {
                     spawn_compare_row(table, row);
@@ -1812,7 +1788,11 @@ fn spawn_drawer_header(parent: &mut ChildSpawnerCommands, mount: &MountDef) {
 }
 
 /// EQUIP (or EQUIPPED when nothing would change), REMOVE and a hint.
-fn spawn_drawer_footer(parent: &mut ChildSpawnerCommands, selection: &SlotSelection) {
+fn spawn_drawer_footer(
+    parent: &mut ChildSpawnerCommands,
+    selection: &SlotSelection,
+    details_open: bool,
+) {
     parent
         .spawn(Node {
             width: percent(100.0),
@@ -1836,8 +1816,30 @@ fn spawn_drawer_footer(parent: &mut ChildSpawnerCommands, selection: &SlotSelect
                 flex_grow: 1.0,
                 ..default()
             });
-            footer.spawn(label("double-click or Enter to equip", 9.5, DIM));
+            footer
+                .spawn((
+                    Node {
+                        padding: UiRect::axes(px(8.0), px(5.0)),
+                        ..default()
+                    },
+                    BackgroundColor(button_background(false, false)),
+                    Outline::new(px(1.0), px(0.0), button_outline(false, false)),
+                    ButtonVisual { primary: false },
+                    DetailsToggle,
+                ))
+                .with_children(|button| {
+                    button.spawn(label(
+                        if details_open {
+                            "FEWER DETAILS"
+                        } else {
+                            "ALL DETAILS"
+                        },
+                        10.0,
+                        Color::srgb(0.62, 0.72, 0.82),
+                    ));
+                });
         });
+    parent.spawn(label("double-click or Enter to equip", 9.5, DIM));
 }
 
 const DRAWER_WIDTH: f32 = 440.0;
@@ -1889,6 +1891,7 @@ fn spawn_module_option(
         .spawn((
             Node {
                 width: percent(100.0),
+                flex_shrink: 0.0,
                 padding: UiRect::axes(px(8.0), px(6.0)),
                 flex_direction: FlexDirection::Row,
                 align_items: AlignItems::Center,
@@ -1919,15 +1922,17 @@ fn spawn_module_option(
         });
 }
 
-const COLUMN_LABEL: f32 = 140.0;
-const COLUMN_VALUE: f32 = 92.0;
-const COLUMN_CHANGE: f32 = 70.0;
+/// Value columns fit a signed value with a unit, such as "+2.00 rad/s";
+/// the attribute column takes the remaining width.
+const COLUMN_VALUE: f32 = 88.0;
+const COLUMN_LABEL: f32 = 0.0;
 
 fn spawn_compare_header(parent: &mut ChildSpawnerCommands) {
     parent
         .spawn(Node {
             width: percent(100.0),
             height: px(18.0),
+            flex_shrink: 0.0,
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Center,
             column_gap: px(6.0),
@@ -1962,15 +1967,11 @@ fn spawn_compare_header(parent: &mut ChildSpawnerCommands) {
             spawn_cell(
                 row,
                 "CHANGE",
-                COLUMN_CHANGE,
+                COLUMN_VALUE,
                 9.0,
                 Color::srgb(0.5, 0.62, 0.72),
                 true,
             );
-            row.spawn(Node {
-                flex_grow: 1.0,
-                ..default()
-            });
         });
 }
 
@@ -1981,6 +1982,7 @@ fn spawn_compare_row(parent: &mut ChildSpawnerCommands, row: &CompareRow) {
                 Node {
                     width: percent(100.0),
                     height: px(22.0),
+                    flex_shrink: 0.0,
                     margin: UiRect::top(px(5.0)),
                     padding: UiRect::horizontal(px(3.0)),
                     align_items: AlignItems::Center,
@@ -1997,7 +1999,8 @@ fn spawn_compare_row(parent: &mut ChildSpawnerCommands, row: &CompareRow) {
     parent
         .spawn(Node {
             width: percent(100.0),
-            height: px(19.0),
+            min_height: px(16.0),
+            flex_shrink: 0.0,
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Center,
             column_gap: px(6.0),
@@ -2042,14 +2045,11 @@ fn spawn_compare_row(parent: &mut ChildSpawnerCommands, row: &CompareRow) {
                     )
                 },
             );
-            spawn_cell(line, &delta, COLUMN_CHANGE, 11.0, color, true);
-            line.spawn(Node {
-                flex_grow: 1.0,
-                ..default()
-            });
+            spawn_cell(line, &delta, COLUMN_VALUE, 11.0, color, true);
         });
 }
 
+/// A `width` of 0 makes the cell fill the rest of the row.
 fn spawn_cell(
     parent: &mut ChildSpawnerCommands,
     text: &str,
@@ -2060,9 +2060,18 @@ fn spawn_cell(
 ) {
     parent.spawn((
         label(text.to_owned(), size, color),
-        Node {
-            width: px(width),
-            ..default()
+        if width > 0.0 {
+            Node {
+                width: px(width),
+                flex_shrink: 0.0,
+                ..default()
+            }
+        } else {
+            Node {
+                flex_grow: 1.0,
+                min_width: px(0.0),
+                ..default()
+            }
         },
         TextLayout::justify(if right { Justify::Right } else { Justify::Left }),
     ));

@@ -70,7 +70,7 @@ FIRE GROUPS and FINISH.
 | drawer list | choose a component to compare with the equipped one |
 | double-click, `Enter` or `EQUIP` | equip the chosen component |
 | `REMOVE` | empty the socket |
-| `SHOW ALL DETAILS` | show the full comparison table |
+| `ALL DETAILS` | show the full comparison table |
 | `FIRE GROUPS` | assign weapons to groups 1-5 and set each group's autofire and priority |
 | `Esc` | close the dialog or drawer, or return to scenario select |
 | `L` or `FINISH` | finish refit |
