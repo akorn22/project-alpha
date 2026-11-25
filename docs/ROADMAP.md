@@ -90,8 +90,9 @@ Shipped:
   mounts, then cards for hull and armour, flight, weapons (per fire group),
   power and shield. A value shows its change against the scenario default only
   when it differs.
-* A fire groups dialog assigns weapons to groups 1-5 and sets each group's
-  autofire and target priority.
+* A fire groups panel docked on the right: weapon sockets take their group's
+  colour, clicking one moves it to the next group (1-5), and each group card
+  sets its autofire and target priority.
 * The whole UI scales with the window height (designed at 720 px).
 * A bottom action bar with BACK, the layer filter, per-ship and whole-fleet
   reset, FIRE GROUPS and FINISH. Reset asks for confirmation; retry keeps the

@@ -167,7 +167,10 @@ The refit screen is mouse-driven. `hangar::scene` draws the selected hull and
 its mount sockets in world space, with the regular 2D camera repurposed for
 zoom and pan, and frames the ship to 60% of the window height; `hangar::ui`
 draws the fleet list, statistics cards, the component drawer docked on the
-right, the bottom action bar and the fire groups dialog as UI nodes above it.
+right, the bottom action bar and the fire groups panel as UI nodes above it.
+While the fire groups panel is open, `HangarUi::shown_layer` limits the ship
+display to weapons and a socket click cycles that weapon's group instead of
+opening the drawer.
 The statistics compare against the scenario default loadout and show a change
 only where a value differs. Sockets are picked with `bevy_picking`
 (`PointerClick`/`PointerOver` observers, the latter driving the hover tooltip),

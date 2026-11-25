@@ -12,7 +12,7 @@
 
 use alpha_content::defs::{
     AutofirePriority, DamageProfileDef, DamageType, EngineControl, ModuleDef, ModuleKind, MountDef,
-    MountFitting, ProjectileKind, ShipDef, WeaponDef,
+    MountFitting, ProjectileKind, WeaponDef,
 };
 use alpha_content::id::ModuleId;
 use alpha_content::{ContentDb, ShipBuild};
@@ -26,7 +26,7 @@ use super::refit::{
 use super::scene::{CLICK_SLOP, HangarView, Slot};
 use crate::content::GameContent;
 use crate::menu::SelectedScenario;
-use crate::ship::priority_label;
+use crate::ship::{group_color, priority_label};
 use crate::state::{AppState, Paused};
 
 pub(super) struct HangarUiPlugin;
@@ -73,6 +73,15 @@ pub(super) enum RefitLayer {
 }
 
 impl HangarUi {
+    /// The layer the ship display shows: weapons only while fire groups are open.
+    pub(super) fn shown_layer(&self) -> RefitLayer {
+        if self.groups_open {
+            RefitLayer::Weapons
+        } else {
+            self.layer
+        }
+    }
+
     /// The mount whose component drawer is open, if any.
     pub(super) fn editing_mount(&self) -> Option<usize> {
         self.selection.as_ref().map(|selection| selection.mount)
@@ -121,7 +130,7 @@ pub(super) struct HangarUi {
     confirmation: Option<ResetScope>,
     /// Scope whose confirmation dialog is currently spawned.
     confirmation_spawned: Option<ResetScope>,
-    groups_open: bool,
+    pub(super) groups_open: bool,
     groups_dirty: bool,
     stats_key: Option<StatsKey>,
     /// The drawer's full comparison table is expanded.
@@ -172,12 +181,6 @@ struct ConfirmationOverlay;
 
 #[derive(Component)]
 struct FireGroupsOverlay;
-
-#[derive(Component)]
-struct GroupCell {
-    mount: String,
-    group: u8,
-}
 
 #[derive(Component)]
 struct GroupAutofire {
@@ -875,24 +878,7 @@ fn spawn_stat_cards(
             if weapons.is_empty() {
                 continue;
             }
-            let mut names: Vec<(String, usize)> = Vec::new();
-            for weapon in &weapons {
-                match names.iter_mut().find(|(name, _)| *name == weapon.name) {
-                    Some((_, count)) => *count += 1,
-                    None => names.push((weapon.name.clone(), 1)),
-                }
-            }
-            let list = names
-                .iter()
-                .map(|(name, count)| {
-                    if *count > 1 {
-                        format!("{count}x {name}")
-                    } else {
-                        name.clone()
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
+            let list = counted_list(weapons.iter().map(|weapon| weapon.name.clone()));
             let mut details = vec![if refit.group_autofire(db, group) {
                 format!(
                     "auto | {}",
@@ -1289,6 +1275,9 @@ fn sync_groups_overlay(
     spawn_groups_overlay(&mut commands, content.db(), &refit);
 }
 
+/// The fire groups panel, docked where the component drawer opens. Weapons
+/// change group by clicking their sockets on the ship.
+#[allow(clippy::too_many_lines)]
 fn spawn_groups_overlay(commands: &mut Commands, db: &ContentDb, refit: &FleetRefit) {
     let Some(ship) = refit.selected_ship() else {
         return;
@@ -1296,289 +1285,209 @@ fn spawn_groups_overlay(commands: &mut Commands, db: &ContentDb, refit: &FleetRe
     let Some(hull) = db.ship(&ship.spawn.ship) else {
         return;
     };
+    let mut groups: [Vec<String>; 5] = Default::default();
+    for mount in &hull.mounts {
+        let Some(module) = loadout_module(&ship.spawn, &mount.id).and_then(|id| db.module(id))
+        else {
+            continue;
+        };
+        if matches!(module.effect, ModuleKind::Weapon { .. }) {
+            groups[usize::from(effective_group(db, ship, mount) - 1)].push(module.name.clone());
+        }
+    }
 
     commands
         .spawn((
             Name::new("fire groups"),
             Node {
                 position_type: PositionType::Absolute,
-                left: px(0.0),
-                top: px(0.0),
-                width: percent(100.0),
-                height: percent(100.0),
-                padding: UiRect::all(px(22.0)),
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
+                right: px(16.0),
+                top: px(16.0),
+                bottom: px(ACTION_BAR_HEIGHT + 28.0),
+                width: px(DRAWER_WIDTH),
+                padding: UiRect::all(px(12.0)),
+                flex_direction: FlexDirection::Column,
+                row_gap: px(8.0),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.004, 0.008, 0.016, 0.62)),
+            BackgroundColor(Color::srgba(0.03, 0.05, 0.082, 0.96)),
+            Outline::new(px(1.0), px(0.0), Color::srgba(0.28, 0.48, 0.68, 0.7)),
             GlobalZIndex(10),
             FireGroupsOverlay,
             DespawnOnExit(AppState::Hangar),
         ))
-        .with_children(|overlay| {
-            overlay
-                .spawn((
-                    Node {
-                        width: px(700.0),
-                        max_width: percent(96.0),
-                        padding: UiRect::all(px(16.0)),
-                        flex_direction: FlexDirection::Column,
-                        row_gap: px(8.0),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(0.035, 0.055, 0.085, 0.98)),
-                    Outline::new(px(1.0), px(0.0), Color::srgba(0.28, 0.48, 0.68, 0.7)),
-                ))
-                .with_children(|dialog| {
-                    dialog.spawn(title("FIRE GROUPS"));
-                    dialog.spawn((label(
-                        format!("{}  -  {}", ship.name, hull.name),
-                        10.5,
-                        Color::srgb(0.55, 0.7, 0.84),
-                    ),));
-                    spawn_group_grid(dialog, db, refit, ship, hull);
-                    dialog
-                        .spawn(Node {
-                            width: percent(100.0),
-                            flex_direction: FlexDirection::Row,
-                            justify_content: JustifyContent::FlexEnd,
-                            margin: UiRect::top(px(4.0)),
-                            ..default()
-                        })
-                        .with_children(|row| {
-                            spawn_action(row, "CLOSE", HangarAction::CloseGroups, false);
-                        });
-                });
-        });
-}
-
-const GROUP_LABEL_WIDTH: f32 = 270.0;
-const GROUP_CELL_WIDTH: f32 = 70.0;
-
-fn spawn_group_grid(
-    parent: &mut ChildSpawnerCommands,
-    db: &ContentDb,
-    refit: &FleetRefit,
-    ship: &RefitShip,
-    hull: &ShipDef,
-) {
-    parent
-        .spawn(Node {
-            width: percent(100.0),
-            flex_direction: FlexDirection::Column,
-            row_gap: px(3.0),
-            ..default()
-        })
-        .with_children(|grid| {
-            // Column headers.
-            grid.spawn(Node {
-                width: percent(100.0),
-                height: px(22.0),
-                flex_direction: FlexDirection::Row,
-                align_items: AlignItems::Center,
-                column_gap: px(4.0),
-                ..default()
-            })
-            .with_children(|row| {
-                row.spawn(Node {
-                    width: px(GROUP_LABEL_WIDTH),
-                    ..default()
-                });
-                for group in 1..=5 {
-                    row.spawn((
-                        Node {
-                            width: px(GROUP_CELL_WIDTH),
-                            justify_content: JustifyContent::Center,
-                            ..default()
-                        },
-                        label(group.to_string(), 10.0, Color::srgb(0.55, 0.82, 1.0)),
-                    ));
-                }
-            });
-
-            let mut used_groups = 0_u8;
-            for mount in &hull.mounts {
-                let Some(fitting) = ship
-                    .spawn
-                    .loadout
-                    .iter()
-                    .find(|fitting| fitting.mount == mount.id)
-                else {
-                    continue;
-                };
-                let Some(module) = db.module(&fitting.module) else {
-                    continue;
-                };
-                if !matches!(module.effect, ModuleKind::Weapon { .. }) {
-                    continue;
-                }
-                let selected_group = effective_group(db, ship, mount);
-                used_groups |= 1 << (selected_group - 1);
-                grid.spawn(Node {
+        .with_children(|panel| {
+            panel
+                .spawn(Node {
                     width: percent(100.0),
-                    height: px(27.0),
                     flex_direction: FlexDirection::Row,
-                    align_items: AlignItems::Center,
-                    column_gap: px(4.0),
+                    align_items: AlignItems::FlexStart,
                     ..default()
                 })
-                .with_children(|row| {
-                    row.spawn((
-                        Node {
-                            width: px(GROUP_LABEL_WIDTH),
+                .with_children(|header| {
+                    header
+                        .spawn(Node {
+                            flex_grow: 1.0,
+                            flex_direction: FlexDirection::Column,
+                            row_gap: px(2.0),
                             ..default()
-                        },
-                        label(
-                            format!("{}  ({})", module.name, mount.mount_type.label()),
-                            10.5,
-                            Color::srgb(0.78, 0.86, 0.94),
-                        ),
-                    ));
-                    for group in 1..=5 {
-                        spawn_group_cell(
-                            row,
-                            &mount.id,
-                            group,
-                            selected_group == group,
-                            GROUP_CELL_WIDTH,
-                        );
+                        })
+                        .with_children(|titles| {
+                            titles.spawn(label("Fire groups", 18.0, VALUE));
+                            titles.spawn(label(
+                                format!("{}  |  {}", ship.name, hull.name),
+                                10.5,
+                                DIM,
+                            ));
+                        });
+                    spawn_action(header, "CLOSE", HangarAction::CloseGroups, false);
+                });
+            panel.spawn(label(
+                "Click a weapon on the ship to move it to the next group.",
+                10.5,
+                Color::srgb(0.62, 0.74, 0.86),
+            ));
+            panel.spawn(divider());
+
+            panel
+                .spawn((
+                    Node {
+                        width: percent(100.0),
+                        flex_grow: 1.0,
+                        min_height: px(0.0),
+                        flex_direction: FlexDirection::Column,
+                        row_gap: px(8.0),
+                        overflow: Overflow::scroll_y(),
+                        padding: UiRect::all(px(1.0)),
+                        ..default()
+                    },
+                    ScrollArea,
+                    ScrollPosition::default(),
+                ))
+                .with_children(|list| {
+                    if groups.iter().all(Vec::is_empty) {
+                        list.spawn(label("No weapons fitted.", 11.0, DIM));
+                    }
+                    for (group, names) in (1..=5_u8).zip(&groups) {
+                        if !names.is_empty() {
+                            spawn_group_card(list, db, refit, ship, group, names);
+                        }
                     }
                 });
-            }
 
-            spawn_group_setting_row(grid, "AUTOFIRE", db, refit, ship, used_groups, true);
-            spawn_group_setting_row(grid, "PRIORITY", db, refit, ship, used_groups, false);
-            grid.spawn((
-                Node {
-                    margin: UiRect::top(px(6.0)),
-                    ..default()
-                },
-                label(
-                    "Autofire groups fire on their own, at their priority (also when switched to autofire in combat). Click to change.\n\
-                     TARGET: your selected target, else the nearest enemy.  NEAR: the nearest enemy.\n\
-                     PD: incoming rockets only.  PD>T: incoming rockets, then your target.",
-                    9.0,
-                    Color::srgb(0.55, 0.66, 0.78),
-                ),
+            panel.spawn(label(
+                "Autofire groups fire on their own at their priority, also when \
+                 switched to autofire in combat.\n\
+                 TARGET: your selected target, else the nearest enemy.\n\
+                 NEAR: the nearest enemy.  PD: incoming rockets only.\n\
+                 PD>T: incoming rockets, then your target.",
+                9.5,
+                DIM,
             ));
         });
 }
 
-fn spawn_group_cell(
+/// One fire group: its colour, weapons, and autofire and priority buttons.
+fn spawn_group_card(
     parent: &mut ChildSpawnerCommands,
-    mount: &str,
+    db: &ContentDb,
+    refit: &FleetRefit,
+    ship: &RefitShip,
     group: u8,
-    checked: bool,
-    width: f32,
+    names: &[String],
+) {
+    let autofire = refit.group_autofire(db, group);
+    parent
+        .spawn((
+            Node {
+                width: percent(100.0),
+                flex_shrink: 0.0,
+                flex_direction: FlexDirection::Column,
+                padding: UiRect::all(px(9.0)),
+                row_gap: px(6.0),
+                border: UiRect::left(px(3.0)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.05, 0.085, 0.13, 0.85)),
+            BorderColor::all(group_color(group)),
+        ))
+        .with_children(|card| {
+            card.spawn(Node {
+                width: percent(100.0),
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Center,
+                column_gap: px(6.0),
+                ..default()
+            })
+            .with_children(|row| {
+                row.spawn((
+                    label(format!("GROUP {group}"), 11.0, group_color(group)),
+                    Node {
+                        flex_grow: 1.0,
+                        ..default()
+                    },
+                ));
+                spawn_group_button(
+                    row,
+                    if autofire { "AUTOFIRE" } else { "MANUAL" },
+                    autofire,
+                    GroupAutofire { group },
+                );
+                spawn_group_button(
+                    row,
+                    priority_label(effective_priority(db, ship, group)),
+                    false,
+                    GroupPriority { group },
+                );
+            });
+            card.spawn(label(counted_list(names.iter().cloned()), 11.0, VALUE));
+        });
+}
+
+fn spawn_group_button(
+    parent: &mut ChildSpawnerCommands,
+    text: &str,
+    primary: bool,
+    marker: impl Bundle,
 ) {
     parent
         .spawn((
             Node {
-                width: px(width),
-                height: px(22.0),
-                align_items: AlignItems::Center,
+                width: px(76.0),
+                padding: UiRect::vertical(px(5.0)),
                 justify_content: JustifyContent::Center,
                 ..default()
             },
-            BackgroundColor(button_background(checked, false)),
-            Outline::new(px(1.0), px(0.0), button_outline(checked, false)),
-            ButtonVisual { primary: checked },
-            GroupCell {
-                mount: mount.to_owned(),
-                group,
-            },
+            BackgroundColor(button_background(primary, false)),
+            Outline::new(px(1.0), px(0.0), button_outline(primary, false)),
+            ButtonVisual { primary },
+            marker,
         ))
-        .with_children(|cell| {
-            cell.spawn(label(
-                if checked { "X" } else { "" },
-                11.0,
-                Color::srgb(0.9, 0.97, 1.0),
-            ));
+        .with_children(|button| {
+            button.spawn(label(text, 9.5, Color::srgb(0.82, 0.9, 1.0)));
         });
 }
 
-fn spawn_group_setting_row(
-    parent: &mut ChildSpawnerCommands,
-    label_text: &str,
-    db: &ContentDb,
-    refit: &FleetRefit,
-    ship: &RefitShip,
-    used_groups: u8,
-    autofire: bool,
-) {
-    parent
-        .spawn(Node {
-            width: percent(100.0),
-            height: px(26.0),
-            flex_direction: FlexDirection::Row,
-            align_items: AlignItems::Center,
-            column_gap: px(4.0),
-            margin: UiRect::top(px(3.0)),
-            ..default()
-        })
-        .with_children(|row| {
-            row.spawn((
-                Node {
-                    width: px(GROUP_LABEL_WIDTH),
-                    ..default()
-                },
-                label(label_text, 9.0, Color::srgb(0.45, 0.58, 0.7)),
-            ));
-            for group in 1..=5 {
-                let on = refit.group_autofire(db, group);
-                let priority = effective_priority(db, ship, group);
-                let primary = autofire && on;
-                // Settings of empty groups do nothing.
-                if used_groups & (1 << (group - 1)) == 0 {
-                    row.spawn(Node {
-                        width: px(GROUP_CELL_WIDTH),
-                        ..default()
-                    });
-                    continue;
-                }
-                let node = Node {
-                    width: px(GROUP_CELL_WIDTH),
-                    height: px(22.0),
-                    align_items: AlignItems::Center,
-                    justify_content: JustifyContent::Center,
-                    ..default()
-                };
-                let background = button_background(primary, false);
-                let outline = Outline::new(px(1.0), px(0.0), button_outline(primary, false));
-                if autofire {
-                    row.spawn((
-                        node,
-                        BackgroundColor(background),
-                        outline,
-                        ButtonVisual { primary },
-                        GroupAutofire { group },
-                    ))
-                    .with_children(|cell| {
-                        cell.spawn(label(
-                            if on { "ON" } else { "OFF" },
-                            8.5,
-                            Color::srgb(0.82, 0.9, 1.0),
-                        ));
-                    });
-                } else {
-                    row.spawn((
-                        node,
-                        BackgroundColor(background),
-                        outline,
-                        ButtonVisual { primary },
-                        GroupPriority { group },
-                    ))
-                    .with_children(|cell| {
-                        cell.spawn(label(
-                            priority_label(priority),
-                            8.5,
-                            Color::srgb(0.82, 0.9, 1.0),
-                        ));
-                    });
-                }
+/// "2x Pulse Laser, Ion Disruptor": names in first-seen order, repeats counted.
+fn counted_list(names: impl IntoIterator<Item = String>) -> String {
+    let mut counted: Vec<(String, usize)> = Vec::new();
+    for name in names {
+        match counted.iter_mut().find(|(seen, _)| *seen == name) {
+            Some((_, count)) => *count += 1,
+            None => counted.push((name, 1)),
+        }
+    }
+    counted
+        .iter()
+        .map(|(name, count)| {
+            if *count > 1 {
+                format!("{count}x {name}")
+            } else {
+                name.clone()
             }
-        });
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Attribute rows shown in the drawer before "show all details", by label.
@@ -2167,11 +2076,7 @@ fn on_hangar_click(
     actions: Query<&HangarAction>,
     selection_actions: Query<&SelectionAction>,
     confirm_actions: Query<&ConfirmAction>,
-    (group_cells, group_autofire, group_priorities): (
-        Query<&GroupCell>,
-        Query<&GroupAutofire>,
-        Query<&GroupPriority>,
-    ),
+    (group_autofire, group_priorities): (Query<&GroupAutofire>, Query<&GroupPriority>),
     layer_buttons: Query<&LayerButton>,
     fleet_rows: Query<&FleetRow>,
     module_options: Query<&ModuleOption>,
@@ -2192,6 +2097,7 @@ fn on_hangar_click(
                 Some(ResetScope::Fleet) => refit.reset_all(),
                 None => {}
             }
+            ui.groups_dirty = true;
             ui.selection = None;
         }
         ui.confirmation = None;
@@ -2200,12 +2106,7 @@ fn on_hangar_click(
 
     if let Ok(button) = layer_buttons.get(target) {
         ui.layer = button.0;
-        return;
-    }
-
-    if let Ok(cell) = group_cells.get(target) {
-        refit.set_group(&cell.mount, cell.group);
-        ui.groups_dirty = true;
+        ui.groups_open = false;
         return;
     }
 
@@ -2256,6 +2157,7 @@ fn on_hangar_click(
         refit.selected = row.index;
         refit.selected_mount = 0;
         ui.selection = None;
+        ui.groups_dirty = true;
         return;
     }
 
@@ -2289,6 +2191,20 @@ fn on_hangar_click(
         && view.drag_travel <= CLICK_SLOP
         && let Some(content) = content
     {
+        if ui.groups_open {
+            let db = content.db();
+            let next_group = refit.ships.get(slot.ship).and_then(|ship| {
+                let mount = db.ship(&ship.spawn.ship)?.mounts.get(slot.mount)?;
+                let module = loadout_module(&ship.spawn, &mount.id).and_then(|id| db.module(id))?;
+                matches!(module.effect, ModuleKind::Weapon { .. })
+                    .then(|| (mount.id.clone(), effective_group(db, ship, mount) % 5 + 1))
+            });
+            if let Some((mount, group)) = next_group {
+                refit.set_group(&mount, group);
+                ui.groups_dirty = true;
+            }
+            return;
+        }
         let selection = {
             let Some(ship) = refit.ships.get(slot.ship) else {
                 return;
@@ -2579,7 +2495,7 @@ fn update_panels(
     let hull = ship.and_then(|ship| db.ship(&ship.spawn.ship));
 
     if let Ok(mut node) = side.single_mut() {
-        let display = if ui.selection.is_some() {
+        let display = if ui.selection.is_some() || ui.groups_open {
             Display::None
         } else {
             Display::Flex
@@ -3172,7 +3088,13 @@ fn comparison_rows(
             ("Hull", |stats| Some(stats.hull), 0, "", true),
             ("Mass", |stats| Some(stats.mass), 1, "t", false),
             ("Shield", |stats| Some(stats.shield), 0, "", true),
-            ("Acceleration", |stats| Some(stats.accel()), 1, "u/s/s", true),
+            (
+                "Acceleration",
+                |stats| Some(stats.accel()),
+                1,
+                "u/s/s",
+                true,
+            ),
             (
                 "Top speed",
                 |stats| Some(finite_or_zero(stats.top_speed())),

@@ -592,6 +592,7 @@ fn on_slot_out(
 }
 
 fn update_slot_visuals(
+    content: Option<Res<GameContent>>,
     refit: Res<FleetRefit>,
     view: Res<HangarView>,
     ui_scale: Res<UiScale>,
@@ -608,6 +609,33 @@ fn update_slot_visuals(
     >,
     mut borders: Query<(&SlotBorder, &mut Sprite), Without<SlotBody>>,
 ) {
+    // Fire group of each mount of the selected ship, shown while groups are open.
+    let groups: Vec<Option<u8>> = content
+        .as_deref()
+        .filter(|_| ui.groups_open)
+        .and_then(|content| {
+            let db = content.db();
+            let ship = refit.selected_ship()?;
+            let hull = db.ship(&ship.spawn.ship)?;
+            Some(
+                hull.mounts
+                    .iter()
+                    .map(|mount| {
+                        let module = loadout_module(&ship.spawn, &mount.id)
+                            .and_then(|id| db.module(id))
+                            .map(|module| &module.def);
+                        socket_group(db, ship, mount, module)
+                    })
+                    .collect(),
+            )
+        })
+        .unwrap_or_default();
+    let group_of = |ship: usize, mount: usize| {
+        (ship == refit.selected)
+            .then(|| groups.get(mount).copied().flatten())
+            .flatten()
+    };
+
     for (body, mut sprite, mut visibility, mut pickable, mut transform) in &mut bodies {
         let grow = (MIN_SOCKET_PIXELS * ui_scale.0 * view.scale
             / body.extents.min_element().max(0.01))
@@ -619,7 +647,7 @@ fn update_slot_visuals(
         let hovered = refit.selected == body.ship && ui.hovered_slot == Some(body.mount);
         // Armour is fitted by clicking its region, so armour mounts have no
         // socket.
-        let on_layer = body.kind != MountKind::Armor && ui.layer.matches(body.kind);
+        let on_layer = body.kind != MountKind::Armor && ui.shown_layer().matches(body.kind);
         *visibility = if on_layer {
             Visibility::Inherited
         } else {
@@ -632,14 +660,16 @@ fn update_slot_visuals(
         };
         // Armour mounts are hovered through their region in the armour layer.
         let hoverable = if body.kind == MountKind::Armor {
-            ui.layer == RefitLayer::Armour
+            ui.shown_layer() == RefitLayer::Armour
         } else {
             on_layer
         };
         if !hoverable && hovered {
             ui.hovered_slot = None;
         }
-        sprite.color = if body.filled {
+        sprite.color = if let Some(group) = group_of(body.ship, body.mount) {
+            scale_color(group_color(group), if hovered { 0.55 } else { 0.35 })
+        } else if body.filled {
             scale_color(
                 body.base,
                 if selected {
@@ -662,7 +692,9 @@ fn update_slot_visuals(
     for (border, mut sprite) in &mut borders {
         let selected = refit.selected == border.ship && ui.editing_mount() == Some(border.mount);
         let hovered = refit.selected == border.ship && ui.hovered_slot == Some(border.mount);
-        sprite.color = if selected {
+        sprite.color = if let Some(group) = group_of(border.ship, border.mount) {
+            scale_color(group_color(group), if hovered { 1.2 } else { 1.0 })
+        } else if selected {
             Color::srgb(0.95, 0.98, 1.0)
         } else if hovered {
             scale_color(border.base, 1.0)
@@ -687,7 +719,7 @@ fn update_region_slots(
         &mut Pickable,
     )>,
 ) {
-    let active = ui.layer == RefitLayer::Armour;
+    let active = ui.shown_layer() == RefitLayer::Armour;
     for (region, material, mut visibility, mut pickable) in &mut regions {
         let current = refit.selected == region.ship;
         let fill = if current && ui.editing_mount() == Some(region.mount) {
@@ -747,7 +779,7 @@ fn draw_scene(
         );
     }
 
-    if matches!(ui.layer, RefitLayer::All | RefitLayer::Armour) {
+    if matches!(ui.shown_layer(), RefitLayer::All | RefitLayer::Armour) {
         let build = content.db().build_ship(&ship.spawn).ok();
         draw_armor_regions(
             hull,
@@ -757,16 +789,16 @@ fn draw_scene(
             &mut gizmos,
         );
     }
-    if matches!(ui.layer, RefitLayer::All | RefitLayer::Weapons)
+    if matches!(ui.shown_layer(), RefitLayer::All | RefitLayer::Weapons)
         && let Some(mount) = ui.editing_mount().and_then(|index| hull.mounts.get(index))
         && mount.kind == MountKind::Weapon
     {
         draw_weapon_arc(hull, mount, &rotate_point, &mut gizmos);
     }
-    if matches!(ui.layer, RefitLayer::All | RefitLayer::Engines) {
+    if matches!(ui.shown_layer(), RefitLayer::All | RefitLayer::Engines) {
         draw_engine_vectors(hull, &rotate_point, &mut gizmos);
     }
-    if matches!(ui.layer, RefitLayer::All | RefitLayer::Weapons) {
+    if matches!(ui.shown_layer(), RefitLayer::All | RefitLayer::Weapons) {
         draw_group_badges(content.db(), ship, hull, &rotate_point, &mut gizmos);
     }
 }
