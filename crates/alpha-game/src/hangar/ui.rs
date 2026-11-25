@@ -1387,6 +1387,7 @@ fn spawn_group_grid(
                 }
             });
 
+            let mut used_groups = 0_u8;
             for mount in &hull.mounts {
                 let Some(fitting) = ship
                     .spawn
@@ -1402,7 +1403,8 @@ fn spawn_group_grid(
                 if !matches!(module.effect, ModuleKind::Weapon { .. }) {
                     continue;
                 }
-                let selected_group = fitting.group.unwrap_or(1);
+                let selected_group = effective_group(db, ship, mount);
+                used_groups |= 1 << (selected_group - 1);
                 grid.spawn(Node {
                     width: percent(100.0),
                     height: px(27.0),
@@ -1435,8 +1437,21 @@ fn spawn_group_grid(
                 });
             }
 
-            spawn_group_setting_row(grid, "AUTOFIRE", db, refit, ship, true);
-            spawn_group_setting_row(grid, "PRIORITY", db, refit, ship, false);
+            spawn_group_setting_row(grid, "AUTOFIRE", db, refit, ship, used_groups, true);
+            spawn_group_setting_row(grid, "PRIORITY", db, refit, ship, used_groups, false);
+            grid.spawn((
+                Node {
+                    margin: UiRect::top(px(6.0)),
+                    ..default()
+                },
+                label(
+                    "Autofire groups fire on their own, at their priority (also when switched to autofire in combat). Click to change.\n\
+                     TARGET: your selected target, else the nearest enemy.  NEAR: the nearest enemy.\n\
+                     PD: incoming rockets only.  PD>T: incoming rockets, then your target.",
+                    9.0,
+                    Color::srgb(0.55, 0.66, 0.78),
+                ),
+            ));
         });
 }
 
@@ -1479,6 +1494,7 @@ fn spawn_group_setting_row(
     db: &ContentDb,
     refit: &FleetRefit,
     ship: &RefitShip,
+    used_groups: u8,
     autofire: bool,
 ) {
     parent
@@ -1503,6 +1519,14 @@ fn spawn_group_setting_row(
                 let on = refit.group_autofire(db, group);
                 let priority = effective_priority(db, ship, group);
                 let primary = autofire && on;
+                // Settings of empty groups do nothing.
+                if used_groups & (1 << (group - 1)) == 0 {
+                    row.spawn(Node {
+                        width: px(GROUP_CELL_WIDTH),
+                        ..default()
+                    });
+                    continue;
+                }
                 let node = Node {
                     width: px(GROUP_CELL_WIDTH),
                     height: px(22.0),
@@ -1537,7 +1561,7 @@ fn spawn_group_setting_row(
                     ))
                     .with_children(|cell| {
                         cell.spawn(label(
-                            format!("{} >", priority_label(priority)),
+                            priority_label(priority),
                             8.5,
                             Color::srgb(0.82, 0.9, 1.0),
                         ));

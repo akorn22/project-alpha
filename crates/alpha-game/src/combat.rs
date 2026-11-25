@@ -315,7 +315,8 @@ fn fire_control(
                 continue;
             }
             let target = match priority {
-                alpha_content::defs::AutofirePriority::Target => selected
+                alpha_content::defs::AutofirePriority::Target
+                | alpha_content::defs::AutofirePriority::PointDefenceThenTarget => selected
                     .entity
                     .and_then(|selected_entity| {
                         contacts
@@ -327,8 +328,7 @@ fn fire_control(
                     })
                     .or_else(nearest_hostile),
                 alpha_content::defs::AutofirePriority::Nearest => nearest_hostile(),
-                alpha_content::defs::AutofirePriority::PointDefenceThenTarget
-                | alpha_content::defs::AutofirePriority::PointDefence => None,
+                alpha_content::defs::AutofirePriority::PointDefence => None,
             };
             if let Some((target_entity, position, velocity, _)) = target
                 && line_is_clear(entity, *team, body.state.pos, position, &ships)
@@ -1231,7 +1231,13 @@ mod outcome_tests {
                 },
                 Team::Player,
                 ShipSystems {
-                    autofire_groups: 1,
+                    autofire_groups: 0b11,
+                    group_priorities: {
+                        let mut priorities = [alpha_content::defs::AutofirePriority::Target; 5];
+                        priorities[1] =
+                            alpha_content::defs::AutofirePriority::PointDefenceThenTarget;
+                        priorities
+                    },
                     ..ShipSystems::default()
                 },
                 SelectedTarget {
@@ -1246,6 +1252,11 @@ mod outcome_tests {
             request.autofire_targets[0].map(|target| target.entity),
             Some(enemy),
             "autofire should aim at the selected enemy"
+        );
+        assert_eq!(
+            request.autofire_targets[1].map(|target| target.entity),
+            Some(enemy),
+            "point defence then target should aim at the selected enemy when no rocket is near"
         );
     }
 
