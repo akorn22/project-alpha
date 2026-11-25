@@ -75,22 +75,28 @@ Shipped:
 * A **fleet refit screen** between scenario select and combat. The scenario
   fixes every player-side hull; the player edits the modules fitted to the
   player ship and every AI wingman.
-* Fleet list with one entry per ship: hull name on the first line, individual
-  ship name on the second, and reserved space for later status indicators.
+* Fleet list with one entry per ship: the ship's own name first, hull and class
+  below, and a MODIFIED tag once its loadout differs from the scenario.
 * The selected ship sits in the background as a world-space display that can be
-  panned and zoomed. Mount sockets are clickable, colour-coded by kind, and show
-  a fitted silhouette or an outline when empty; sockets are intentionally
-  unnamed.
-* Clicking a socket opens a component picker: every module that fits the socket,
-  plus a side-by-side comparison of the selected and currently equipped module
-  with unit-aware deltas and projected ship stats.
-* The right-hand panel is the ship overview: a reserved lore/information section
-  at the top and live stats (hull, mass, shield, reactor, battery, energy draw,
-  acceleration, top speed, turn rate, DPS, systems, fitted mounts) compared with
-  the scenario default.
-* Per-ship and whole-fleet reset; retry keeps the refit, a different scenario
-  builds a fresh one from its defaults. `cargo test` covers the refit data and
-  the spawn override.
+  panned and zoomed, framed to 60% of the window height. Mount sockets are
+  clickable and colour-coded by kind, keep a minimum on-screen size, show a
+  fitted silhouette or a dashed outline when empty, and name the mount and its
+  module in a hover tooltip.
+* Clicking a socket opens a component drawer docked on the right, with the ship
+  still in view: every module that fits (the equipped one first), key stats
+  against the equipped module, the effect on the ship, and the full comparison
+  behind ALL DETAILS. Double-click or Enter equips.
+* The right-hand panel is the ship overview: name, hull, description and fitted
+  mounts, then cards for hull and armour, flight, weapons (per fire group),
+  power and shield. A value shows its change against the scenario default only
+  when it differs.
+* A fire groups dialog assigns weapons to groups 1-5 and sets each group's
+  autofire and target priority.
+* The whole UI scales with the window height (designed at 720 px).
+* A bottom action bar with BACK, the layer filter, per-ship and whole-fleet
+  reset, FIRE GROUPS and FINISH. Reset asks for confirmation; retry keeps the
+  refit, a different scenario builds a fresh one from its defaults. `cargo test`
+  covers the refit data and the spawn override.
 
 Deferred deliberately (see
 [DECISIONS.md](DECISIONS.md#0023--fleet-refit-screen-first-module-effects-later)):

@@ -1043,12 +1043,19 @@ fn update_socket_tooltip(
         return;
     };
     let db = content.db();
-    let hovered = ui.hovered_slot.and_then(|index| {
-        let ship = refit.selected_ship()?;
-        let mount = db.ship(&ship.spawn.ship)?.mounts.get(index)?;
-        let cursor = window.single().ok()?.cursor_position()?;
-        Some((ship, mount, cursor))
-    });
+    let hovered =
+        ui.hovered_slot.and_then(|index| {
+            // The open drawer already describes its own socket.
+            if ui.selection.as_ref().is_some_and(|selection| {
+                selection.ship == refit.selected && selection.mount == index
+            }) {
+                return None;
+            }
+            let ship = refit.selected_ship()?;
+            let mount = db.ship(&ship.spawn.ship)?.mounts.get(index)?;
+            let cursor = window.single().ok()?.cursor_position()?;
+            Some((ship, mount, cursor))
+        });
     let Some((ship, mount, cursor)) = hovered else {
         if node.display != Display::None {
             node.display = Display::None;
@@ -1860,7 +1867,7 @@ fn spawn_option_list(
         .spawn((
             Node {
                 width: percent(100.0),
-                max_height: percent(42.0),
+                max_height: percent(30.0),
                 flex_shrink: 0.0,
                 flex_direction: FlexDirection::Column,
                 overflow: Overflow::scroll_y(),
@@ -2864,7 +2871,7 @@ fn comparison_rows(
                     "Thrust",
                     |weapon, _| weapon_projectile_fuel(weapon).map(|fuel| fuel.accel),
                     1,
-                    "u/s2",
+                    "u/s/s",
                     true,
                 ),
                 (
@@ -3165,7 +3172,7 @@ fn comparison_rows(
             ("Hull", |stats| Some(stats.hull), 0, "", true),
             ("Mass", |stats| Some(stats.mass), 1, "t", false),
             ("Shield", |stats| Some(stats.shield), 0, "", true),
-            ("Acceleration", |stats| Some(stats.accel()), 1, "u/s2", true),
+            ("Acceleration", |stats| Some(stats.accel()), 1, "u/s/s", true),
             (
                 "Top speed",
                 |stats| Some(finite_or_zero(stats.top_speed())),
