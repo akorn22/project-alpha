@@ -1014,7 +1014,7 @@ pub fn spawn_ship(
         team,
         FireRequest::default(),
         SelectedTarget::default(),
-        Transform::from_xyz(state.pos.x, state.pos.y, 1.0)
+        Transform::from_xyz(state.pos.x, state.pos.y, crate::style::z::SHIP)
             .with_rotation(Quat::from_rotation_z(state.heading)),
         Mesh2d(mesh),
         MeshMaterial2d(materials.add(tint)),
@@ -1042,7 +1042,11 @@ pub fn spawn_ship(
 pub fn interpolate_ships(fixed: Res<Time<Fixed>>, mut ships: Query<(&ShipBody, &mut Transform)>) {
     let alpha = fixed.overstep_fraction();
     for (body, mut transform) in &mut ships {
-        transform.translation = body.prev.pos.lerp(body.state.pos, alpha).extend(1.0);
+        transform.translation = body
+            .prev
+            .pos
+            .lerp(body.state.pos, alpha)
+            .extend(crate::style::z::SHIP);
         transform.rotation =
             Quat::from_rotation_z(lerp_angle(body.prev.heading, body.state.heading, alpha));
     }

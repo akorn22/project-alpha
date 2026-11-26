@@ -13,20 +13,14 @@ use bevy::prelude::*;
 use std::collections::BTreeMap;
 
 use crate::content::CombatRules;
+use crate::fx::FxEvent;
 use crate::ship::{Health, PlayerShip, ShipBody, ShipEnergy, ShipSystems, apply_internal_damage};
 use crate::state::AppState;
-use crate::visuals::{self, FxRng};
-
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn burst_count(closing: f32) -> usize {
-    // Visual-only count; closing is a positive speed.
-    ((closing / 25.0) as usize).clamp(4, 18)
-}
 
 #[allow(clippy::type_complexity, clippy::too_many_lines)]
 pub fn ship_collisions(
     mut commands: Commands,
-    mut fx: ResMut<FxRng>,
+    mut fx: MessageWriter<FxEvent>,
     rules: Option<Res<CombatRules>>,
     mut sets: ParamSet<(
         Query<(Entity, &ShipBody, &Health)>,
@@ -121,13 +115,10 @@ pub fn ship_collisions(
                 .entry(*b)
                 .and_modify(|entry| entry.0 += amount)
                 .or_insert((amount, *point));
-            visuals::spawn_burst(
-                &mut commands,
-                &mut fx.0,
-                *point,
-                Color::srgb(1.0, 0.8, 0.45),
-                burst_count(response.closing_speed),
-            );
+            fx.write(FxEvent::Collision {
+                point: *point,
+                closing: response.closing_speed,
+            });
         }
     }
 
@@ -173,6 +164,10 @@ pub fn ship_collisions(
         }
 
         if destroyed {
+            fx.write(FxEvent::Destroyed {
+                position: body.state.pos,
+                radius: body.radius(),
+            });
             commands.entity(entity).despawn();
             if player.is_some() {
                 next.set(AppState::Dead);
@@ -212,7 +207,7 @@ mod tests {
     fn overlapping_ships_are_separated_and_damaged() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
-            .init_resource::<FxRng>()
+            .add_message::<FxEvent>()
             .init_resource::<NextState<AppState>>()
             .add_systems(Update, ship_collisions);
 
@@ -248,7 +243,7 @@ mod tests {
     fn a_glancing_collision_spins_both_ships_within_the_cap() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
-            .init_resource::<FxRng>()
+            .add_message::<FxEvent>()
             .init_resource::<NextState<AppState>>()
             .add_systems(Update, ship_collisions);
 
@@ -273,7 +268,7 @@ mod tests {
     fn head_on_damage(mass: f32, closing: f32) -> f32 {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
-            .init_resource::<FxRng>()
+            .add_message::<FxEvent>()
             .init_resource::<NextState<AppState>>()
             .add_systems(Update, ship_collisions);
         let (mut a_body, a_health, a_systems) =

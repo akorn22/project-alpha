@@ -2,7 +2,6 @@
 //! engine blocks and exhaust particles, short-lived debris, and the range and
 //! arc of the selected weapons. All vector art, no textures yet.
 
-use alpha_sim::rng::Rng;
 use bevy::math::{Isometry2d, Rot2};
 use bevy::prelude::*;
 
@@ -10,8 +9,10 @@ use crate::arena::Arena;
 use crate::camera::CameraZoom;
 use crate::fleet::Tactical;
 use crate::flight::PilotInput;
+use crate::fx::{FxAssets, FxRng, Particle, spawn_particle};
 use crate::ship::{PlayerShip, SelectedTarget, ShipBody, ShipSystems, Team, group_color};
 use crate::state::{AppState, playing};
+use crate::style::glow;
 
 const STARFIELD_SIZE: f32 = 2800.0;
 const STAR_COUNT: usize = 220;
@@ -20,13 +21,11 @@ pub struct VisualsPlugin;
 
 impl Plugin for VisualsPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<FxRng>()
-            .add_systems(OnEnter(AppState::Combat), spawn_starfield)
+        app.add_systems(OnEnter(AppState::Combat), spawn_starfield)
             .add_systems(
                 Update,
                 (
                     scroll_stars,
-                    update_particles,
                     draw_arena,
                     draw_reticle,
                     draw_player_marker,
@@ -37,17 +36,6 @@ impl Plugin for VisualsPlugin {
                     .run_if(in_state(AppState::Combat)),
             )
             .add_systems(Update, draw_engine_fx.run_if(playing));
-    }
-}
-
-/// Visual-only randomness. Kept separate from the simulation RNG so effects
-/// never change weapon spread or AI decisions.
-#[derive(Resource)]
-pub(crate) struct FxRng(pub(crate) Rng);
-
-impl Default for FxRng {
-    fn default() -> Self {
-        Self(Rng::new(0xF1EE_5EED))
     }
 }
 
@@ -73,7 +61,7 @@ fn spawn_starfield(mut commands: Commands, mut rng: ResMut<FxRng>) {
                 ),
                 parallax: rng.0.range(0.15, 0.85),
             },
-            Transform::from_xyz(0.0, 0.0, -10.0),
+            Transform::from_xyz(0.0, 0.0, crate::style::z::STARS),
             Sprite::from_color(color, Vec2::splat(size)),
             DespawnOnExit(AppState::Combat),
         ));
@@ -95,41 +83,7 @@ fn scroll_stars(
 
     for (star, mut transform) in &mut stars {
         let relative = (star.base - camera * (1.0 - star.parallax)).rem_euclid(size) - half;
-        transform.translation = (camera + relative).extend(-10.0);
-    }
-}
-
-#[derive(Component, Debug)]
-pub struct Particle {
-    velocity: Vec2,
-    ttl: f32,
-    max_ttl: f32,
-    color: Color,
-}
-
-/// Spawn a burst of debris. Called on hits and deaths.
-pub fn spawn_burst(
-    commands: &mut Commands,
-    rng: &mut Rng,
-    position: Vec2,
-    color: Color,
-    count: usize,
-) {
-    for _ in 0..count {
-        let ttl = rng.range(0.12, 0.4);
-        let direction = Vec2::from_angle(rng.range(0.0, std::f32::consts::TAU));
-        commands.spawn((
-            Name::new("debris"),
-            Particle {
-                velocity: direction * rng.range(40.0, 260.0),
-                ttl,
-                max_ttl: ttl,
-                color,
-            },
-            Transform::from_xyz(position.x, position.y, 3.0),
-            Sprite::from_color(color, Vec2::splat(rng.range(1.5, 4.0))),
-            DespawnOnExit(AppState::Combat),
-        ));
+        transform.translation = (camera + relative).extend(crate::style::z::STARS);
     }
 }
 
@@ -140,6 +94,7 @@ fn draw_engine_fx(
     mut commands: Commands,
     time: Res<Time<Real>>,
     mut fx: ResMut<FxRng>,
+    assets: Res<FxAssets>,
     ships: Query<(&Transform, &ShipBody, &ShipSystems, &Team)>,
     mut gizmos: Gizmos,
 ) {
@@ -210,38 +165,19 @@ fn draw_engine_fx(
                 + tangent * fx.0.range(-28.0, 28.0)
                 + body.state.vel * 0.2;
             let ttl = fx.0.range(0.10, 0.24);
-            let color = base.with_alpha(0.9);
-            commands.spawn((
-                Name::new("engine exhaust"),
+            spawn_particle(
+                &mut commands,
+                &assets,
+                plume_center,
                 Particle {
                     velocity,
                     ttl,
                     max_ttl: ttl,
-                    color,
+                    color: glow(base, 1.8),
+                    size: fx.0.range(2.5, 6.0),
                 },
-                Transform::from_xyz(plume_center.x, plume_center.y, 3.0),
-                Sprite::from_color(color, Vec2::splat(fx.0.range(0.8, 2.2))),
-                DespawnOnExit(AppState::Combat),
-            ));
+            );
         }
-    }
-}
-
-fn update_particles(
-    mut commands: Commands,
-    time: Res<Time>,
-    mut particles: Query<(Entity, &mut Particle, &mut Transform, &mut Sprite)>,
-) {
-    let dt = time.delta_secs();
-    for (entity, mut particle, mut transform, mut sprite) in &mut particles {
-        particle.ttl -= dt;
-        if particle.ttl <= 0.0 {
-            commands.entity(entity).despawn();
-            continue;
-        }
-        transform.translation += (particle.velocity * dt).extend(0.0);
-        let alpha = (particle.ttl / particle.max_ttl).clamp(0.0, 1.0);
-        sprite.color = particle.color.with_alpha(alpha);
     }
 }
 
@@ -296,8 +232,8 @@ fn draw_tactical_contacts(
     let pixels = camera_scale(&camera);
     for (body, team) in &ships {
         let color = match team {
-            Team::Player => Color::srgba(0.4, 0.85, 1.0, 0.8),
-            Team::Hostile => Color::srgba(1.0, 0.4, 0.3, 0.8),
+            Team::Player => crate::style::ACCENT.with_alpha(0.8),
+            Team::Hostile => crate::style::DANGER.with_alpha(0.8),
         };
         let (ring, cross) = if tactical.active {
             (64.0, 18.0)
@@ -424,7 +360,7 @@ fn draw_reticle(
     let Some(cursor) = pilot.cursor else {
         return;
     };
-    let color = Color::srgba(0.55, 0.95, 1.0, 0.75);
+    let color = crate::style::ACCENT.with_alpha(0.75);
     gizmos.circle_2d(cursor, 9.0, color);
     gizmos.cross_2d(cursor, 6.0, color);
 }

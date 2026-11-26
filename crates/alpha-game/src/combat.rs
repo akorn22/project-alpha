@@ -16,12 +16,12 @@ use bevy::prelude::*;
 
 use crate::arena::{Arena, Encounter};
 use crate::content::CombatRules;
+use crate::fx::FxEvent;
 use crate::ship::{
     AutofireTarget, FireRequest, Health, PlayerShip, SelectedTarget, ShipBody, ShipEnergy,
     ShipSystems, Team, apply_internal_damage,
 };
 use crate::state::{AppState, playing};
-use crate::visuals::{self, FxRng};
 
 pub struct CombatPlugin;
 
@@ -545,7 +545,7 @@ fn fire_weapons(
                             target: None,
                             seeker_failed: false,
                         },
-                        Transform::from_xyz(muzzle.x, muzzle.y, 2.0),
+                        Transform::from_xyz(muzzle.x, muzzle.y, crate::style::z::PROJECTILE),
                         Sprite::from_color(
                             team.bullet_color(),
                             Vec2::splat(shot.projectile.radius * 2.0),
@@ -930,7 +930,7 @@ fn step_bullets(
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn apply_impacts(
     mut commands: Commands,
-    mut fx: ResMut<FxRng>,
+    mut fx: MessageWriter<FxEvent>,
     mut next: ResMut<NextState<AppState>>,
     mut impacts: MessageReader<ProjectileImpact>,
     rules: Option<Res<CombatRules>>,
@@ -993,13 +993,9 @@ fn apply_impacts(
                     .offset
                     .rotate(Vec2::from_angle(body.state.heading));
             info!("module disabled: {}", module.module.name);
-            visuals::spawn_burst(
-                &mut commands,
-                &mut fx.0,
-                module_pos,
-                Color::srgb(1.0, 0.55, 0.2),
-                10,
-            );
+            fx.write(FxEvent::ModuleLost {
+                position: module_pos,
+            });
         }
         let mut destroyed = result.destroyed;
         if internal.unabsorbed > 0.0 && !destroyed {
@@ -1014,24 +1010,23 @@ fn apply_impacts(
                 let name = systems.modules[index].module.name.clone();
                 info!(module = %name, "shield breach knocked out a system");
             }
-            visuals::spawn_burst(
-                &mut commands,
-                &mut fx.0,
-                impact.point,
-                Color::srgb(0.5, 0.75, 1.0),
-                14,
-            );
+            fx.write(FxEvent::Breach {
+                point: impact.point,
+            });
         } else if !result.ignored {
-            let color = if result.shield_damage > 0.0 {
-                Color::srgb(0.45, 0.7, 1.0)
-            } else if result.newly_stripped {
-                Color::srgb(1.0, 0.45, 0.2)
-            } else {
-                Color::srgb(1.0, 0.7, 0.3)
-            };
-            visuals::spawn_burst(&mut commands, &mut fx.0, impact.point, color, 4);
+            fx.write(FxEvent::Hit {
+                point: impact.point,
+                damage: impact.damage,
+                damage_type: impact.damage_type,
+                shield: result.shield_damage > 0.0,
+                stripped: result.newly_stripped,
+            });
         }
         if destroyed {
+            fx.write(FxEvent::Destroyed {
+                position: body.state.pos,
+                radius: body.radius(),
+            });
             commands.entity(impact.target).despawn();
             if player.is_some() {
                 next.set(AppState::Dead);

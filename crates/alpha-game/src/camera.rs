@@ -5,6 +5,7 @@
 //! frame, using the interpolated player transform.
 
 use alpha_sim::math::{damp, damp_vec2};
+use bevy::camera::Hdr;
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::picking::mesh_picking::MeshPickingCamera;
 use bevy::prelude::*;
@@ -83,6 +84,10 @@ fn spawn_camera(mut commands: Commands) {
             ..OrthographicProjection::default_2d()
         }),
         Transform::from_xyz(0.0, 0.0, 0.0),
+        // Emissive colours above 1.0 bloom; the quality setting can turn the
+        // bloom off again.
+        Hdr,
+        crate::fx::camera_bloom(),
         // Lets the refit screen pick armour regions as meshes.
         MeshPickingCamera,
     ));

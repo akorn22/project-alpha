@@ -28,11 +28,13 @@ mod combat;
 mod content;
 mod fleet;
 mod flight;
+mod fx;
 mod hangar;
 mod hud;
 mod menu;
 mod ship;
 mod state;
+mod style;
 mod ui_scale;
 mod visuals;
 
@@ -59,7 +61,7 @@ fn main() -> AppExit {
                 ..default()
             }),
     )
-    .insert_resource(ClearColor(Color::srgb(0.012, 0.016, 0.032)))
+    .insert_resource(ClearColor(style::BACKGROUND))
     .init_state::<AppState>()
     .init_resource::<Paused>()
     .add_plugins((
@@ -74,6 +76,7 @@ fn main() -> AppExit {
         hud::HudPlugin,
         menu::MenuPlugin,
         visuals::VisualsPlugin,
+        fx::FxPlugin,
         state::StatePlugin,
         ui_scale::UiScalePlugin,
     ));
