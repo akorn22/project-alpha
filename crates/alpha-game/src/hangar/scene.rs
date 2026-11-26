@@ -176,11 +176,13 @@ fn setup_scene(
         .id();
     commands.entity(root).with_children(|parent| {
         // A transparent, screen-sized pick target: dragging or scrolling over
-        // empty space pans and zooms. It is behind everything else.
+        // empty space pans and zooms. It is behind everything else, but well
+        // inside the camera's depth range: on the far plane, frustum culling
+        // can drop it, and an unseen sprite is not pickable.
         parent.spawn((
             Name::new("hangar backdrop"),
             Sprite::from_color(Color::NONE, Vec2::splat(20_000.0)),
-            Transform::from_xyz(0.0, 0.0, -1000.0),
+            Transform::from_xyz(0.0, 0.0, -500.0),
             Pickable::default(),
         ));
     });
