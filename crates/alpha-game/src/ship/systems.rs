@@ -17,6 +17,16 @@ pub struct ShipSystems {
     pub repair_target: Option<usize>,
 }
 
+/// What a ship's working ECM does to hostile missiles near it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Jamming {
+    pub radius: f32,
+    /// Share of the missile's turn rate taken away.
+    pub penalty: f32,
+    /// Chance per second that a missile loses its lock.
+    pub lock_break: f32,
+}
+
 /// Weapon multipliers of a ship's fire-control modules; all 1.0 without any.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FireControl {
@@ -210,17 +220,26 @@ impl ShipSystems {
             .product()
     }
 
-    /// Radius and turn-rate cut of the strongest working ECM suite, if any.
-    pub fn jamming(&self) -> Option<(f32, f32)> {
+    /// The strongest working ECM suite's effect on each number, if any.
+    pub fn jamming(&self) -> Option<Jamming> {
         self.active_utilities()
             .filter_map(|effect| match effect {
                 UtilityEffect::EcmSuite {
                     radius,
                     turn_penalty,
-                } => Some((radius, turn_penalty)),
+                    lock_break,
+                } => Some(Jamming {
+                    radius,
+                    penalty: turn_penalty,
+                    lock_break,
+                }),
                 _ => None,
             })
-            .reduce(|a, b| (a.0.max(b.0), a.1.max(b.1)))
+            .reduce(|a, b| Jamming {
+                radius: a.radius.max(b.radius),
+                penalty: a.penalty.max(b.penalty),
+                lock_break: a.lock_break.max(b.lock_break),
+            })
     }
 
     /// Armour health per second the working nanite plating restores per region.

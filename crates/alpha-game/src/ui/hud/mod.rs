@@ -24,6 +24,7 @@ use alpha_sim::shield::{ShieldState, ShieldStatus};
 use crate::render::style;
 use crate::ship::{AiPilot, Health, PlayerShip, ShipBody, ShipEnergy, ShipInfo, ShipSystems, Team};
 use crate::state::{AppState, Paused};
+use crate::ui::kit;
 
 /// The combat HUD palette: text in two strengths and a warm warning colour for
 /// losses (see `style`), so the HUD does not pull the eye away from the fight.
@@ -322,11 +323,11 @@ fn setup_hud(mut commands: Commands) {
                             padding: UiRect::all(px(18.0)),
                             ..default()
                         },
-                        BackgroundColor(Color::srgba(0.02, 0.04, 0.08, 0.88)),
+                        BackgroundColor(kit::PANEL_FILL),
                     ))
                     .with_children(|panel| {
                         panel.spawn((
-                            label(HINTS, 15.0, Color::srgb(0.7, 0.82, 0.92)),
+                            label(HINTS, 15.0, kit::VALUE),
                             TextLayout::justify(Justify::Center),
                         ));
                     });
@@ -345,12 +346,12 @@ fn setup_hud(mut commands: Commands) {
                     display: Display::None,
                     ..default()
                 },
-                BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.55)),
+                BackgroundColor(kit::VEIL),
                 PauseOverlay,
             ))
             .with_children(|overlay| {
                 overlay.spawn((
-                    label("PAUSED", 48.0, Color::srgb(0.9, 0.95, 1.0)),
+                    label("PAUSED", 48.0, kit::VALUE),
                     TextLayout::justify(Justify::Center),
                 ));
             });
@@ -370,7 +371,7 @@ fn setup_hud(mut commands: Commands) {
                     display: Display::None,
                     ..default()
                 },
-                BackgroundColor(Color::srgba(0.0, 0.02, 0.05, 0.55)),
+                BackgroundColor(kit::VEIL),
                 TacticalOverlay,
             ))
             .with_children(|overlay| {
@@ -383,17 +384,17 @@ fn setup_hud(mut commands: Commands) {
                     })
                     .with_children(|top| {
                         top.spawn((
-                            label("TACTICAL VIEW", 38.0, Color::srgb(0.6, 0.9, 1.0)),
+                            label("TACTICAL VIEW", 38.0, kit::ACCENT),
                             TextLayout::justify(Justify::Center),
                         ));
                         top.spawn((
-                            label("", 18.0, Color::srgb(0.8, 0.9, 1.0)),
+                            label("", 18.0, kit::VALUE),
                             TextLayout::justify(Justify::Center),
                             TacticalText,
                         ));
                     });
                 overlay.spawn((
-                    label(TACTICAL_HELP, 15.0, Color::srgb(0.55, 0.7, 0.8)),
+                    label(TACTICAL_HELP, 15.0, kit::DIM),
                     TextLayout::justify(Justify::Center),
                 ));
             });
@@ -663,9 +664,9 @@ fn setup_boot_screen(mut commands: Commands) {
             DespawnOnExit(AppState::Boot),
         ))
         .with_children(|root| {
-            root.spawn((label("PROJECT ALPHA", 42.0, Color::srgb(0.7, 0.9, 1.0)),));
+            root.spawn((label("PROJECT ALPHA", 42.0, kit::ACCENT),));
             root.spawn((
-                label("Loading content...", 16.0, Color::srgb(0.6, 0.7, 0.8)),
+                label("Loading content...", 16.0, kit::DIM),
                 TextLayout::justify(Justify::Center),
                 BootStatus,
             ));

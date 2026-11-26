@@ -710,10 +710,13 @@ fn check_module(problems: &mut Vec<ContentError>, db: &ContentDb, module: &Sourc
                 UtilityEffect::EcmSuite {
                     radius,
                     turn_penalty,
+                    lock_break,
                 } => (
-                    "radius and turn_penalty",
-                    radius.min(turn_penalty),
-                    non_negative(radius) && (0.0..=1.0).contains(&turn_penalty),
+                    "radius, turn_penalty and lock_break",
+                    radius.min(turn_penalty).min(lock_break),
+                    non_negative(radius)
+                        && (0.0..=1.0).contains(&turn_penalty)
+                        && non_negative(lock_break),
                 ),
                 UtilityEffect::GyroStabiliser {
                     hit_spin_mult,

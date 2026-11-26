@@ -450,7 +450,7 @@ They count only while the module is operational and not disrupted.
 
 | `targeting_computer` | `tracking_mult`, `spread_mult` | Multiplies weapon slew speed and shot spread of the ship. |
 | `sensor_array` | `seek_range_mult` | Multiplies the seek range of guided missiles the ship launches. |
-| `ecm_suite` | `radius`, `turn_penalty` | Hostile guided missiles within `radius` lose `turn_penalty` of their turn rate. The strongest suite counts. |
+| `ecm_suite` | `radius`, `turn_penalty`, `lock_break` | Hostile guided missiles within `radius` lose `turn_penalty` of their turn rate and have a `lock_break` chance per second (default 0) of losing their lock for good. The strongest suite counts. |
 
 | `gyro_stabiliser` | `hit_spin_mult`, `turn_mult` | Scales the spin enemy projectiles add, and the thrust of turn thrusters. |
 | `afterburner` | `boost_bonus` | Added to the boost multiplier of the drive. |

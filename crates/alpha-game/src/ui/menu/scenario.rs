@@ -131,6 +131,8 @@ fn update(
     mut next: ResMut<NextState<AppState>>,
     mut commands: Commands,
     mut card: Query<(Entity, &mut DetailCard)>,
+    mut images: ResMut<Assets<Image>>,
+    mut icons: Local<std::collections::HashMap<String, Handle<Image>>>,
 ) {
     let db = content.db();
     let scenarios: Vec<_> = db.scenarios().collect();
@@ -148,6 +150,21 @@ fn update(
         card.shown = Some(cursor.0);
         let rows = facts(db, scenario);
         let color = difficulty_color(scenario.difficulty);
+        // The silhouette of the ship you will fly, in its faction colour.
+        let icon = db.ship(&scenario.player.ship).map(|hull| {
+            icons
+                .entry(format!(
+                    "{}/{:?}",
+                    hull.id,
+                    scenario.player.faction.as_ref().map(ToString::to_string)
+                ))
+                .or_insert_with(|| {
+                    let faction = db.faction_color(scenario.player.faction.as_ref());
+                    let tint = Color::srgb_u8(faction[0], faction[1], faction[2]);
+                    images.add(crate::render::hull_icon::hull_icon(hull, tint, 112))
+                })
+                .clone()
+        });
         commands
             .entity(entity)
             .despawn_children()
@@ -162,7 +179,33 @@ fn update(
                     head.spawn(label(scenario.name.clone(), kit::size::TITLE, VALUE));
                     head.spawn(kit::badge(scenario.difficulty.label(), color));
                 });
-                card.spawn(label(scenario.description.clone(), kit::size::BODY, DIM));
+                card.spawn(Node {
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
+                    column_gap: px(14.0),
+                    ..default()
+                })
+                .with_children(|about| {
+                    if let Some(icon) = icon {
+                        about.spawn((
+                            Node {
+                                width: px(84.0),
+                                height: px(84.0),
+                                flex_shrink: 0.0,
+                                ..default()
+                            },
+                            ImageNode::new(icon),
+                        ));
+                    }
+                    about.spawn((
+                        label(scenario.description.clone(), kit::size::BODY, DIM),
+                        Node {
+                            flex_grow: 1.0,
+                            flex_basis: px(0.0),
+                            ..default()
+                        },
+                    ));
+                });
                 card.spawn(kit::divider());
                 for (name, value) in rows {
                     kit::fact_row(card, name, value);

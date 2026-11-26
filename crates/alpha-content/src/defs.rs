@@ -839,8 +839,15 @@ pub enum UtilityEffect {
     /// Multiplies the seek range of guided missiles the ship launches.
     SensorArray { seek_range_mult: f32 },
     /// Jams hostile guided missiles within `radius`: their steering turn rate
-    /// is cut by `turn_penalty` (0 none, 1 blind).
-    EcmSuite { radius: f32, turn_penalty: f32 },
+    /// is cut by `turn_penalty` (0 none, 1 blind) and each may lose its lock.
+    EcmSuite {
+        radius: f32,
+        turn_penalty: f32,
+        /// Chance per second inside the radius that a missile loses its lock
+        /// for good.
+        #[serde(default)]
+        lock_break: f32,
+    },
     /// Multiplies the spin enemy fire adds to the ship (below 1 steadies it)
     /// and the thrust of its turn thrusters.
     GyroStabiliser { hit_spin_mult: f32, turn_mult: f32 },

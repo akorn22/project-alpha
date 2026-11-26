@@ -137,7 +137,7 @@ pub(super) fn spawn_target_panel(parent: &mut ChildSpawnerCommands) {
                             margin: UiRect::vertical(px(2.0)),
                             ..default()
                         },
-                        BackgroundColor(Color::srgba(0.4, 0.44, 0.5, 0.25)),
+                        BackgroundColor(style::BAR_BACK),
                     ))
                     .with_children(|bar| {
                         bar.spawn((
@@ -592,7 +592,7 @@ fn draw_schematic(
     gizmos.line_2d(
         Vec2::new(bar_left, bar_y),
         Vec2::new(bar_left + bar_width, bar_y),
-        Color::srgba(0.3, 0.35, 0.4, 0.6),
+        style::BAR_BACK.with_alpha(0.6),
     );
     gizmos.line_2d(
         Vec2::new(bar_left, bar_y),

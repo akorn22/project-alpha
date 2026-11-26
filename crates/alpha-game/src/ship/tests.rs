@@ -725,6 +725,7 @@ fn fire_control_modules_stack_and_need_to_be_working() {
                 EcmSuite {
                     radius: 200.0,
                     turn_penalty: 0.6,
+                    lock_break: 0.5,
                 },
             ),
         ],
@@ -735,7 +736,14 @@ fn fire_control_modules_stack_and_need_to_be_working() {
         (control.tracking, control.spread, control.seek_range),
         (1.5, 0.5, 2.0)
     );
-    assert_eq!(systems.jamming(), Some((200.0, 0.6)));
+    assert_eq!(
+        systems.jamming(),
+        Some(crate::ship::Jamming {
+            radius: 200.0,
+            penalty: 0.6,
+            lock_break: 0.5
+        })
+    );
 
     systems.modules[2].operational = false;
     systems.modules[0].disrupted = 2.0;

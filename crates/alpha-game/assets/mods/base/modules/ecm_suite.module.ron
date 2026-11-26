@@ -2,11 +2,11 @@
     kind: "module",
     id: "base.module.ecm_suite",
     name: "ECM Suite",
-    description: "Jams hostile guided missiles near the ship: they steer at less than half their turn rate.",
+    description: "Jams hostile guided missiles near the ship: they steer at less than half their turn rate and may lose their lock.",
     size: small,
     tags: ["support"],
     mass: 3.5,
     health: 30.0,
     grid_dependence: 0.9,
-    effect: (type: "utility", effect: (type: "ecm_suite", radius: 260.0, turn_penalty: 0.6)),
+    effect: (type: "utility", effect: (type: "ecm_suite", radius: 260.0, turn_penalty: 0.6, lock_break: 0.35)),
 )

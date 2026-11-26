@@ -159,7 +159,10 @@ pub fn spawn_static_hull(
         0.01, 0.012, 0.016, 1.0,
     )));
     let fill_material = materials.add(ColorMaterial::from_color(Color::WHITE));
-    let trim_material = materials.add(ColorMaterial::from_color(colors.trim));
+    // Calmer than in combat, where the trim is meant to bloom.
+    let trim_material = materials.add(ColorMaterial::from_color(
+        colors.trim.mix(&Color::BLACK, 0.45),
+    ));
     for (index, polygon) in polygons.iter().enumerate() {
         let tier = f32::from(plating.get(index).copied().unwrap_or(0));
         parent.spawn((

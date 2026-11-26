@@ -54,7 +54,7 @@ pub fn hull_icon(hull: &ShipDef, color: Color, size: u32) -> Image {
             data.extend_from_slice(&pixel);
         }
     }
-    Image::new(
+    let mut image = Image::new(
         Extent3d {
             width: size,
             height: size,
@@ -64,7 +64,9 @@ pub fn hull_icon(hull: &ShipDef, color: Color, size: u32) -> Image {
         data,
         TextureFormat::Rgba8UnormSrgb,
         RenderAssetUsages::default(),
-    )
+    );
+    image.sampler = bevy::image::ImageSampler::linear();
+    image
 }
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]

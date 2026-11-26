@@ -11,7 +11,9 @@ use bevy::mesh::PrimitiveTopology;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
+use crate::content::GameContent;
 use crate::render::fx::{FxAssets, FxRng};
+use crate::render::hull_icon::hull_icon;
 use crate::render::hull_visuals::{mesh_from, strip_mesh};
 use crate::render::style::{self, glow, z};
 use crate::ship::arena::{Arena, spawn_arena};
@@ -28,6 +30,76 @@ const MENU_STATES: [AppState; 6] = [
     AppState::Dead,
     AppState::Victory,
 ];
+
+/// A big dim hull silhouette drifting slowly behind the menus.
+#[derive(Component, Debug)]
+struct MenuShip {
+    velocity: Vec2,
+    spin: f32,
+}
+
+/// Size of the drifting silhouette, in world units.
+const MENU_SHIP_SIZE: f32 = 720.0;
+
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
+fn spawn_menu_ship(
+    state: AppState,
+    commands: &mut Commands,
+    content: Option<&GameContent>,
+    mut images: ResMut<Assets<Image>>,
+    time: &Time<Real>,
+) {
+    let Some(content) = content else {
+        return;
+    };
+    let db = content.db();
+    let count = db.ships().count();
+    if count == 0 {
+        return;
+    }
+    // A different hull each visit, without any randomness state.
+    let pick = (time.elapsed_secs() * 7.0) as usize % count;
+    let Some(hull) = db.ships().nth(pick) else {
+        return;
+    };
+    let icon = images.add(hull_icon(hull, Color::srgb(0.55, 0.75, 1.0), 256));
+    let side = if pick.is_multiple_of(2) { -1.0 } else { 1.0 };
+    commands.spawn((
+        Name::new("menu ship"),
+        MenuShip {
+            velocity: Vec2::new(14.0 * side, 4.0),
+            spin: 0.02 * side,
+        },
+        Sprite {
+            image: icon,
+            color: Color::srgba(1.0, 1.0, 1.0, 0.1),
+            custom_size: Some(Vec2::splat(MENU_SHIP_SIZE)),
+            ..default()
+        },
+        Transform::from_xyz(-500.0 * side, -80.0, z::STARS + 0.5)
+            .with_rotation(Quat::from_rotation_z(pick as f32)),
+        DespawnOnExit(state),
+    ));
+}
+
+fn drift_menu_ship(
+    time: Res<Time<Real>>,
+    window: Query<&Window, With<PrimaryWindow>>,
+    mut ships: Query<(&MenuShip, &mut Transform)>,
+) {
+    let reach = window.single().map_or(1300.0, Window::width) * 0.5 + MENU_SHIP_SIZE;
+    for (ship, mut transform) in &mut ships {
+        transform.translation += (ship.velocity * time.delta_secs()).extend(0.0);
+        transform.rotate_z(ship.spin * time.delta_secs());
+        if transform.translation.x.abs() > reach {
+            transform.translation.x = -transform.translation.x.signum() * reach;
+        }
+    }
+}
 
 fn in_combat_or_menu(state: Res<State<AppState>>) -> bool {
     *state.get() == AppState::Combat || MENU_STATES.contains(state.get())
@@ -49,11 +121,18 @@ impl Plugin for BackdropPlugin {
         for state in MENU_STATES {
             app.add_systems(
                 OnEnter(state),
-                move |commands: Commands, assets: Option<Res<FxAssets>>, rng: ResMut<FxRng>| {
-                    spawn_sky_for(state, commands, assets, rng);
+                move |mut commands: Commands,
+                      assets: Option<Res<FxAssets>>,
+                      rng: ResMut<FxRng>,
+                      content: Option<Res<GameContent>>,
+                      images: ResMut<Assets<Image>>,
+                      time: Res<Time<Real>>| {
+                    spawn_sky_for(state, commands.reborrow(), assets, rng);
+                    spawn_menu_ship(state, &mut commands, content.as_deref(), images, &time);
                 },
             );
         }
+        app.add_systems(Update, drift_menu_ship.run_if(in_combat_or_menu));
     }
 }
 

@@ -278,14 +278,27 @@ fn draw_weapon_ranges(
         }
         drawn.push(key);
 
+        // Sectors the hull blocks are left out of every arc.
         let arc = |radius: f32| {
             let steps = ((half_arc * 2.0 / 0.04).ceil() as usize).clamp(6, 160);
-            (0..=steps).map(move |index| {
+            let mut strips: Vec<Vec<Vec2>> = vec![Vec::new()];
+            for index in 0..=steps {
                 let angle = facing - half_arc + 2.0 * half_arc * index as f32 / steps as f32;
-                body.state.pos + Vec2::from_angle(angle) * radius
-            })
+                if module.mount.is_blind(angle - body.state.heading) {
+                    if strips.last().is_some_and(|strip| !strip.is_empty()) {
+                        strips.push(Vec::new());
+                    }
+                    continue;
+                }
+                if let Some(strip) = strips.last_mut() {
+                    strip.push(body.state.pos + Vec2::from_angle(angle) * radius);
+                }
+            }
+            strips
         };
-        gizmos.linestrip_2d(arc(range), color.with_alpha(0.3));
+        for strip in arc(range) {
+            gizmos.linestrip_2d(strip, color.with_alpha(0.3));
+        }
         let near = body.radius() + fan;
         if half_arc < std::f32::consts::PI - 1e-3 {
             let edges = [facing - half_arc, facing + half_arc]
@@ -297,7 +310,9 @@ fn draw_weapon_ranges(
                 color.with_alpha(0.25),
             );
         }
-        gizmos.linestrip_2d(arc(near), color.with_alpha(0.45));
+        for strip in arc(near) {
+            gizmos.linestrip_2d(strip, color.with_alpha(0.45));
+        }
     }
 }
 

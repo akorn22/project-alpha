@@ -434,9 +434,11 @@ fn module_numbers(db: &ContentDb, module: &ModuleDef) -> String {
             UtilityEffect::EcmSuite {
                 radius,
                 turn_penalty,
+                lock_break,
             } => format!(
-                "jams missiles within {radius:.0}: turn rate -{:.0}%",
-                turn_penalty * 100.0
+                "jams missiles within {radius:.0}: turn rate -{:.0}%, {:.0}%/s lose lock",
+                turn_penalty * 100.0,
+                lock_break * 100.0
             ),
             UtilityEffect::GyroStabiliser {
                 hit_spin_mult,

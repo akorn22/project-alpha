@@ -22,6 +22,9 @@ pub const VALUE: Color = Color::srgb(0.88, 0.94, 1.0);
 /// Headings and highlights.
 pub const ACCENT: Color = Color::srgb(0.55, 0.82, 1.0);
 
+/// The dark veil over the game behind pause and tactical overlays.
+pub const VEIL: Color = Color::srgba(0.0, 0.0, 0.0, 0.55);
+
 /// Text sizes.
 pub mod size {
     pub const WORDMARK: f32 = 46.0;
@@ -31,8 +34,8 @@ pub mod size {
     pub const SMALL: f32 = 10.5;
 }
 
-const PANEL_FILL: Color = Color::srgba(0.03, 0.05, 0.082, 0.88);
-const PANEL_EDGE: Color = Color::srgba(0.2, 0.35, 0.5, 0.55);
+pub const PANEL_FILL: Color = Color::srgba(0.03, 0.05, 0.082, 0.88);
+pub const PANEL_EDGE: Color = Color::srgba(0.2, 0.35, 0.5, 0.55);
 
 // --------------------------------------------------------------------------
 // Panels and text

@@ -13,6 +13,7 @@ use super::{
 };
 use crate::content::CombatRules;
 use crate::render::fx::FxEvent;
+use crate::ship::Jamming;
 use crate::ship::arena::Arena;
 use crate::ship::{
     Health, PlayerShip, ShipBody, ShipEnergy, ShipSystems, Team, apply_internal_damage,
@@ -23,9 +24,14 @@ use crate::state::AppState;
 type ShipContact = (Entity, Vec2, Vec2, Team, bool);
 
 /// Position, team, radius and turn-rate cut of a ship's working ECM suite.
-type Jammer = (Vec2, Team, f32, f32);
+type Jammer = (Vec2, Team, Jamming);
 
-fn guide_bullet(bullet: &mut Bullet, contacts: &[ShipContact], jammers: &[Jammer]) {
+fn guide_bullet(
+    bullet: &mut Bullet,
+    contacts: &[ShipContact],
+    jammers: &[Jammer],
+    rng: &mut alpha_sim::rng::Rng,
+) {
     let Some(guidance) = bullet.projectile.projectile.guidance else {
         return;
     };
@@ -88,13 +94,20 @@ fn guide_bullet(bullet: &mut Bullet, contacts: &[ShipContact], jammers: &[Jammer
     let lead_time = distance / bullet.projectile.vel.length().max(1.0);
     let aim = contact.1 + contact.2 * lead_time;
     let desired = (aim - bullet.projectile.pos).to_angle();
-    let jammed: f32 = jammers
-        .iter()
-        .filter(|(pos, team, radius, _)| {
-            *team != bullet.team && bullet.projectile.pos.distance(*pos) <= *radius
-        })
-        .map(|(_, _, _, penalty)| 1.0 - penalty)
-        .product();
+    let jammers_in_range = jammers.iter().filter(|(pos, team, jamming)| {
+        *team != bullet.team && bullet.projectile.pos.distance(*pos) <= jamming.radius
+    });
+    let mut jammed = 1.0;
+    let mut keeps_lock = 1.0;
+    for (_, _, jamming) in jammers_in_range {
+        jammed *= 1.0 - jamming.penalty;
+        keeps_lock *= 1.0 - jamming.lock_break * alpha_sim::FIXED_DT;
+    }
+    if keeps_lock < 1.0 && rng.chance(1.0 - keeps_lock) {
+        bullet.target = None;
+        bullet.seeker_failed = true;
+        return;
+    }
     bullet
         .projectile
         .steer(desired, guidance.turn_rate * jammed, alpha_sim::FIXED_DT);
@@ -117,6 +130,7 @@ pub(super) fn step_bullets(
     mut fx: MessageWriter<FxEvent>,
     ships: ShipQuery,
     ecm: Query<(&ShipBody, &Team, &ShipSystems)>,
+    mut rng: ResMut<super::SimRng>,
 ) {
     let rules = rules
         .as_ref()
@@ -126,7 +140,7 @@ pub(super) fn step_bullets(
         .filter_map(|(body, team, systems)| {
             systems
                 .jamming()
-                .map(|(radius, penalty)| (body.state.pos, *team, radius, penalty))
+                .map(|jamming| (body.state.pos, *team, jamming))
         })
         .collect();
     let contacts: Vec<ShipContact> = ships
@@ -165,7 +179,7 @@ pub(super) fn step_bullets(
         };
         bullet.prev = from;
         transform.translation = to.extend(2.0);
-        guide_bullet(&mut bullet, &contacts, &jammers);
+        guide_bullet(&mut bullet, &contacts, &jammers, &mut rng.0);
 
         if let Some(arena) = &arena
             && !arena.0.contains(to, 64.0)
@@ -425,5 +439,90 @@ pub(super) fn interpolate_bullets(
     let alpha = fixed.overstep_fraction();
     for (bullet, mut transform) in &mut bullets {
         transform.translation = bullet.prev.lerp(bullet.projectile.pos, alpha).extend(2.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alpha_sim::combat::{GuidanceSpec, Projectile, ProjectileSpec};
+
+    fn missile(team: Team, target: Entity) -> Bullet {
+        let spec = ProjectileSpec {
+            kind: ProjectileKind::Rocket,
+            guidance: Some(GuidanceSpec {
+                blind_fire: 0.0,
+                turn_rate: 2.0,
+                seek_range: 1000.0,
+                seek_cone: 1.0,
+            }),
+            ..ProjectileSpec::default()
+        };
+        let mut projectile = Projectile::from_shot(
+            Vec2::ZERO,
+            &alpha_sim::combat::Shot {
+                velocity: Vec2::X * 100.0,
+                damage: 10.0,
+                damage_type: alpha_sim::damage::DamageType::Explosive,
+                projectile: spec,
+            },
+        );
+        projectile.age = 0.1;
+        Bullet {
+            projectile,
+            prev: Vec2::ZERO,
+            owner: Entity::PLACEHOLDER,
+            team,
+            order: 0,
+            selected_target: None,
+            target: Some(target),
+            seeker_failed: false,
+        }
+    }
+
+    #[test]
+    fn hostile_ecm_can_break_a_missile_lock_and_friendly_ecm_cannot() {
+        let target = Entity::from_raw_u32(7).unwrap();
+        let contacts = [(
+            target,
+            Vec2::new(300.0, 0.0),
+            Vec2::ZERO,
+            Team::Hostile,
+            false,
+        )];
+        let sure = Jamming {
+            radius: 500.0,
+            penalty: 0.0,
+            // Per second, so over one tick this is certain.
+            lock_break: 1000.0,
+        };
+        let mut rng = alpha_sim::rng::Rng::new(1);
+
+        let mut jammed = missile(Team::Player, target);
+        guide_bullet(
+            &mut jammed,
+            &contacts,
+            &[(Vec2::new(300.0, 0.0), Team::Hostile, sure)],
+            &mut rng,
+        );
+        assert!(jammed.seeker_failed && jammed.target.is_none());
+
+        let mut friendly = missile(Team::Player, target);
+        guide_bullet(
+            &mut friendly,
+            &contacts,
+            &[(Vec2::new(300.0, 0.0), Team::Player, sure)],
+            &mut rng,
+        );
+        assert!(!friendly.seeker_failed && friendly.target.is_some());
+
+        let mut far = missile(Team::Player, target);
+        guide_bullet(
+            &mut far,
+            &contacts,
+            &[(Vec2::new(5000.0, 0.0), Team::Hostile, sure)],
+            &mut rng,
+        );
+        assert!(!far.seeker_failed);
     }
 }

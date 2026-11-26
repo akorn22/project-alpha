@@ -63,7 +63,7 @@ fn map_fraction(position: Vec2, half: Vec2) -> Vec2 {
 
 fn dot_style(team: Team, player: bool, selected: bool) -> (f32, Color, Color) {
     let fill = if player {
-        Color::srgb(0.9, 0.98, 1.0)
+        crate::ui::kit::VALUE
     } else {
         match team {
             Team::Player => style::ACCENT,
