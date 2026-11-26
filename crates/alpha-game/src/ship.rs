@@ -26,7 +26,6 @@ use alpha_sim::damage::{ArmorRegion, DamageType, ShipHealth, Structure};
 use alpha_sim::energy::EnergyState;
 use alpha_sim::flight::{ControlInput, FlightParams, ShipState, Thruster, ThrusterControl};
 use alpha_sim::math::lerp_angle;
-use alpha_sim::rng::Rng;
 use alpha_sim::shield::{DEFAULT_CHARGEUP_TIME, ShieldState};
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
@@ -283,6 +282,46 @@ pub fn set_module_online(
     }
 }
 
+/// What one round of internal damage did to a ship's modules.
+#[derive(Debug, Default)]
+pub struct InternalDamage {
+    /// Modules this damage took offline (as they were just before).
+    pub disabled: Vec<ModuleRuntime>,
+    /// Damage no working module was left to take. The hull takes it instead,
+    /// so a ship with its systems shot out does not become harder to kill.
+    pub unabsorbed: f32,
+}
+
+/// Spread `amount` of internal damage over the modules around the hull-local
+/// impact point (see [`ShipSystems::spread_damage`]), taking offline those
+/// that run out of health.
+pub fn apply_internal_damage(
+    systems: &mut ShipSystems,
+    health: &mut Health,
+    mut energy: Option<&mut EnergyState>,
+    local: Vec2,
+    amount: f32,
+    radius: f32,
+) -> InternalDamage {
+    let mut outcome = InternalDamage::default();
+    if amount <= 0.0 {
+        return outcome;
+    }
+    let shares = systems.spread_damage(local, amount, radius);
+    if shares.is_empty() {
+        outcome.unabsorbed = amount;
+        return outcome;
+    }
+    for (index, share) in shares {
+        let before = systems.modules[index].clone();
+        if systems.damage_module(index, share) {
+            set_module_online(health, energy.as_deref_mut(), &before, false);
+            outcome.disabled.push(before);
+        }
+    }
+    outcome
+}
+
 /// Colour of a weapon fire group, shared by the refit screen and the combat HUD.
 pub fn group_color(group: u8) -> Color {
     match group {
@@ -428,9 +467,12 @@ pub struct ModuleRuntime {
     pub health: f32,
     pub max_health: f32,
     pub operational: bool,
-    /// Seconds left on a shield-collapse disruption. A disrupted module keeps
-    /// its health but behaves as disabled until the timer runs out.
+    /// Seconds left on a shield-breach timeout. A disrupted module keeps its
+    /// health but behaves as disabled until the timer runs out.
     pub disrupted: f32,
+    /// How much this module relies on the energy grid, `0.0..=1.0`: the longer
+    /// a shield breach knocks it out, the closer to 1.
+    pub grid_dependence: f32,
     /// Index into `ShipBody::params.thrusters`, if this module is an engine.
     pub thruster: Option<usize>,
     /// Weapon cadence/state, if this module is a weapon.
@@ -443,9 +485,6 @@ pub struct ShipSystems {
     pub selected_groups: u8,
     pub autofire_groups: u8,
     pub group_priorities: [AutofirePriority; 5],
-    /// Per-ship RNG for shield-collapse disruption. Seeded from the scenario
-    /// and spawn index so a replay makes the same choices.
-    pub rng: Rng,
     /// The module the crew is repairing, if any.
     pub repair_target: Option<usize>,
 }
@@ -457,28 +496,47 @@ impl Default for ShipSystems {
             selected_groups: 1,
             autofire_groups: 0,
             group_priorities: [AutofirePriority::Target; 5],
-            rng: Rng::default(),
             repair_target: None,
         }
     }
 }
 
 impl ShipSystems {
-    /// Nearest module to a hull-local impact point, within `max_distance`.
-    /// Offline modules are ignored so later hits go to something working.
-    pub fn nearest_module(&self, local: Vec2, max_distance: f32) -> Option<usize> {
-        self.modules
+    /// How internal damage around a hull-local impact point is shared among
+    /// the working modules: `(module index, damage)` pairs adding up to
+    /// `amount`. Weights fall off with distance over `radius` (always wide
+    /// enough that the nearest module takes part), so the nearest module takes
+    /// the most and its neighbours the rest. Armour plating is not a target,
+    /// and offline modules are skipped so later hits go to something working.
+    /// Empty when no module can take damage.
+    pub fn spread_damage(&self, local: Vec2, amount: f32, radius: f32) -> Vec<(usize, f32)> {
+        let targets: Vec<(usize, f32)> = self
+            .modules
             .iter()
             .enumerate()
-            .filter(|(_, module)| module.operational)
-            .map(|(index, module)| (index, module.mount.offset.distance_squared(local)))
-            .filter(|(_, distance)| *distance <= max_distance * max_distance)
-            .min_by(|(index_a, distance_a), (index_b, distance_b)| {
-                distance_a
-                    .total_cmp(distance_b)
-                    .then_with(|| index_a.cmp(index_b))
+            .filter(|(_, module)| {
+                module.operational && !matches!(module.module.effect, ModuleKind::Armor { .. })
             })
-            .map(|(index, _)| index)
+            .map(|(index, module)| (index, module.mount.offset.distance(local)))
+            .collect();
+        let Some(nearest) = targets
+            .iter()
+            .map(|(_, distance)| *distance)
+            .reduce(f32::min)
+        else {
+            return Vec::new();
+        };
+        let reach = radius.max(nearest * 1.25).max(f32::EPSILON);
+        let weights: Vec<(usize, f32)> = targets
+            .iter()
+            .map(|&(index, distance)| (index, (1.0 - distance / reach).max(0.0).powi(2)))
+            .filter(|(_, weight)| *weight > 0.0)
+            .collect();
+        let total: f32 = weights.iter().map(|(_, weight)| weight).sum();
+        weights
+            .into_iter()
+            .map(|(index, weight)| (index, amount * weight / total))
+            .collect()
     }
 
     /// Damage a module. Returns `true` if this hit took it offline.
@@ -552,36 +610,26 @@ impl ShipSystems {
         }
     }
 
-    /// Disrupt up to `count` enabled weapon/engine/utility modules for
-    /// `duration`. Shields, reactors, batteries and armour are never chosen.
-    /// Selection uses this ship's RNG without replacement.
-    pub fn disrupt(&mut self, count: usize, duration: f32, rng: &mut Rng) -> Vec<usize> {
-        let mut candidates: Vec<usize> = self
-            .modules
-            .iter()
-            .enumerate()
-            .filter(|(_, module)| {
-                module.operational
-                    && module.disrupted <= 0.0
-                    && matches!(
-                        module.module.effect,
-                        ModuleKind::Weapon { .. } | ModuleKind::Engine { .. } | ModuleKind::Utility
-                    )
-            })
-            .map(|(index, _)| index)
-            .collect();
-        let mut chosen = Vec::with_capacity(count.min(candidates.len()));
-        for _ in 0..count {
-            if candidates.is_empty() {
-                break;
+    /// Knock out the working modules that depend on the energy grid after a
+    /// shield breach. A module is out for `severity * dependence *
+    /// max_timeout` seconds (never more than `max_timeout`), so a weak breach
+    /// only takes the most grid-bound systems, briefly, and a hard one takes
+    /// most of them for longer. No health is lost, and a longer timeout already
+    /// running is kept. Returns the modules whose timeout grew.
+    pub fn disrupt_by_grid(&mut self, severity: f32, max_timeout: f32) -> Vec<usize> {
+        let max_timeout = max_timeout.max(0.0);
+        let mut affected = Vec::new();
+        for (index, module) in self.modules.iter_mut().enumerate() {
+            if !module.operational || module.grid_dependence <= 0.0 {
+                continue;
             }
-            let len = u64::try_from(candidates.len()).unwrap_or(u64::MAX);
-            let pick = usize::try_from(rng.next_u64() % len).unwrap_or(0);
-            let index = candidates.swap_remove(pick);
-            self.modules[index].disrupted = duration.max(0.0);
-            chosen.push(index);
+            let timeout = (severity * module.grid_dependence * max_timeout).clamp(0.0, max_timeout);
+            if timeout > module.disrupted {
+                module.disrupted = timeout;
+                affected.push(index);
+            }
         }
-        chosen
+        affected
     }
 
     /// Names of modules currently disrupted by a shield collapse.
@@ -741,7 +789,7 @@ pub(crate) fn group_defaults(build: &ShipBuild, group: u8) -> (bool, AutofirePri
 
 /// Resolve fitted content into simulation thrusters and damageable modules.
 #[allow(clippy::too_many_lines)]
-fn build_systems(build: &ShipBuild, player: bool, seed: u64) -> (FlightParams, ShipSystems) {
+fn build_systems(build: &ShipBuild, player: bool) -> (FlightParams, ShipSystems) {
     let mut thrusters = Vec::new();
     let mut modules = Vec::with_capacity(build.fitted.len());
     let mut autofire_groups = 0_u8;
@@ -814,6 +862,7 @@ fn build_systems(build: &ShipBuild, player: bool, seed: u64) -> (FlightParams, S
             health: module.health.max(1.0),
             operational: true,
             disrupted: 0.0,
+            grid_dependence: module.grid_dependence(fitted.weapon.as_ref()),
             thruster,
             weapon,
             mount,
@@ -837,7 +886,6 @@ fn build_systems(build: &ShipBuild, player: bool, seed: u64) -> (FlightParams, S
             selected_groups: u8::from(player),
             autofire_groups,
             group_priorities,
-            rng: Rng::new(seed),
             repair_target: None,
         },
     )
@@ -887,7 +935,6 @@ pub fn spawn_ship(
     team: Team,
     player: bool,
     scenario_id: &str,
-    spawn_seed: u64,
 ) -> Option<Entity> {
     let build = match db.build_ship(spawn) {
         Ok(build) => build,
@@ -916,7 +963,7 @@ pub fn spawn_ship(
         heading: spawn.heading,
         ..Default::default()
     };
-    let (params, systems) = build_systems(&build, player, spawn_seed);
+    let (params, systems) = build_systems(&build, player);
     let powered = build.fitted.iter().any(|fitted| {
         matches!(
             fitted.module.effect,
@@ -929,6 +976,12 @@ pub fn spawn_ship(
         shield.chargeup_time = db
             .combat()
             .map_or(DEFAULT_CHARGEUP_TIME, |combat| combat.shield_chargeup_time);
+        if let Some(combat) = db.combat() {
+            shield.overload_base = combat.shield_overload_base;
+            shield.overload_per_damage = combat.shield_overload_per_damage;
+            shield.overload_max = combat.shield_overload_max;
+            shield.restart_fraction = combat.shield_restart_fraction;
+        }
     }
     debug!(
         ship = %build.name,
@@ -1030,15 +1083,88 @@ pub(crate) mod tests {
                 mass: 1.0,
                 health,
                 tags: Vec::new(),
+                grid_dependence: None,
                 effect: ModuleKind::Utility,
             },
             health,
             max_health: health,
             operational: true,
             disrupted: 0.0,
+            grid_dependence: 0.0,
             thruster: None,
             weapon: None,
         }
+    }
+
+    /// Hits a fresh, unshielded ship takes at `point` before its first module
+    /// goes offline, and before the hull dies.
+    fn hits_until_module_off_and_dead(
+        spawn: &ShipSpawn,
+        point: Vec2,
+        damage: f32,
+    ) -> (usize, usize) {
+        use alpha_content::load_mods;
+        use alpha_sim::damage::{DamageRules, DamageType};
+        use std::path::Path;
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/mods");
+        let report = load_mods(&root);
+        let build = report.db.build_ship(spawn).expect("ship builds");
+        let hull = report.db.ship(&spawn.ship).expect("hull");
+        let radius = HullShape::new(hull_polygons(hull)).bound();
+        let rules = DamageRules::default();
+        let (_, mut systems) = build_systems(&build, true);
+        let mut health = Health::from_build(&build);
+        health.shield = None;
+        let total = systems.modules.len();
+        let (mut first_off, mut hits) = (None, 0);
+        while !health.is_destroyed() && hits < 5000 {
+            hits += 1;
+            let result = health.resolve_hit_with_rules(point, damage, DamageType::Kinetic, &rules);
+            let outcome = apply_internal_damage(
+                &mut systems,
+                &mut health,
+                None,
+                point,
+                result.internal_damage,
+                radius * 0.4 * result.spread,
+            );
+            health.structure.damage(outcome.unabsorbed);
+            if first_off.is_none() && systems.operational() < total {
+                first_off = Some(hits);
+            }
+        }
+        (first_off.unwrap_or(usize::MAX), hits)
+    }
+
+    #[test]
+    fn modules_survive_a_decent_number_of_hits_before_the_hull_gives_out() {
+        use alpha_content::load_mods;
+        use std::path::Path;
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/mods");
+        let report = load_mods(&root);
+        let scenario = report
+            .db
+            .scenario(&"base.scenario.taskforce".parse().unwrap())
+            .expect("taskforce");
+        // Autocannon-sized rounds into the nose of the cruiser and a fighter.
+        let (cruiser_off, cruiser_dead) =
+            hits_until_module_off_and_dead(&scenario.player, Vec2::new(95.0, 0.0), 20.0);
+        let (fighter_off, fighter_dead) =
+            hits_until_module_off_and_dead(&scenario.allies[0], Vec2::new(23.0, 0.0), 20.0);
+        assert!(
+            cruiser_off >= 40,
+            "cruiser module off after {cruiser_off} hits"
+        );
+        assert!(
+            fighter_off >= 8,
+            "fighter module off after {fighter_off} hits"
+        );
+        assert!(
+            cruiser_off < cruiser_dead && fighter_off < fighter_dead,
+            "modules still give out before the ship does"
+        );
     }
 
     #[test]
@@ -1158,7 +1284,7 @@ pub(crate) mod tests {
             .db
             .build_ship(&scenario.player)
             .expect("the Mauler builds");
-        let (_, systems) = build_systems(&build, true, 1);
+        let (_, systems) = build_systems(&build, true);
         assert_ne!(
             systems.autofire_groups & (1 << 1),
             0,
@@ -1235,17 +1361,61 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_nearest_module_to_an_impact_takes_the_hit() {
+    fn internal_damage_is_shared_with_the_nearest_module_taking_the_most() {
         let systems = ShipSystems {
             modules: vec![
                 module("nose", Vec2::new(28.0, 0.0), 20.0),
+                module("mid", Vec2::new(10.0, 0.0), 20.0),
                 module("engine", Vec2::new(-24.0, 0.0), 20.0),
             ],
             ..ShipSystems::default()
         };
-        assert_eq!(systems.nearest_module(Vec2::new(24.0, 3.0), 40.0), Some(0));
-        assert_eq!(systems.nearest_module(Vec2::new(-20.0, 2.0), 40.0), Some(1));
-        assert_eq!(systems.nearest_module(Vec2::new(0.0, 200.0), 40.0), None);
+        let shares = systems.spread_damage(Vec2::new(24.0, 3.0), 10.0, 30.0);
+        let total: f32 = shares.iter().map(|(_, damage)| damage).sum();
+        assert!(
+            (total - 10.0).abs() < 1e-4,
+            "the shares add up to the damage"
+        );
+        let share = |index: usize| {
+            shares
+                .iter()
+                .find(|(i, _)| *i == index)
+                .map_or(0.0, |(_, damage)| *damage)
+        };
+        assert!(share(0) > share(1), "nearest takes the most");
+        assert!(share(1) > 0.0, "a neighbour takes part");
+        assert_eq!(share(2), 0.0, "a module out of reach is spared");
+    }
+
+    #[test]
+    fn a_distant_impact_still_lands_on_the_nearest_module() {
+        let systems = ShipSystems {
+            modules: vec![module("nose", Vec2::new(28.0, 0.0), 20.0)],
+            ..ShipSystems::default()
+        };
+        let shares = systems.spread_damage(Vec2::new(0.0, 200.0), 5.0, 10.0);
+        assert_eq!(shares.len(), 1);
+        assert!((shares[0].1 - 5.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn armour_plating_is_not_a_target_for_internal_damage() {
+        let mut systems = ShipSystems {
+            modules: vec![
+                module("plating", Vec2::new(0.0, 0.0), 80.0),
+                module("weapon", Vec2::new(30.0, 0.0), 20.0),
+            ],
+            ..ShipSystems::default()
+        };
+        systems.modules[0].module.effect = ModuleKind::Armor {
+            region: None,
+            armor_bonus: 1.0,
+            health_bonus: 1.0,
+            structure_bonus: 0.0,
+        };
+        let shares = systems.spread_damage(Vec2::ZERO, 4.0, 50.0);
+        assert_eq!(shares.len(), 1);
+        assert_eq!(shares[0].0, 1);
     }
 
     #[test]
@@ -1379,51 +1549,51 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn shield_disruption_is_deterministic_and_skips_power_modules() {
-        use alpha_sim::rng::Rng;
+    fn a_breach_times_out_modules_by_grid_dependence_without_hurting_them() {
+        let mut systems = ShipSystems {
+            modules: vec![
+                module("beam", Vec2::new(10.0, 0.0), 20.0),
+                module("cannon", Vec2::new(-10.0, 0.0), 20.0),
+                module("reactor", Vec2::new(0.0, 10.0), 20.0),
+            ],
+            ..ShipSystems::default()
+        };
+        systems.modules[0].grid_dependence = 1.0;
+        systems.modules[1].grid_dependence = 0.3;
+        systems.modules[2].grid_dependence = 0.0;
 
-        fn systems() -> ShipSystems {
-            let mut systems = ShipSystems {
-                modules: vec![
-                    module("weapon", Vec2::new(10.0, 0.0), 20.0),
-                    module("engine", Vec2::new(-10.0, 0.0), 20.0),
-                    module("utility", Vec2::new(0.0, 10.0), 20.0),
-                    module("shield", Vec2::new(0.0, 0.0), 20.0),
-                    module("reactor", Vec2::new(0.0, -10.0), 20.0),
-                ],
-                ..ShipSystems::default()
-            };
-            systems.modules[0].module.effect = ModuleKind::Weapon {
-                weapon: "base.weapon.pulse_laser".parse().unwrap(),
-            };
-            systems.modules[1].module.effect = ModuleKind::Engine {
-                thrust: 10.0,
-                control: EngineControl::Main,
-                energy_per_thrust: 0.0,
-            };
-            systems.modules[3].module.effect = ModuleKind::Shield {
-                capacity: 10.0,
-                regen: 1.0,
-                upkeep: 0.0,
-                regen_cost: 0.0,
-                recharge_delay: 1.0,
-            };
-            systems.modules[4].module.effect = ModuleKind::Reactor { power: 10.0 };
-            systems
-        }
-
-        let mut a = systems();
-        let mut b = systems();
-        let first = a.disrupt(2, 3.0, &mut Rng::new(7));
-        let second = b.disrupt(2, 3.0, &mut Rng::new(7));
-        assert_eq!(first, second);
-        assert!(
-            first.iter().all(|index| *index < 3),
-            "only weapon/engine/utility"
+        // A breach as big as the shield, 6 s for a fully grid-bound system.
+        let affected = systems.disrupt_by_grid(1.0, 6.0);
+        assert_eq!(
+            affected,
+            vec![0, 1],
+            "the reactor does not depend on the grid"
         );
-        assert_eq!(a.disrupted_names().len(), 2);
-        a.update_disruption(3.0);
-        assert_eq!(a.disrupted_names().len(), 0);
+        assert!((systems.modules[0].disrupted - 6.0).abs() < 1e-5);
+        assert!((systems.modules[1].disrupted - 1.8).abs() < 1e-5);
+        assert_eq!(systems.modules[2].disrupted, 0.0);
+        assert!(
+            systems
+                .modules
+                .iter()
+                .all(|module| (module.health - 20.0).abs() < 1e-5)
+        );
+        assert_eq!(systems.disrupted_names().len(), 2);
+
+        // A weaker breach leaves the longer timeouts alone and never shortens.
+        assert_eq!(systems.disrupt_by_grid(0.1, 6.0), Vec::<usize>::new());
+        assert!((systems.modules[0].disrupted - 6.0).abs() < 1e-5);
+        // The timeout is capped however hard the breach was.
+        let mut other = ShipSystems {
+            modules: vec![module("beam", Vec2::ZERO, 20.0)],
+            ..ShipSystems::default()
+        };
+        other.modules[0].grid_dependence = 1.0;
+        other.disrupt_by_grid(5.0, 6.0);
+        assert!((other.modules[0].disrupted - 6.0).abs() < 1e-5);
+
+        systems.update_disruption(6.0);
+        assert_eq!(systems.disrupted_names().len(), 0);
     }
 
     #[test]
@@ -1439,6 +1609,8 @@ pub(crate) mod tests {
         assert!(!systems.modules[0].operational);
         assert_eq!(systems.operational(), 1);
         assert_eq!(systems.offline_names(), vec!["nose"]);
-        assert_eq!(systems.nearest_module(Vec2::new(25.0, 0.0), 40.0), Some(1));
+        let shares = systems.spread_damage(Vec2::new(25.0, 0.0), 1.0, 40.0);
+        assert_eq!(shares.len(), 1, "an offline module takes no more damage");
+        assert_eq!(shares[0].0, 1);
     }
 }

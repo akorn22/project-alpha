@@ -624,3 +624,36 @@ batteries and utilities are still repaired as before.
 **Consequences:** armour damage is permanent within a fight, so stripping a
 region is a lasting advantage. Restoring armour belongs to between-fight repair
 in the overworld layer.
+
+## 0030 — Shield breaches never bleed or damage modules; internal damage is split from hull damage
+
+**Context:** a shield collapse bled the breaking hit into armour and structure
+and disrupted two random modules, so a breach was both random and unrelated to
+how hard the shield had been overrun. Separately, the structure damage that got
+through armour hurt the hull pool and the nearest module in full, so the same
+damage was counted twice, one module absorbed every leak, and modules went
+offline in a handful of hits.
+
+**Decision:**
+
+* A shield absorbs the hit that breaks it whole. The overflow, the damage
+  beyond what the pool still held, scaled by the damage type's `overflow_factor`,
+  lengthens the lockout and gives the breach a severity (overflow over shield
+  capacity). After the lockout the shield restarts with `shield_restart_fraction`
+  of its pool (empty by default) and recharges normally.
+* A breach causes no damage. Each module has a `grid_dependence` (default by
+  kind) and is knocked out for `severity × dependence × shield_disruption_time`.
+  The random selection and `shield_disruption_count` are removed.
+* What gets through armour is split once by `hull_share` into hull damage and
+  internal damage. The structure multipliers were raised by `1 / hull_share` so
+  hull toughness stays the same. Internal damage is reduced by the struck
+  region's exposure (intact armour protects what is under it), spread over the
+  working non-plating modules around the impact with a distance falloff, and
+  goes to the hull if no module can take it.
+
+**Consequences:** modules survive far more hits (a fighter's first module goes
+at about half the hits that kill it, a cruiser's much later), clusters wear down
+together, and shield breakers like ion matter for the systems rather than the
+hull. Numbers are first estimates to be balanced with more module and weapon
+families. Armour layers, the armour floor and large-hit bias, and enclosed
+armour regions that cannot be hit yet are the next steps of the damage rework.

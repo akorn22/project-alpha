@@ -116,8 +116,13 @@ fn base_content_has_a_combat_ruleset() {
     let report = load_mods(&mods_root());
     let combat = report.db.combat().expect("base combat rules exist");
     assert_eq!(combat.id.as_str(), "base.combat.default");
-    assert_eq!(combat.damage_types.kinetic.structure_damage, 1.15);
+    assert_eq!(combat.damage_types.kinetic.structure_damage, 1.75);
     assert_eq!(combat.damage_types.thermal.armor_resistance, 0.7);
+    assert!(
+        combat.damage_types.ion.overflow_factor > combat.damage_types.kinetic.overflow_factor,
+        "ion breaches shields harder"
+    );
+    assert!(combat.damage_types.ion.hull_share < combat.damage_types.kinetic.hull_share);
     assert!(combat.beam_pulse_interval > 0.0);
 }
 

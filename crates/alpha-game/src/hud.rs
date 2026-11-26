@@ -486,10 +486,9 @@ fn shield_label(shield: Option<&ShieldState>) -> String {
                 "SHIELD {:.0} / {:.0} (+{:.1}/s)",
                 shield.current, shield.max, shield.regen
             ),
-            ShieldStatus::Overloaded => format!(
-                "SHIELD DOWN - RECHARGING {:.0} / {:.0}",
-                shield.current, shield.max
-            ),
+            ShieldStatus::Overloaded => {
+                format!("SHIELD BREACHED - BACK IN {:.1}s", shield.lockout_remaining)
+            }
             ShieldStatus::ChargingUp => {
                 format!("SHIELD CHARGING {:.1}s", shield.chargeup_remaining)
             }

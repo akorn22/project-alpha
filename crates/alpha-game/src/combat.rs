@@ -18,7 +18,7 @@ use crate::arena::{Arena, Encounter};
 use crate::content::CombatRules;
 use crate::ship::{
     AutofireTarget, FireRequest, Health, PlayerShip, SelectedTarget, ShipBody, ShipEnergy,
-    ShipSystems, Team, set_module_online,
+    ShipSystems, Team, apply_internal_damage,
 };
 use crate::state::{AppState, playing};
 use crate::visuals::{self, FxRng};
@@ -964,45 +964,41 @@ fn apply_impacts(
             );
         }
 
-        if result.structure_damage > 0.0
-            && let Some(index) = systems.nearest_module(local_impact, body.radius() * 2.0)
-        {
-            let module_name = systems.modules[index].module.name.clone();
-            let mount = systems.modules[index].mount.clone();
-            let damage =
-                result.structure_damage * rules.damage.profile(impact.damage_type).module_damage;
-            let disabled_module = systems.modules[index].clone();
-            if systems.damage_module(index, damage) {
-                set_module_online(
-                    &mut health,
-                    energy.as_deref_mut().map(|energy| &mut energy.0),
-                    &disabled_module,
-                    false,
-                );
-                let module_pos =
-                    body.state.pos + mount.offset.rotate(Vec2::from_angle(body.state.heading));
-                info!("module disabled: {module_name}");
-                visuals::spawn_burst(
-                    &mut commands,
-                    &mut fx.0,
-                    module_pos,
-                    Color::srgb(1.0, 0.55, 0.2),
-                    10,
-                );
-            }
+        let internal = apply_internal_damage(
+            &mut systems,
+            &mut health,
+            energy.as_deref_mut().map(|energy| &mut energy.0),
+            local_impact,
+            result.internal_damage,
+            body.radius() * rules.module_spread_radius * result.spread,
+        );
+        for module in &internal.disabled {
+            let module_pos = body.state.pos
+                + module
+                    .mount
+                    .offset
+                    .rotate(Vec2::from_angle(body.state.heading));
+            info!("module disabled: {}", module.module.name);
+            visuals::spawn_burst(
+                &mut commands,
+                &mut fx.0,
+                module_pos,
+                Color::srgb(1.0, 0.55, 0.2),
+                10,
+            );
+        }
+        let mut destroyed = result.destroyed;
+        if internal.unabsorbed > 0.0 && !destroyed {
+            health.structure.damage(internal.unabsorbed);
+            destroyed = health.is_destroyed();
         }
 
         if result.shield_collapsed {
-            let mut rng = systems.rng;
-            let disrupted = systems.disrupt(
-                rules.shield_disruption_count as usize,
-                rules.shield_disruption_time,
-                &mut rng,
-            );
-            systems.rng = rng;
-            for index in disrupted {
+            for index in
+                systems.disrupt_by_grid(result.shield_severity, rules.shield_disruption_time)
+            {
                 let name = systems.modules[index].module.name.clone();
-                info!(module = %name, "shield collapse disrupted a system");
+                info!(module = %name, "shield breach knocked out a system");
             }
             visuals::spawn_burst(
                 &mut commands,
@@ -1021,7 +1017,7 @@ fn apply_impacts(
             };
             visuals::spawn_burst(&mut commands, &mut fx.0, impact.point, color, 4);
         }
-        if result.destroyed {
+        if destroyed {
             commands.entity(impact.target).despawn();
             if player.is_some() {
                 next.set(AppState::Dead);

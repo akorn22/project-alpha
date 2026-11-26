@@ -3,7 +3,10 @@
 //! The hull is a global `Structure` pool. Armour regions sit in front of it as
 //! separate health pools with their own mitigation value. A hit finds the
 //! region containing its hull-local impact point and splits the damage between
-//! armour and structure using the weapon's damage type.
+//! armour and what gets through. What gets through is split once more, by the
+//! weapon's damage type, into hull damage (the structure pool) and internal
+//! damage (ship modules), so nothing is counted twice. Intact armour shields
+//! the internals: they are exposed in proportion to how worn the region is.
 //!
 //! Keeping this in `alpha-sim` makes the formula testable and replayable. The
 //! game owns the polygon data and the visuals; this module only does geometry
@@ -91,6 +94,14 @@ pub struct DamageProfile {
     pub module_damage: f32,
     /// Damage against rockets/torpedoes (point defence).
     pub projectile_damage: f32,
+    /// Share of the damage that gets through armour that goes to the hull
+    /// structure; the rest goes to internal modules.
+    pub hull_share: f32,
+    /// Multiplier on the radius over which internal damage is spread.
+    pub spread: f32,
+    /// How much a shield breach by this type counts for: it scales the
+    /// overflow, and with it the lockout and the grid timeouts.
+    pub overflow_factor: f32,
 }
 
 impl DamageType {
@@ -107,6 +118,9 @@ pub struct DamageRules {
     pub thermal: DamageProfile,
     pub explosive: DamageProfile,
     pub ion: DamageProfile,
+    /// Share of the internal damage that reaches modules behind an intact
+    /// armour region. It rises to 1 as the region wears down.
+    pub min_exposure: f32,
 }
 
 impl Default for DamageRules {
@@ -115,29 +129,38 @@ impl Default for DamageRules {
             kinetic: DamageProfile {
                 armor_resistance: 1.0,
                 armor_damage: 0.8,
-                structure_damage: 1.15,
+                structure_damage: 1.75,
                 shield_damage: 0.5,
                 impulse: 1.0,
                 module_damage: 1.0,
                 projectile_damage: 1.0,
+                hull_share: 0.65,
+                spread: 1.0,
+                overflow_factor: 1.0,
             },
             thermal: DamageProfile {
                 armor_resistance: 0.7,
                 armor_damage: 1.1,
-                structure_damage: 0.8,
+                structure_damage: 1.6,
                 shield_damage: 1.0,
                 impulse: 0.1,
                 module_damage: 1.2,
                 projectile_damage: 1.2,
+                hull_share: 0.5,
+                spread: 1.0,
+                overflow_factor: 1.0,
             },
             explosive: DamageProfile {
                 armor_resistance: 1.1,
                 armor_damage: 1.5,
-                structure_damage: 1.1,
+                structure_damage: 2.4,
                 shield_damage: 0.7,
                 impulse: 1.6,
                 module_damage: 1.4,
                 projectile_damage: 1.5,
+                hull_share: 0.45,
+                spread: 1.5,
+                overflow_factor: 1.0,
             },
             ion: DamageProfile {
                 armor_resistance: 0.4,
@@ -147,7 +170,11 @@ impl Default for DamageRules {
                 impulse: 0.2,
                 module_damage: 1.8,
                 projectile_damage: 0.3,
+                hull_share: 0.1,
+                spread: 1.2,
+                overflow_factor: 2.0,
             },
+            min_exposure: 0.4,
         }
     }
 }
@@ -292,60 +319,72 @@ impl ShipHealth {
         let profile = rules.profile(damage_type);
         let mut shield_damage = 0.0;
         let mut shield_collapsed = false;
+        let mut shield_overflow = 0.0;
+        let mut shield_severity = 0.0;
         let mut damage = damage;
         if let Some(shield) = &mut self.shield {
-            let absorb = shield.absorb(damage, profile.shield_damage);
+            let absorb = shield.absorb(damage, profile.shield_damage, profile.overflow_factor);
             shield_damage = absorb.absorbed;
             shield_collapsed = absorb.collapsed;
+            shield_overflow = absorb.overflow;
+            shield_severity = absorb.severity;
             damage = absorb.bleed;
         }
         if damage <= 0.0 {
             return HitResult {
-                region: None,
-                armor_damage: 0.0,
-                structure_damage: 0.0,
-                destroyed: false,
-                newly_stripped: false,
-                ignored: shield_damage <= 0.0,
                 shield_damage,
                 shield_collapsed,
+                shield_overflow,
+                shield_severity,
+                ignored: shield_damage <= 0.0,
+                ..HitResult::ignored(None)
             };
         }
 
         let mut armor_damage = 0.0;
-        let mut structure_damage = damage * profile.structure_damage;
+        // Share of the hit that gets through the armour.
+        let mut penetration = 1.0;
+        let mut exposure = 1.0;
         let mut newly_stripped = false;
 
         if let Some(index) = region_index
             && let Some(region) = self.armor.get_mut(index)
+            && !region.stripped
         {
-            if region.stripped {
-                structure_damage = damage * profile.structure_damage;
-            } else {
-                let effective_armor = region.armor.max(0.0) * profile.armor_resistance;
-                let denominator = (damage + effective_armor).max(f32::EPSILON);
-                let penetration = (damage / denominator).clamp(0.0, 1.0);
-                armor_damage = damage * (1.0 - penetration) * profile.armor_damage;
-                structure_damage = damage * penetration * profile.structure_damage;
+            let effective_armor = region.armor.max(0.0) * profile.armor_resistance;
+            let denominator = (damage + effective_armor).max(f32::EPSILON);
+            penetration = (damage / denominator).clamp(0.0, 1.0);
+            armor_damage = damage * (1.0 - penetration) * profile.armor_damage;
 
-                region.health = (region.health - armor_damage).max(0.0);
-                if region.health <= 0.0 {
-                    region.stripped = true;
-                    newly_stripped = true;
-                }
+            region.health = (region.health - armor_damage).max(0.0);
+            if region.health <= 0.0 {
+                region.stripped = true;
+                newly_stripped = true;
+            } else {
+                let min_exposure = rules.min_exposure.clamp(0.0, 1.0);
+                exposure = min_exposure + (1.0 - min_exposure) * (1.0 - region.fraction());
             }
         }
+
+        let through = damage * penetration;
+        let hull_share = profile.hull_share.clamp(0.0, 1.0);
+        let structure_damage = through * hull_share * profile.structure_damage;
+        let internal_damage = through * (1.0 - hull_share) * profile.module_damage * exposure;
 
         let outcome = self.structure.damage(structure_damage);
         HitResult {
             region: region_index,
             armor_damage,
             structure_damage,
+            internal_damage,
+            spread: profile.spread,
             destroyed: outcome == Damage::Destroyed,
             newly_stripped,
-            ignored: outcome == Damage::Ignored && armor_damage <= 0.0,
+            ignored: outcome == Damage::Ignored && armor_damage <= 0.0 && internal_damage <= 0.0,
             shield_damage,
             shield_collapsed,
+            shield_overflow,
+            shield_severity,
         }
     }
 }
@@ -355,7 +394,14 @@ impl ShipHealth {
 pub struct HitResult {
     pub region: Option<usize>,
     pub armor_damage: f32,
+    /// Damage dealt to the hull structure pool.
     pub structure_damage: f32,
+    /// Damage for the ship's modules, already scaled by the damage type and by
+    /// how exposed the struck region left them. The caller spreads it over the
+    /// modules around the impact.
+    pub internal_damage: f32,
+    /// The damage type's multiplier on the spread radius.
+    pub spread: f32,
     pub destroyed: bool,
     pub newly_stripped: bool,
     pub ignored: bool,
@@ -363,6 +409,10 @@ pub struct HitResult {
     pub shield_damage: f32,
     /// True when this hit collapsed the shield and triggered an overload.
     pub shield_collapsed: bool,
+    /// How far the breaking hit overran the shield, in shield-damage units.
+    pub shield_overflow: f32,
+    /// The overflow as a share of the shield's capacity.
+    pub shield_severity: f32,
 }
 
 impl HitResult {
@@ -372,11 +422,15 @@ impl HitResult {
             region,
             armor_damage: 0.0,
             structure_damage: 0.0,
+            internal_damage: 0.0,
+            spread: 1.0,
             destroyed: false,
             newly_stripped: false,
             ignored: true,
             shield_damage: 0.0,
             shield_collapsed: false,
+            shield_overflow: 0.0,
+            shield_severity: 0.0,
         }
     }
 }
@@ -486,6 +540,95 @@ mod tests {
     }
 
     #[test]
+    fn a_breach_absorbs_the_whole_hit_and_reports_how_far_it_overran() {
+        use crate::shield::ShieldState;
+
+        let mut health = ShipHealth::with_shield(
+            Structure::new(100.0),
+            vec![region("core", 10.0, 100.0)],
+            Some(ShieldState::new(10.0, 5.0, 4.0)),
+        );
+        let rules = DamageRules::default();
+        // 50 kinetic x 0.5 = 25 effective against a pool of 10.
+        let hit = health.resolve_hit_with_rules(Vec2::ZERO, 50.0, DamageType::Kinetic, &rules);
+        assert!(hit.shield_collapsed);
+        assert!((hit.shield_overflow - 15.0).abs() < 1e-4);
+        assert!((hit.shield_severity - 1.5).abs() < 1e-4);
+        assert_eq!(hit.structure_damage, 0.0);
+        assert_eq!(hit.internal_damage, 0.0);
+        assert_eq!(hit.armor_damage, 0.0);
+        assert_eq!(health.structure.current, 100.0);
+        assert_eq!(health.armor[0].health, 100.0);
+    }
+
+    #[test]
+    fn ion_overruns_a_shield_harder_than_kinetic() {
+        use crate::shield::ShieldState;
+
+        let overflow = |damage_type| {
+            let mut health = ShipHealth::with_shield(
+                Structure::new(100.0),
+                Vec::new(),
+                Some(ShieldState::new(10.0, 5.0, 4.0)),
+            );
+            health
+                .resolve_hit_with_rules(Vec2::ZERO, 30.0, damage_type, &DamageRules::default())
+                .shield_severity
+        };
+        // Same damage, but ion is both more efficient against shields and
+        // counts double for the breach.
+        assert!(overflow(DamageType::Ion) > 2.0 * overflow(DamageType::Kinetic));
+    }
+
+    #[test]
+    fn what_gets_through_is_split_once_between_hull_and_internals() {
+        let mut health = ShipHealth::new(Structure::new(1000.0), Vec::new());
+        let rules = DamageRules::default();
+        let profile = rules.profile(DamageType::Kinetic);
+        let hit = health.resolve_hit_with_rules(Vec2::ZERO, 100.0, DamageType::Kinetic, &rules);
+        assert!(
+            (hit.structure_damage - 100.0 * profile.hull_share * profile.structure_damage).abs()
+                < 1e-3
+        );
+        assert!(
+            (hit.internal_damage - 100.0 * (1.0 - profile.hull_share) * profile.module_damage)
+                .abs()
+                < 1e-3,
+            "no armour: fully exposed"
+        );
+    }
+
+    #[test]
+    fn intact_armour_shields_the_internals_and_a_worn_region_exposes_them() {
+        let rules = DamageRules::default();
+        let internal = |health_fraction: f32| {
+            let mut regions = vec![region("core", 10.0, 1000.0)];
+            regions[0].health = 1000.0 * health_fraction;
+            let mut health = ShipHealth::new(Structure::new(1000.0), regions);
+            health
+                .resolve_hit_with_rules(Vec2::ZERO, 40.0, DamageType::Kinetic, &rules)
+                .internal_damage
+        };
+        assert!(internal(1.0) < internal(0.5));
+        assert!(internal(0.5) < internal(0.1));
+    }
+
+    #[test]
+    fn a_stripped_region_exposes_the_internals_fully() {
+        let rules = DamageRules::default();
+        let mut stripped = region("core", 10.0, 5.0);
+        stripped.stripped = true;
+        stripped.health = 0.0;
+        let mut health = ShipHealth::new(Structure::new(1000.0), vec![stripped]);
+        let profile = rules.profile(DamageType::Kinetic);
+        let hit = health.resolve_hit_with_rules(Vec2::ZERO, 40.0, DamageType::Kinetic, &rules);
+        assert!(
+            (hit.internal_damage - 40.0 * (1.0 - profile.hull_share) * profile.module_damage).abs()
+                < 1e-3
+        );
+    }
+
+    #[test]
     fn a_manually_disabled_shield_never_collapses() {
         use crate::shield::ShieldState;
 
@@ -581,7 +724,7 @@ mod tests {
     #[test]
     fn a_hull_without_regions_still_dies() {
         let mut health = ShipHealth::new(Structure::new(10.0), Vec::new());
-        let hit = health.resolve_hit(Vec2::ZERO, 10.0, DamageType::Kinetic);
+        let hit = health.resolve_hit(Vec2::ZERO, 20.0, DamageType::Kinetic);
         assert_eq!(hit.region, None);
         assert!(hit.destroyed);
         assert!(health.is_destroyed());

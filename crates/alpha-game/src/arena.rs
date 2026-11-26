@@ -133,11 +133,6 @@ fn effective_spawn<'a>(
         .map_or(base, |ship| &ship.spawn)
 }
 
-fn spawn_seed(scenario_id: &str, spawn_index: usize) -> u64 {
-    seed_from(scenario_id)
-        ^ (u64::try_from(spawn_index).unwrap_or(u64::MAX)).wrapping_mul(0x9E37_79B9_7F4A_7C15)
-}
-
 fn spawn_scenario(
     commands: &mut Commands,
     db: &alpha_content::ContentDb,
@@ -156,7 +151,6 @@ fn spawn_scenario(
         Team::Player,
         true,
         scenario.id.as_str(),
-        spawn_seed(scenario.id.as_str(), 0),
     ) {
         debug!(?player, "player spawned");
     }
@@ -172,7 +166,6 @@ fn spawn_scenario(
             Team::Player,
             false,
             scenario.id.as_str(),
-            spawn_seed(scenario.id.as_str(), index + 1),
         )
         .is_none()
         {
@@ -190,7 +183,6 @@ fn spawn_scenario(
             Team::Hostile,
             false,
             scenario.id.as_str(),
-            spawn_seed(scenario.id.as_str(), 1 + scenario.allies.len() + index),
         )
         .is_none()
         {

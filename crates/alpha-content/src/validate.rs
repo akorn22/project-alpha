@@ -201,7 +201,16 @@ fn check_combat(problems: &mut Vec<ContentError>, combat: &Sourced<CombatDef>) {
         ("collision_damage_scale", combat.collision_damage_scale),
         ("collision_min_impulse", combat.collision_min_impulse),
         ("shield_chargeup_time", combat.shield_chargeup_time),
+        ("shield_overload_base", combat.shield_overload_base),
+        (
+            "shield_overload_per_damage",
+            combat.shield_overload_per_damage,
+        ),
+        ("shield_overload_max", combat.shield_overload_max),
+        ("shield_restart_fraction", combat.shield_restart_fraction),
         ("shield_disruption_time", combat.shield_disruption_time),
+        ("module_min_exposure", combat.module_min_exposure),
+        ("module_spread_radius", combat.module_spread_radius),
         ("module_repair_rate", combat.module_repair_rate),
     ] {
         if !non_negative(value) {

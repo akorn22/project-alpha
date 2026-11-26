@@ -39,8 +39,11 @@ pub struct CombatRules {
     /// Collision impulse below which ships only bump.
     pub collision_min_impulse: f32,
     pub beam_pulse_interval: f32,
-    pub shield_disruption_count: u32,
+    /// Longest grid timeout a breach causes, in seconds.
     pub shield_disruption_time: f32,
+    /// Radius over which internal damage spreads, as a share of the hull
+    /// radius.
+    pub module_spread_radius: f32,
     pub module_repair_rate: f32,
     pub module_online_fraction: f32,
 }
@@ -56,8 +59,8 @@ impl Default for CombatRules {
             collision_damage_scale: 0.013,
             collision_min_impulse: 1550.0,
             beam_pulse_interval: 0.1,
-            shield_disruption_count: 2,
-            shield_disruption_time: 3.0,
+            shield_disruption_time: 6.0,
+            module_spread_radius: 0.4,
             module_repair_rate: 0.05,
             module_online_fraction: 0.5,
         }
@@ -102,6 +105,7 @@ fn combat_rules(db: &ContentDb) -> CombatRules {
                 thermal: damage_profile(&table.thermal),
                 explosive: damage_profile(&table.explosive),
                 ion: damage_profile(&table.ion),
+                min_exposure: combat.module_min_exposure,
             },
             impulse_gain: combat.impulse_gain,
             max_hit_delta_v: combat.max_hit_delta_v,
@@ -110,8 +114,8 @@ fn combat_rules(db: &ContentDb) -> CombatRules {
             collision_damage_scale: combat.collision_damage_scale,
             collision_min_impulse: combat.collision_min_impulse,
             beam_pulse_interval: combat.beam_pulse_interval,
-            shield_disruption_count: combat.shield_disruption_count,
             shield_disruption_time: combat.shield_disruption_time,
+            module_spread_radius: combat.module_spread_radius,
             module_repair_rate: combat.module_repair_rate,
             module_online_fraction: combat.module_online_fraction,
         }
@@ -127,6 +131,9 @@ fn damage_profile(def: &DamageProfileDef) -> DamageProfile {
         impulse: def.impulse,
         module_damage: def.module_damage,
         projectile_damage: def.projectile_damage,
+        hull_share: def.hull_share,
+        spread: def.spread,
+        overflow_factor: def.overflow_factor,
     }
 }
 

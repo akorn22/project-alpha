@@ -184,9 +184,14 @@ effect: (
    (never "no region" while the hull has regions). A hull with no regions uses
    the implicit structure-only path.
 4. Resolve the hit with the damage formula below against that region.
-5. **Module damage.** The nearest module to the impact point (existing 0019
-   rule) takes `structure_damage_dealt × type.module_damage` plus any direct
-   blast damage (section 2). Armour absorbed damage never reaches modules.
+5. **Module damage.** What gets through armour is split by the damage type's
+   `hull_share` into hull damage (structure) and internal damage. Internal
+   damage is multiplied by `module_damage` and by the struck region's exposure
+   (`module_min_exposure` while intact, rising to 1 as it wears down, 1 when
+   stripped) and spread over the working, non-plating modules around the impact
+   with a distance falloff over `module_spread_radius × hull radius × type.spread`;
+   the nearest takes the most. Internal damage with no working module to take it
+   goes to the hull. Armour absorbed damage never reaches modules.
 6. When a region's armour health reaches zero it is **stripped**.
 7. When structure reaches zero the ship dies.
 
@@ -904,20 +909,23 @@ Damage flow, per hit:
 
 1. If the shield is `Up`, damage is multiplied by the weapon type's
    `shield_damage` and subtracted from `current`.
-2. If `current` reaches 0, the shield **collapses**. The leftover, converted back
-   (`leftover / type.shield_damage`), **bleeds into armour/structure** as the
-   same hit's remaining damage. This prevents a heavy hit from being fully
-   erased by a nearly empty shield. Impulse is applied regardless of shields
-   (physical impacts still shove).
-3. On collapse the state becomes `Overloaded` and the shield **disrupts** up to `disruption_count` (default 2) systems for
-   `disruption_time` (default 3 s). Candidates are enabled weapon, engine and
-   utility modules (not shields, reactors, batteries or armour); selected with
-   the ship's RNG without replacement. A disrupted module behaves as disabled
-   for the duration but keeps its health.
-4. While `Overloaded` the shield absorbs nothing and cannot be switched on. It
-   recharges at its normal `regen` rate with no `recharge_delay`, paying
-   `regen_cost` under the brownout grants. When it is full it comes back `Up`
-   on its own, so the next collapse always needs a full pool drained.
+2. If `current` reaches 0, the shield **breaches**. The breaking hit is
+   **absorbed whole**: nothing bleeds into armour or structure. What it had left
+   over, `overflow = (effective - current) × type.overflow_factor`, decides the
+   lockout and the severity. Impulse is applied regardless of shields (physical
+   impacts still shove).
+3. On breach the state becomes `Overloaded` for `shield_overload_base +
+   overflow × shield_overload_per_damage` seconds (at most `shield_overload_max`).
+   No damage goes to modules. Instead every working module is knocked out for
+   `severity × grid_dependence × shield_disruption_time` seconds (never more than
+   `shield_disruption_time`), where `severity = overflow / shield capacity` and
+   `grid_dependence` (0 to 1) says how much the module relies on the energy
+   grid. A knocked-out module behaves as disabled for the duration but keeps its
+   health, and the crew has nothing to repair.
+4. While `Overloaded` the shield absorbs nothing, cannot be switched on and does
+   not regenerate. When the lockout ends it comes back `Up` with
+   `shield_restart_fraction` of its pool (empty by default) and recharges as
+   usual, including the `recharge_delay`.
 
 Manual disable (`X`):
 

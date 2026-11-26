@@ -13,7 +13,7 @@ use bevy::prelude::*;
 use std::collections::BTreeMap;
 
 use crate::content::CombatRules;
-use crate::ship::{Health, PlayerShip, ShipBody, ShipEnergy, ShipSystems, set_module_online};
+use crate::ship::{Health, PlayerShip, ShipBody, ShipEnergy, ShipSystems, apply_internal_damage};
 use crate::state::AppState;
 use crate::visuals::{self, FxRng};
 
@@ -139,39 +139,33 @@ pub fn ship_collisions(
         let local_impact = Vec2::from_angle(-body.state.heading).rotate(point - body.state.pos);
         let result =
             health.resolve_hit_with_rules(local_impact, amount, DamageType::Kinetic, &rules.damage);
-        let module_damage =
-            result.structure_damage * rules.damage.profile(DamageType::Kinetic).module_damage * 0.5;
-        if module_damage > 0.0
-            && let Some(index) = systems.nearest_module(local_impact, body.radius() * 2.0)
-        {
-            let module_name = systems.modules[index].module.name.clone();
-            let disabled_module = systems.modules[index].clone();
-            if systems.damage_module(index, module_damage) {
-                set_module_online(
-                    &mut health,
-                    energy.as_deref_mut().map(|energy| &mut energy.0),
-                    &disabled_module,
-                    false,
-                );
-                info!("module disabled by collision: {module_name}");
-            }
+        let internal = apply_internal_damage(
+            &mut systems,
+            &mut health,
+            energy.as_deref_mut().map(|energy| &mut energy.0),
+            local_impact,
+            result.internal_damage,
+            body.radius() * rules.module_spread_radius * result.spread,
+        );
+        for module in &internal.disabled {
+            info!("module disabled by collision: {}", module.module.name);
+        }
+        let mut destroyed = result.destroyed;
+        if internal.unabsorbed > 0.0 && !destroyed {
+            health.structure.damage(internal.unabsorbed);
+            destroyed = health.is_destroyed();
         }
 
         if result.shield_collapsed {
-            let mut rng = systems.rng;
-            let disrupted = systems.disrupt(
-                rules.shield_disruption_count as usize,
-                rules.shield_disruption_time,
-                &mut rng,
-            );
-            systems.rng = rng;
-            for index in disrupted {
+            for index in
+                systems.disrupt_by_grid(result.shield_severity, rules.shield_disruption_time)
+            {
                 let name = systems.modules[index].module.name.clone();
-                info!(module = %name, "collision shield collapse disrupted a system");
+                info!(module = %name, "collision shield breach knocked out a system");
             }
         }
 
-        if result.destroyed {
+        if destroyed {
             commands.entity(entity).despawn();
             if player.is_some() {
                 next.set(AppState::Dead);
@@ -215,9 +209,9 @@ mod tests {
             .init_resource::<NextState<AppState>>()
             .add_systems(Update, ship_collisions);
 
-        let (a_body, a_health, a_systems) = test_ship(Vec2::ZERO, Vec2::new(100.0, 0.0), 100.0);
+        let (a_body, a_health, a_systems) = test_ship(Vec2::ZERO, Vec2::new(100.0, 0.0), 5000.0);
         let (b_body, b_health, b_systems) =
-            test_ship(Vec2::new(15.0, 0.0), Vec2::new(-100.0, 0.0), 100.0);
+            test_ship(Vec2::new(15.0, 0.0), Vec2::new(-100.0, 0.0), 5000.0);
         let a = app.world_mut().spawn((a_body, a_health, a_systems)).id();
         let b = app.world_mut().spawn((b_body, b_health, b_systems)).id();
 
@@ -232,11 +226,11 @@ mod tests {
             b_body.state.pos
         );
         assert!(
-            app.world().get::<Health>(a).unwrap().structure.current < 100.0,
+            app.world().get::<Health>(a).unwrap().structure.current < 5000.0,
             "a should take collision damage"
         );
         assert!(
-            app.world().get::<Health>(b).unwrap().structure.current < 100.0,
+            app.world().get::<Health>(b).unwrap().structure.current < 5000.0,
             "b should take collision damage"
         );
         assert!(a_body.state.vel.x < 0.0, "a should be bounced back");
@@ -276,15 +270,15 @@ mod tests {
             .init_resource::<NextState<AppState>>()
             .add_systems(Update, ship_collisions);
         let (mut a_body, a_health, a_systems) =
-            test_ship(Vec2::ZERO, Vec2::new(closing * 0.5, 0.0), 1000.0);
+            test_ship(Vec2::ZERO, Vec2::new(closing * 0.5, 0.0), 100_000.0);
         let (mut b_body, b_health, b_systems) =
-            test_ship(Vec2::new(19.0, 0.0), Vec2::new(-closing * 0.5, 0.0), 1000.0);
+            test_ship(Vec2::new(19.0, 0.0), Vec2::new(-closing * 0.5, 0.0), 100_000.0);
         a_body.params.mass = mass;
         b_body.params.mass = mass;
         let a = app.world_mut().spawn((a_body, a_health, a_systems)).id();
         app.world_mut().spawn((b_body, b_health, b_systems));
         app.update();
-        1000.0 - app.world().get::<Health>(a).unwrap().structure.current
+        100_000.0 - app.world().get::<Health>(a).unwrap().structure.current
     }
 
     #[test]

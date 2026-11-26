@@ -548,10 +548,59 @@ pub struct ModuleDef {
     /// invent tags; unknown tags simply never match.
     #[serde(default)]
     pub tags: Vec<String>,
+    /// How much this module relies on the ship's energy grid, from 0 (not at
+    /// all) to 1 (completely). A shield breach knocks out grid-bound systems
+    /// for a time that scales with it. Omitted: a default from the module's
+    /// kind (see [`ModuleDef::grid_dependence`]).
+    #[serde(default)]
+    pub grid_dependence: Option<f32>,
     pub effect: ModuleKind,
 }
 
 impl ModuleDef {
+    /// How much this module relies on the energy grid, in `0.0..=1.0`: the
+    /// explicit value, else a default from its kind. Beams and other
+    /// energy-cost weapons are grid-bound; kinetic weapons and launchers have
+    /// autoloaders; reactors, batteries and plating do not depend on the grid.
+    #[must_use]
+    pub fn grid_dependence(&self, weapon: Option<&WeaponDef>) -> f32 {
+        if let Some(value) = self.grid_dependence {
+            return value.clamp(0.0, 1.0);
+        }
+        match &self.effect {
+            ModuleKind::Weapon { .. } => weapon.map_or(0.3, |weapon| {
+                let beam = weapon
+                    .projectile
+                    .as_ref()
+                    .is_some_and(|projectile| projectile.kind == ProjectileKind::Beam);
+                let energy = weapon
+                    .energy
+                    .is_some_and(|cost| cost.per_shot > 0.0 || cost.per_second > 0.0);
+                if beam {
+                    1.0
+                } else if energy {
+                    0.8
+                } else {
+                    0.3
+                }
+            }),
+            ModuleKind::Engine {
+                energy_per_thrust, ..
+            } => {
+                if *energy_per_thrust > 0.0 {
+                    0.5
+                } else {
+                    0.2
+                }
+            }
+            ModuleKind::Shield { .. } => 0.2,
+            ModuleKind::Utility => 0.5,
+            ModuleKind::Armor { .. } | ModuleKind::Reactor { .. } | ModuleKind::Battery { .. } => {
+                0.0
+            }
+        }
+    }
+
     /// The armour region this module reinforces when fitted to `mount`: its
     /// own region if it names one, otherwise the mount's. `None` for
     /// non-armour modules and for a brace in a mount without a region.
@@ -782,12 +831,33 @@ pub struct CombatDef {
     /// Seconds from switching a shield on until it absorbs hits.
     #[serde(default = "default_shield_chargeup_time")]
     pub shield_chargeup_time: f32,
-    /// Number of systems disrupted when a shield collapses.
-    #[serde(default = "default_shield_disruption_count")]
-    pub shield_disruption_count: u32,
-    /// Seconds a disrupted system stays offline.
+    /// Seconds a shield stays locked out after a breach, before any overflow
+    /// is added.
+    #[serde(default = "default_shield_overload_base")]
+    pub shield_overload_base: f32,
+    /// Extra lockout seconds per point of overflow (damage beyond what the
+    /// shield still held).
+    #[serde(default = "default_shield_overload_per_damage")]
+    pub shield_overload_per_damage: f32,
+    /// Longest lockout one breach can cause, in seconds.
+    #[serde(default = "default_shield_overload_max")]
+    pub shield_overload_max: f32,
+    /// Share of its pool a shield has when the lockout ends.
+    #[serde(default)]
+    pub shield_restart_fraction: f32,
+    /// Longest time a breach takes out a system that depends completely on the
+    /// energy grid, in seconds. Less dependent systems are out for a share of
+    /// it, and a weaker breach shortens it too.
     #[serde(default = "default_shield_disruption_time")]
     pub shield_disruption_time: f32,
+    /// Share of internal damage that reaches modules behind an intact armour
+    /// region; it rises to 1 as the region wears down.
+    #[serde(default = "default_module_min_exposure")]
+    pub module_min_exposure: f32,
+    /// Radius over which internal damage spreads across modules, as a share of
+    /// the hull radius (before the damage type's own spread multiplier).
+    #[serde(default = "default_module_spread_radius")]
+    pub module_spread_radius: f32,
     /// Share of a module's max health the crew repairs per second, assuming a
     /// full crew. The crew works on one module at a time.
     #[serde(default = "default_module_repair_rate")]
@@ -823,11 +893,23 @@ fn default_beam_pulse_interval() -> f32 {
 fn default_shield_chargeup_time() -> f32 {
     0.5
 }
-fn default_shield_disruption_count() -> u32 {
-    2
+fn default_shield_overload_base() -> f32 {
+    3.0
+}
+fn default_shield_overload_per_damage() -> f32 {
+    0.05
+}
+fn default_shield_overload_max() -> f32 {
+    12.0
 }
 fn default_shield_disruption_time() -> f32 {
-    3.0
+    6.0
+}
+fn default_module_min_exposure() -> f32 {
+    0.4
+}
+fn default_module_spread_radius() -> f32 {
+    0.4
 }
 fn default_module_repair_rate() -> f32 {
     0.05
@@ -870,39 +952,69 @@ pub struct DamageProfileDef {
     pub impulse: f32,
     pub module_damage: f32,
     pub projectile_damage: f32,
+    /// Share of the damage that gets through armour that hurts the hull
+    /// structure; the rest is internal damage to modules.
+    #[serde(default = "default_hull_share")]
+    pub hull_share: f32,
+    /// Multiplier on the radius over which internal damage spreads.
+    #[serde(default = "default_spread")]
+    pub spread: f32,
+    /// How much a shield breach by this type counts for (lockout and grid
+    /// timeouts).
+    #[serde(default = "default_overflow_factor")]
+    pub overflow_factor: f32,
+}
+
+fn default_hull_share() -> f32 {
+    0.65
+}
+fn default_spread() -> f32 {
+    1.0
+}
+fn default_overflow_factor() -> f32 {
+    1.0
 }
 
 fn default_kinetic_profile() -> DamageProfileDef {
     DamageProfileDef {
         armor_resistance: 1.0,
         armor_damage: 0.8,
-        structure_damage: 1.15,
+        structure_damage: 1.75,
         shield_damage: 0.5,
         impulse: 1.0,
         module_damage: 1.0,
         projectile_damage: 1.0,
+        hull_share: 0.65,
+        spread: 1.0,
+        overflow_factor: 1.0,
     }
 }
 fn default_thermal_profile() -> DamageProfileDef {
     DamageProfileDef {
         armor_resistance: 0.7,
         armor_damage: 1.1,
-        structure_damage: 0.8,
+        structure_damage: 1.6,
         shield_damage: 1.0,
         impulse: 0.1,
         module_damage: 1.2,
         projectile_damage: 1.2,
+        hull_share: 0.5,
+        spread: 1.0,
+        overflow_factor: 1.0,
     }
 }
 fn default_explosive_profile() -> DamageProfileDef {
     DamageProfileDef {
         armor_resistance: 1.1,
         armor_damage: 1.5,
-        structure_damage: 1.1,
+        structure_damage: 2.4,
         shield_damage: 0.7,
         impulse: 1.6,
         module_damage: 1.4,
         projectile_damage: 1.5,
+        hull_share: 0.45,
+        spread: 1.5,
+        overflow_factor: 1.0,
     }
 }
 fn default_ion_profile() -> DamageProfileDef {
@@ -914,6 +1026,9 @@ fn default_ion_profile() -> DamageProfileDef {
         impulse: 0.2,
         module_damage: 1.8,
         projectile_damage: 0.3,
+        hull_share: 0.1,
+        spread: 1.2,
+        overflow_factor: 2.0,
     }
 }
 

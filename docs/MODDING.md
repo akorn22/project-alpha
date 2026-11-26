@@ -292,10 +292,14 @@ used, so a mod overrides `base.combat.default` by reusing that ID.
         kinetic: (
             armor_resistance: 1.0,
             armor_damage: 0.8,
-            structure_damage: 1.15,
+            structure_damage: 1.75,
             shield_damage: 0.5,
             impulse: 1.0,
             module_damage: 1.0,
+            projectile_damage: 1.0,
+            hull_share: 0.65,       // of what gets through armour: hull vs modules
+            spread: 1.0,            // multiplier on the module spread radius
+            overflow_factor: 1.0,   // how much a shield breach by this type counts
         ),
         // thermal / explosive / ion have the same shape
     ),
@@ -312,7 +316,13 @@ Omitted fields keep the code defaults. The other fields, with their defaults:
 | `max_hit_spin_share` | 0.3 | largest change in angular speed one hit or recoil may cause, as a share of the ship's own turn rate; the lower of this and `max_hit_spin` applies |
 | `beam_pulse_interval` | 0.1 | seconds between beam damage pulses |
 | `shield_chargeup_time` | 0.5 | seconds from switching a shield on until it absorbs |
-| `shield_disruption_count` / `shield_disruption_time` | 2 / 3.0 | systems disrupted by a shield collapse, and for how long |
+| `shield_overload_base` | 3.0 | seconds a shield stays locked out after a breach, before any overflow is added |
+| `shield_overload_per_damage` | 0.05 | extra lockout seconds per point of overflow (damage beyond what the shield still held, times the type's `overflow_factor`) |
+| `shield_overload_max` | 12.0 | longest lockout one breach can cause |
+| `shield_restart_fraction` | 0.0 | share of its pool a shield has when the lockout ends (empty by default) |
+| `shield_disruption_time` | 6.0 | seconds a breach takes out a module that depends completely on the energy grid; the breach's severity (overflow / shield capacity) and each module's `grid_dependence` scale it down |
+| `module_min_exposure` | 0.4 | share of internal damage that reaches modules behind an intact armour region; rises to 1 as the region wears down |
+| `module_spread_radius` | 0.4 | radius over which internal damage spreads over modules, as a share of the hull radius (times the type's `spread`) |
 | `module_repair_rate` | 0.05 | share of a module's max health the crew repairs per second |
 | `module_online_fraction` | 0.5 | share of max health at which a disabled module comes back online |
 | `collision_damage_scale` / `collision_min_impulse` | 0.013 / 1550 | collision damage per unit of impulse above the minimum; both ships take it at the contact point. Two Kestrels meeting head on start taking damage at about 40 u/s closing speed; heavier ships hit harder |
@@ -332,9 +342,17 @@ Omitted fields keep the code defaults. The other fields, with their defaults:
 )
 ```
 
-Every fitted module is an independent system with its own health. Projectile
-hits damage the module nearest the impact; at zero health it is **disabled**
-until the crew repairs it (armour plating is never repaired in combat):
+Every fitted module is an independent system with its own health. What gets
+through armour is split by the damage type's `hull_share` into hull damage and
+internal damage. Internal damage is spread over the working modules around the
+impact, the nearest taking the most, and is reduced while the struck armour
+region is intact. At zero health a module is **disabled** until the crew
+repairs it (armour plating is never repaired in combat, and is never a target
+of internal damage). A shield breach adds no damage; it only knocks out modules
+for a while, in proportion to the optional `grid_dependence` of each (0 to 1,
+default by kind: beams 1.0, other energy weapons 0.8, kinetic weapons and
+launchers 0.3, engines 0.5 or 0.2 without an energy cost, utility 0.5, shields
+0.2, reactors, batteries and plating 0):
 
 * weapon modules stop firing,
 * engine modules stop producing thrust (their thruster is disabled),
