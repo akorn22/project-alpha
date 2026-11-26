@@ -259,9 +259,20 @@ scale everything, and `inertia_multiplier` is the per-hull feel knob.
 ```
 Weapon fitting is limited by mount **kind, size and tags**, not by whether the
 mount is a hardpoint or turret. Any weapon that fits may be placed on either.
-`mount_type` is a mount property (`hardpoint` or `turret`); `arc` is the mount's
-half-angle in radians and defaults to about 6° for hardpoints and 120° for
-turrets. Every weapon has a required `turn_rate > 0` and slews inside its
+`mount_type` is a mount property (`hardpoint`, `turret`, `fixed` or
+`broadside`); `arc` is the mount's half-angle in radians. Defaults by type:
+
+| `mount_type` | `arc` | `tracking_mult` | `damage_mult` |
+|---|---|---|---|
+| `hardpoint` | 0.10 (about 6°) | 1.0 | 1.0 |
+| `turret` | 2.1 (about 120°) | 1.0 | 1.0 |
+| `fixed` | 0.01 | 1.0 | 1.1 |
+| `broadside` | 0.9 (about 52°) | 0.6 | 1.0 |
+
+`tracking_mult` multiplies the weapon's slew rate and `damage_mult` its
+damage (beams too); both can be set per mount. `blind: [(from, to), …]` lists
+hull-relative sectors (radians, counter-clockwise from `from`) the mount cannot
+aim into, such as a dorsal turret's view through its own hull. Every weapon has a required `turn_rate > 0` and slews inside its
 mount's arc; a hardpoint simply has a much smaller arc than a turret. It is
 required and must be positive. There is no weapon-level `mounts` field. The
 projectile `kind` controls range:

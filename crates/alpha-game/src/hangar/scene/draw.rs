@@ -205,7 +205,11 @@ pub(super) fn draw_weapon_arc(
         let t = index as f32 / steps as f32;
         let angle = facing + half_arc - 2.0 * half_arc * t;
         let point = center + Vec2::from_angle(angle) * radius;
-        gizmos.line_2d(previous, point, color);
+        // Sectors the hull blocks are left out of the arc.
+        let middle = angle + half_arc / steps as f32;
+        if !mount.is_blind(middle - SHIP_ROTATION) {
+            gizmos.line_2d(previous, point, color);
+        }
         previous = point;
     }
     gizmos.line_2d(

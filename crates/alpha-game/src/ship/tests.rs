@@ -33,6 +33,9 @@ pub(crate) fn module(name: &str, offset: Vec2, health: f32) -> ModuleRuntime {
             armor_region: None,
             mount_type: alpha_content::defs::MountType::Hardpoint,
             arc: None,
+            tracking_mult: None,
+            damage_mult: None,
+            blind: Vec::new(),
         },
         module: ModuleDef {
             id: ModuleId::new(format!("test.module.{name}")).unwrap(),

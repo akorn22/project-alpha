@@ -931,6 +931,31 @@ fn check_ship(problems: &mut Vec<ContentError>, ship: &Sourced<ShipDef>) {
                 format!("mount `{}` arc must be in (0, PI], got {arc}", mount.id),
             ));
         }
+        for (field, value) in [
+            ("tracking_mult", mount.tracking_mult),
+            ("damage_mult", mount.damage_mult),
+        ] {
+            if let Some(value) = value
+                && (!value.is_finite() || value <= 0.0)
+            {
+                problems.push(invalid(
+                    ship,
+                    key.clone(),
+                    format!("mount `{}` {field} must be > 0, got {value}", mount.id),
+                ));
+            }
+        }
+        if mount
+            .blind
+            .iter()
+            .any(|&(from, to)| !from.is_finite() || !to.is_finite())
+        {
+            problems.push(invalid(
+                ship,
+                key.clone(),
+                format!("mount `{}` has a non-finite blind sector", mount.id),
+            ));
+        }
         if let Some(region) = &mount.armor_region
             && !region_ids.contains(region)
         {

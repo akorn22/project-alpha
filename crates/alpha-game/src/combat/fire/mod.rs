@@ -233,10 +233,10 @@ pub(super) fn fire_weapons(
             // a small arc; turrets have a large one. The mount facing still
             // bounds the servo travel.
             let desired_local = wrap_angle(desired_angle - body.state.heading);
-            let relative = angle_difference(mount.angle, desired_local);
-            let target_local = wrap_angle(mount.angle + relative.clamp(-mount.arc(), mount.arc()));
+            let target_local = mount.clamp_aim(desired_local);
             let error = angle_difference(weapon.current_angle, target_local);
-            let step = weapon.spec.turn_rate * control.tracking * alpha_sim::FIXED_DT;
+            let step =
+                weapon.spec.turn_rate * control.tracking * mount.tracking() * alpha_sim::FIXED_DT;
             weapon.current_angle = wrap_angle(weapon.current_angle + error.clamp(-step, step));
             let fire_angle = wrap_angle(body.state.heading + weapon.current_angle);
             let can_fire = angle_difference(fire_angle, desired_angle).abs() <= 0.05;
@@ -271,7 +271,7 @@ pub(super) fn fire_weapons(
                         from: muzzle,
                         direction: Vec2::from_angle(fire_angle),
                         range: weapon.spec.projectile.nominal_range(),
-                        damage: dps * beam_interval * power,
+                        damage: dps * mount.damage() * beam_interval * power,
                         damage_type: weapon.spec.damage_type,
                         projectile: weapon.spec.projectile,
                         order: ids.next(),
@@ -287,6 +287,7 @@ pub(super) fn fire_weapons(
             let interval = weapon.spec.firing.interval;
             let mut shots = 0;
             let mut spec = weapon.spec;
+            spec.damage *= mount.damage();
             spec.spread *= control.spread;
             if let Some(guidance) = &mut spec.projectile.guidance {
                 guidance.seek_range *= control.seek_range;

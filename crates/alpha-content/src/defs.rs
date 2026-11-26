@@ -250,6 +250,17 @@ pub struct MountDef {
     /// Half-angle in radians. Defaults from `mount_type` when omitted.
     #[serde(default)]
     pub arc: Option<f32>,
+    /// Multiplies the fitted weapon's slew rate. Defaults from `mount_type`.
+    #[serde(default)]
+    pub tracking_mult: Option<f32>,
+    /// Multiplies the fitted weapon's damage. Defaults from `mount_type`.
+    #[serde(default)]
+    pub damage_mult: Option<f32>,
+    /// Sectors the weapon cannot aim into, as hull-relative `(from, to)`
+    /// angles in radians, counter-clockwise from `from`. For turrets that
+    /// would otherwise shoot through their own hull.
+    #[serde(default)]
+    pub blind: Vec<(f32, f32)>,
 }
 
 impl MountDef {
@@ -257,6 +268,58 @@ impl MountDef {
     pub fn arc(&self) -> f32 {
         self.arc.unwrap_or_else(|| self.mount_type.default_arc())
     }
+
+    #[must_use]
+    pub fn tracking(&self) -> f32 {
+        self.tracking_mult
+            .unwrap_or_else(|| self.mount_type.default_tracking())
+    }
+
+    #[must_use]
+    pub fn damage(&self) -> f32 {
+        self.damage_mult
+            .unwrap_or_else(|| self.mount_type.default_damage())
+    }
+
+    /// Whether a hull-relative direction falls in one of the blind sectors.
+    #[must_use]
+    pub fn is_blind(&self, angle: f32) -> bool {
+        self.blind
+            .iter()
+            .any(|&(from, to)| sector_offset(angle, from) <= sector_offset(to, from))
+    }
+
+    /// The nearest hull-relative direction this mount can aim at for a
+    /// desired one: clamped to the arc around the mount angle, then moved out
+    /// of any blind sector to its nearer edge.
+    #[must_use]
+    pub fn clamp_aim(&self, desired: f32) -> f32 {
+        let arc = self.arc();
+        let relative = wrap(desired - self.angle).clamp(-arc, arc);
+        let aim = wrap(self.angle + relative);
+        for &(from, to) in &self.blind {
+            if sector_offset(aim, from) <= sector_offset(to, from) {
+                let to_from = sector_offset(aim, from);
+                let to_to = sector_offset(to, aim);
+                return if to_from <= to_to {
+                    wrap(from)
+                } else {
+                    wrap(to)
+                };
+            }
+        }
+        aim
+    }
+}
+
+fn wrap(angle: f32) -> f32 {
+    let turn = std::f32::consts::TAU;
+    (angle + std::f32::consts::PI).rem_euclid(turn) - std::f32::consts::PI
+}
+
+/// Counter-clockwise angle from `from` to `angle`, in `[0, TAU)`.
+fn sector_offset(angle: f32, from: f32) -> f32 {
+    (angle - from).rem_euclid(std::f32::consts::TAU)
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -341,6 +404,11 @@ pub enum MountType {
     #[default]
     Hardpoint,
     Turret,
+    /// A fixed gun: no real arc, a damage bonus for committing the hull to
+    /// the aim.
+    Fixed,
+    /// A flank battery: a wide arc to the side, slower to track.
+    Broadside,
 }
 
 impl std::fmt::Display for MountType {
@@ -355,6 +423,8 @@ impl MountType {
         match self {
             MountType::Hardpoint => "hardpoint",
             MountType::Turret => "turret",
+            MountType::Fixed => "fixed",
+            MountType::Broadside => "broadside",
         }
     }
 
@@ -363,6 +433,24 @@ impl MountType {
         match self {
             MountType::Hardpoint => 0.10,
             MountType::Turret => 2.1,
+            MountType::Fixed => 0.01,
+            MountType::Broadside => 0.9,
+        }
+    }
+
+    #[must_use]
+    pub fn default_tracking(self) -> f32 {
+        match self {
+            MountType::Broadside => 0.6,
+            _ => 1.0,
+        }
+    }
+
+    #[must_use]
+    pub fn default_damage(self) -> f32 {
+        match self {
+            MountType::Fixed => 1.1,
+            _ => 1.0,
         }
     }
 }
@@ -1254,6 +1342,53 @@ pub struct ModManifest {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn mount(mount_type: MountType, angle: f32) -> MountDef {
+        MountDef {
+            id: "m".into(),
+            offset: Vec2::ZERO,
+            angle,
+            size: MountSize::Small,
+            kind: MountKind::Weapon,
+            accepts: Vec::new(),
+            armor_region: None,
+            mount_type,
+            arc: None,
+            tracking_mult: None,
+            damage_mult: None,
+            blind: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn mount_types_set_arc_tracking_and_damage_defaults() {
+        let broadside = mount(MountType::Broadside, 1.57);
+        assert_eq!(broadside.arc(), 0.9);
+        assert_eq!(broadside.tracking(), 0.6);
+        let fixed = mount(MountType::Fixed, 0.0);
+        assert!(fixed.arc() < 0.02 && fixed.damage() > 1.0);
+        let mut turret = mount(MountType::Turret, 0.0);
+        assert_eq!((turret.tracking(), turret.damage()), (1.0, 1.0));
+        turret.tracking_mult = Some(0.5);
+        assert_eq!(turret.tracking(), 0.5);
+    }
+
+    #[test]
+    fn aim_is_clamped_to_the_arc_and_out_of_blind_sectors() {
+        let mut turret = mount(MountType::Turret, 0.0);
+        turret.arc = Some(3.0);
+        // Blind straight astern (about 150 to 210 degrees).
+        turret.blind = vec![(2.6, 3.68)];
+        assert!(turret.is_blind(std::f32::consts::PI));
+        assert!(!turret.is_blind(1.0));
+        assert!((turret.clamp_aim(1.0) - 1.0).abs() < 1e-5);
+        let aimed = turret.clamp_aim(std::f32::consts::PI);
+        assert!((aimed - 2.6).abs() < 1e-4 || wrap(aimed - 3.68).abs() < 1e-4);
+
+        let broadside = mount(MountType::Broadside, std::f32::consts::FRAC_PI_2);
+        let clamped = broadside.clamp_aim(0.0);
+        assert!((clamped - (std::f32::consts::FRAC_PI_2 - 0.9)).abs() < 1e-4);
+    }
 
     const SHIP: &str = r#"(
         kind: "ship",
