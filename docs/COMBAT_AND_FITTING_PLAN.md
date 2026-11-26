@@ -174,6 +174,11 @@ effect: (
 
 ### Hit resolution
 
+0. **A raised shield is hit first.** While a ship's shield is `Up`, shots, beams
+   and blasts meet the shield bubble (a circle of `hull bound x 1.12`, see
+   `ship::shield_radius`) instead of the hull; the impact point is where the
+   path enters the circle. A shield that is down, charging, breached or switched
+   off is not in the way and the hull is hit as below.
 1. Swept broad phase against the ship circle (as today). A shot that starts
    inside a ship's circle hits at `t = 0`.
 2. The **impact point** is where the swept segment first enters the ship circle
@@ -933,9 +938,11 @@ Damage flow, per hit:
    grid. A knocked-out module behaves as disabled for the duration but keeps its
    health, and the crew has nothing to repair.
 4. While `Overloaded` the shield absorbs nothing, cannot be switched on and does
-   not regenerate. When the lockout ends it comes back `Up` with
-   `shield_restart_fraction` of its pool (empty by default) and recharges as
-   usual, including the `recharge_delay`.
+   not regenerate. When the lockout ends it is `Recharging`: still absorbing
+   nothing, it refills at its `regen` rate (paying `regen_cost` under the
+   brownout grants, with no `recharge_delay`) and comes back `Up` only once the
+   pool holds `shield_restart_fraction` of its capacity (full by default). The
+   next hit therefore never meets an empty shield and breaches it again at once.
 
 Manual disable (`X`):
 

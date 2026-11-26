@@ -269,6 +269,7 @@ mod tests {
 
     fn hit(damage: f32, shield: bool, player: bool) -> FxEvent {
         FxEvent::Hit {
+            target: Entity::PLACEHOLDER,
             point: Vec2::ZERO,
             direction: Vec2::X,
             damage,

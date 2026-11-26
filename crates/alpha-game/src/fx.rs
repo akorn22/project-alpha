@@ -111,8 +111,10 @@ fn count_particles(
 pub enum FxEvent {
     /// A shot landed. `direction` is the way it was travelling (zero when
     /// unknown), `shield` when the shield took it, `stripped` when it stripped
-    /// an armour region, `player` when the ship hit is the one being flown.
+    /// an armour region, `player` when the ship hit is the one being flown, and
+    /// `target` is the ship that was hit.
     Hit {
+        target: Entity,
         point: Vec2,
         direction: Vec2,
         damage: f32,
@@ -1040,6 +1042,7 @@ mod tests {
             radius: 20.0,
         });
         app.world_mut().write_message(FxEvent::Hit {
+            target: Entity::PLACEHOLDER,
             point: Vec2::new(5.0, 5.0),
             direction: Vec2::X,
             damage: 30.0,

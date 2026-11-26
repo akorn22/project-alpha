@@ -155,15 +155,13 @@ pub(super) fn track_events(
                 }
             }
             match (seen.shield, shield) {
-                (Some(previous), Some(ShieldStatus::Overloaded))
-                    if previous != ShieldStatus::Overloaded =>
-                {
+                (Some(previous), Some(ShieldStatus::Overloaded)) if !previous.is_breached() => {
                     events.push((
                         format!("{}: shield collapsed", info.name),
                         tone(*team, true),
                     ));
                 }
-                (Some(ShieldStatus::Overloaded), Some(ShieldStatus::Up)) => {
+                (Some(previous), Some(ShieldStatus::Up)) if previous.is_breached() => {
                     events.push((
                         format!("{}: shield restored", info.name),
                         tone(*team, false),

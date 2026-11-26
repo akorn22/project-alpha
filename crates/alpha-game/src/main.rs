@@ -35,6 +35,7 @@ mod hud;
 mod hull_visuals;
 mod menu;
 mod projectile_fx;
+mod shield_fx;
 mod ship;
 mod state;
 mod style;
@@ -94,6 +95,7 @@ fn main() -> AppExit {
         fx::FxPlugin,
         hull_visuals::HullVisualsPlugin,
         projectile_fx::ProjectileFxPlugin,
+        shield_fx::ShieldFxPlugin,
     ));
 
     #[cfg(feature = "dev-bridge")]

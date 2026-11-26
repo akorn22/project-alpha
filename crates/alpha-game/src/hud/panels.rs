@@ -383,7 +383,7 @@ pub(super) fn update_target_panel(
     let shield_down = health
         .shield
         .as_ref()
-        .is_some_and(|shield| shield.present() && shield.status == ShieldStatus::Overloaded);
+        .is_some_and(|shield| shield.present() && shield.status.is_breached());
     for (kind, mut text, mut color) in &mut texts {
         let (line, tint) = match kind {
             TargetText::Name => (format!("{}  {}", info.name, info.class), MUTED),
@@ -439,7 +439,7 @@ fn target_shield_label(shield: Option<&ShieldState>) -> String {
         Some(shield) if shield.present() => {
             let state = match shield.status {
                 ShieldStatus::Up => "",
-                ShieldStatus::Overloaded => " DOWN",
+                ShieldStatus::Overloaded | ShieldStatus::Recharging => " DOWN",
                 ShieldStatus::ChargingUp => " CHARGING",
                 ShieldStatus::ManuallyDisabled => " OFF",
             };
@@ -570,7 +570,7 @@ fn draw_schematic(
 
     if let Some(shield) = health.shield.as_ref().filter(|shield| shield.present()) {
         let radius = size.min_element() * 0.47;
-        let color = if shield.status == ShieldStatus::Overloaded {
+        let color = if shield.status.is_breached() {
             ACCENT.with_alpha(0.5)
         } else {
             MUTED.with_alpha(0.5)

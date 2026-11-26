@@ -44,6 +44,16 @@ impl Plugin for ShipPlugin {
     }
 }
 
+/// How far a shield bubble reaches beyond the farthest point of the hull, as a
+/// multiple of it. Shots meet the bubble, and the bubble is drawn at this size.
+pub const SHIELD_MARGIN: f32 = 1.12;
+
+/// Radius of the shield bubble around a hull.
+#[must_use]
+pub fn shield_radius(hull: &HullShape) -> f32 {
+    hull.bound() * SHIELD_MARGIN
+}
+
 /// The hull's shape in hull-local units (+X forward): its armour regions, or
 /// for a hull without regions a triangle of its length and width.
 pub fn hull_polygons(hull: &ShipDef) -> Vec<Vec<Vec2>> {
@@ -995,7 +1005,6 @@ pub fn spawn_ship(
     );
 
     let looks = crate::hull_visuals::module_looks(&systems.modules);
-    let has_shield = health.shield.as_ref().is_some_and(ShieldState::present);
     let mut entity = commands.spawn((
         Name::new(build.name.clone()),
         ShipBody {
@@ -1026,7 +1035,6 @@ pub fn spawn_ship(
         &looks,
         tint,
         team,
-        has_shield,
         meshes,
         materials,
     );

@@ -857,8 +857,9 @@ pub struct CombatDef {
     /// Longest lockout one breach can cause, in seconds.
     #[serde(default = "default_shield_overload_max")]
     pub shield_overload_max: f32,
-    /// Share of its pool a shield has when the lockout ends.
-    #[serde(default)]
+    /// Share of its capacity a breached shield must recharge, after the
+    /// lockout, before it comes back up.
+    #[serde(default = "default_shield_restart_fraction")]
     pub shield_restart_fraction: f32,
     /// Longest time a breach takes out a system that depends completely on the
     /// energy grid, in seconds. Less dependent systems are out for a share of
@@ -935,6 +936,9 @@ fn default_shield_overload_base() -> f32 {
 }
 fn default_shield_overload_per_damage() -> f32 {
     0.05
+}
+fn default_shield_restart_fraction() -> f32 {
+    1.0
 }
 fn default_shield_overload_max() -> f32 {
     12.0

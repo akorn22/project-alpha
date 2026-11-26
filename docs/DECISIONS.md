@@ -639,8 +639,10 @@ offline in a handful of hits.
 * A shield absorbs the hit that breaks it whole. The overflow, the damage
   beyond what the pool still held, scaled by the damage type's `overflow_factor`,
   lengthens the lockout and gives the breach a severity (overflow over shield
-  capacity). After the lockout the shield restarts with `shield_restart_fraction`
-  of its pool (empty by default) and recharges normally.
+  capacity). After the lockout the shield recharges, absorbing nothing, and comes
+  back up only once the pool holds `shield_restart_fraction` of its capacity
+  (full by default). A first version restarted it empty, which put a shield
+  under fire into a loop of breaches; that was changed.
 * A breach causes no damage. Each module has a `grid_dependence` (default by
   kind) and is knocked out for `severity × dependence × shield_disruption_time`.
   The random selection and `shield_disruption_count` are removed.
@@ -686,3 +688,29 @@ and enclosed sections and the plating in them matter. Overall time-to-kill
 against small weapons rises (a fighter takes roughly twice as many pulse-laser
 hits, the cruiser several times more autocannon hits), and beams are very weak
 against armour. Numbers are first estimates for the balance pass.
+
+## 0032 — Shots meet the shield bubble; the shield is a glass dome with ripples and a warp pass
+
+**Context:** shield checks happened only after a shot had entered the hull, so
+impacts landed on the hull outline and a shield could not be seen to stop
+anything. With the shield staying a single global pool, there was room to make
+it look like a thing in the world.
+
+**Decision:**
+
+* While a ship's shield is up, projectiles, hitscan beams and blasts hit the
+  shield circle (`hull bound x 1.12`) instead of the hull. The impact point, and
+  with it the spark and ripple, is on the bubble. A shield that is down is not
+  in the way.
+* The shield is drawn by a custom `Material2d` (`shield_dome.wesl`): clear
+  glass that gathers opacity at the very edge, a faint energy lattice, a glossy
+  highlight, and ripples that spread across the dome from every shield hit,
+  stronger for heavier hits.
+* A fullscreen pass (`shield_warp.wesl`, `FullscreenMaterial`, combat only)
+  bends the picture inside each dome with a slight lens and the same ripples,
+  so the ship under the shield shivers when it is hit.
+
+**Consequences:** shots visibly stop at the shield, hits against shielded ships
+register further out than before (the bubble is bigger than the hull), and the
+look is data-free but shader-driven. The warp pass handles the 12 domes nearest
+the middle of the screen.

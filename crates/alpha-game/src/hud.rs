@@ -183,6 +183,10 @@ fn update_bars(
                 shield.lockout_remaining / shield.overload_max.max(0.1),
                 style::WARNING,
             ),
+            ShieldStatus::Recharging => (
+                shield.current / (shield.restart_fraction * shield.max).max(f32::EPSILON),
+                style::WARNING.with_alpha(0.7),
+            ),
             ShieldStatus::ManuallyDisabled | ShieldStatus::ChargingUp => {
                 (shield.fraction(), style::SHIELD_BAR.with_alpha(0.4))
             }
@@ -441,7 +445,7 @@ fn update_hud(
     let shield_down = health
         .shield
         .as_ref()
-        .is_some_and(|shield| shield.present() && shield.status == ShieldStatus::Overloaded);
+        .is_some_and(|shield| shield.present() && shield.status.is_breached());
     for (mut text, mut color, title, speed, hull_text, shield_text, energy_text, systems_text) in
         &mut texts
     {
@@ -529,6 +533,12 @@ fn shield_label(shield: Option<&ShieldState>) -> String {
             ),
             ShieldStatus::Overloaded => {
                 format!("SHIELD BREACHED - BACK IN {:.1}s", shield.lockout_remaining)
+            }
+            ShieldStatus::Recharging => {
+                format!(
+                    "SHIELD RECHARGING {:.0} / {:.0}",
+                    shield.current, shield.max
+                )
             }
             ShieldStatus::ChargingUp => {
                 format!("SHIELD CHARGING {:.1}s", shield.chargeup_remaining)

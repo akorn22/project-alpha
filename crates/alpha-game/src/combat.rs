@@ -124,9 +124,10 @@ type ShipQuery<'w, 's> = Query<
     ),
 >;
 
-/// A ship as a projectile target: entity, position, heading, hull, velocity
-/// and whether it is already destroyed.
-type HullTarget<'a> = (Entity, Vec2, f32, &'a HullShape, Vec2, bool);
+/// A ship as a projectile target: entity, position, heading, hull, velocity,
+/// whether it is already destroyed, and the radius of its shield while that is
+/// up. A raised shield is what a shot meets first, not the hull behind it.
+type HullTarget<'a> = (Entity, Vec2, f32, &'a HullShape, Vec2, bool, Option<f32>);
 
 fn hull_targets<'a>(ships: &'a ShipQuery) -> impl Iterator<Item = HullTarget<'a>> + 'a {
     ships.iter().map(|(entity, body, _, health)| {
@@ -137,12 +138,26 @@ fn hull_targets<'a>(ships: &'a ShipQuery) -> impl Iterator<Item = HullTarget<'a>
             &body.hull,
             body.state.vel,
             health.is_some_and(|health| health.is_destroyed()),
+            health
+                .and_then(|health| health.shield.as_ref())
+                .filter(|shield| shield.is_up())
+                .map(|_| crate::ship::shield_radius(&body.hull)),
         )
     })
 }
 
-/// The first hull the segment enters, skipping its owner. `inflate` is the
-/// projectile's radius.
+/// The point of a circle closest to `point`: `point` itself when it is inside.
+fn circle_closest_point(point: Vec2, center: Vec2, radius: f32) -> Vec2 {
+    let offset = point - center;
+    if offset.length_squared() <= radius * radius {
+        point
+    } else {
+        center + offset.normalize_or_zero() * radius
+    }
+}
+
+/// The first hull (or raised shield) the segment enters, skipping its owner.
+/// `inflate` is the projectile's radius.
 fn earliest_ship_hit<'a>(
     from: Vec2,
     to: Vec2,
@@ -151,12 +166,15 @@ fn earliest_ship_hit<'a>(
     ships: impl Iterator<Item = HullTarget<'a>>,
 ) -> Option<(f32, Entity, Vec2, Vec2)> {
     let mut best: Option<(f32, Entity, Vec2, Vec2)> = None;
-    for (entity, position, heading, hull, velocity, destroyed) in ships {
+    for (entity, position, heading, hull, velocity, destroyed, shield) in ships {
         if entity == owner || destroyed {
             continue;
         }
-        let Some((t, point)) = segment_hull_entry(from, to, position, heading, hull, inflate)
-        else {
+        let entry = match shield {
+            Some(radius) => segment_circle_entry(from, to, position, radius + inflate),
+            None => segment_hull_entry(from, to, position, heading, hull, inflate),
+        };
+        let Some((t, point)) = entry else {
             continue;
         };
         let replace = best.is_none_or(|(best_t, best_entity, _, _)| {
@@ -875,8 +893,20 @@ fn step_bullets(
                 }
                 // Damage falls off with the distance to the nearest point of
                 // the hull, which is also where the blast pushes.
-                let blast_point =
-                    hull_closest_point(point, body.state.pos, body.state.heading, &body.hull);
+                let shield = health
+                    .and_then(|health| health.shield.as_ref())
+                    .filter(|shield| shield.is_up());
+                let blast_point = match shield {
+                    // A raised shield is what the blast reaches first.
+                    Some(_) => circle_closest_point(
+                        point,
+                        body.state.pos,
+                        crate::ship::shield_radius(&body.hull),
+                    ),
+                    None => {
+                        hull_closest_point(point, body.state.pos, body.state.heading, &body.hull)
+                    }
+                };
                 let distance = blast_point.distance(point);
                 if distance > blast_radius {
                     continue;
@@ -1006,6 +1036,7 @@ fn apply_impacts(
             });
         } else if !result.ignored {
             fx.write(FxEvent::Hit {
+                target: impact.target,
                 point: impact.point,
                 direction: impact.direction.normalize_or_zero(),
                 damage: impact.damage,
@@ -1127,9 +1158,25 @@ mod outcome_tests {
         let enemy = app.world_mut().spawn_empty().id();
         let hull = crate::ship::tests::square_hull(4.0);
         let ships = vec![
-            (owner, Vec2::ZERO, 0.0, &hull, Vec2::ZERO, false),
-            (ally, Vec2::new(10.0, 0.0), 0.0, &hull, Vec2::ZERO, false),
-            (enemy, Vec2::new(20.0, 0.0), 0.0, &hull, Vec2::ZERO, false),
+            (owner, Vec2::ZERO, 0.0, &hull, Vec2::ZERO, false, None),
+            (
+                ally,
+                Vec2::new(10.0, 0.0),
+                0.0,
+                &hull,
+                Vec2::ZERO,
+                false,
+                None,
+            ),
+            (
+                enemy,
+                Vec2::new(20.0, 0.0),
+                0.0,
+                &hull,
+                Vec2::ZERO,
+                false,
+                None,
+            ),
         ];
         let hit = earliest_ship_hit(
             Vec2::new(-10.0, 0.0),
@@ -1140,6 +1187,41 @@ mod outcome_tests {
         )
         .expect("the ray hits something");
         assert_eq!(hit.1, ally, "friendly fire should hit the nearest ally");
+    }
+
+    #[test]
+    fn a_raised_shield_is_hit_before_the_hull_and_a_lowered_one_is_not() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        let target = app.world_mut().spawn_empty().id();
+        let hull = crate::ship::tests::square_hull(10.0);
+        let radius = crate::ship::shield_radius(&hull);
+        let hit = |shield: Option<f32>| {
+            earliest_ship_hit(
+                Vec2::new(-100.0, 0.0),
+                Vec2::new(100.0, 0.0),
+                Entity::PLACEHOLDER,
+                0.0,
+                std::iter::once((target, Vec2::ZERO, 0.0, &hull, Vec2::ZERO, false, shield)),
+            )
+            .expect("the ray crosses the ship")
+        };
+        let (_, _, point, _) = hit(Some(radius));
+        // The bubble reaches past the corner of the hull, so the ray meets it
+        // at its own radius, not at the hull's edge.
+        assert!((point.x + radius).abs() < 1e-3, "{point}");
+        let (_, _, point, _) = hit(None);
+        assert!((point.x + 10.0).abs() < 1e-3, "{point}");
+        assert!(radius > hull.bound());
+    }
+
+    #[test]
+    fn a_blast_outside_a_shield_reaches_its_surface_and_one_inside_stays_put() {
+        let center = Vec2::new(10.0, 0.0);
+        let outside = circle_closest_point(Vec2::new(60.0, 0.0), center, 20.0);
+        assert!(outside.distance(Vec2::new(30.0, 0.0)) < 1e-4);
+        let inside = Vec2::new(15.0, 2.0);
+        assert_eq!(circle_closest_point(inside, center, 20.0), inside);
     }
 
     #[test]
@@ -1176,7 +1258,7 @@ mod outcome_tests {
             let entity = app.world_mut().spawn_empty().id();
             let x = f32::from(index % 8) * 100.0;
             let y = f32::from(index / 8) * 100.0;
-            ships.push((entity, Vec2::new(x, y), 0.3, &hull, Vec2::ZERO, false));
+            ships.push((entity, Vec2::new(x, y), 0.3, &hull, Vec2::ZERO, false, None));
         }
         let start = std::time::Instant::now();
         let mut hits = 0;

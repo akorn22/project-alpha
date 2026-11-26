@@ -6,8 +6,9 @@
 //! `overload_base` plus a time that grows with the overflow, the damage beyond
 //! what the pool still held, and the overflow also gives the breach its
 //! `severity`, which decides how long grid-bound ship systems are knocked out.
-//! After the lockout the shield comes back up with `restart_fraction` of its
-//! pool (empty by default) and recharges normally. Manual disabling is the
+//! After the lockout the shield recharges, absorbing nothing, and only comes
+//! back up once the pool has reached `restart_fraction` of its capacity (full
+//! by default), so the next hit never finds an empty shield. Manual disabling is the
 //! counter-play: it absorbs nothing but regenerates faster, with no delay and
 //! no energy cost, and can be switched back on at any time after a short
 //! charge-up.
@@ -29,11 +30,22 @@ pub const DEFAULT_OVERLOAD_MAX: f32 = 12.0;
 pub enum ShieldStatus {
     #[default]
     Up,
-    /// Breached: absorbs nothing until the lockout ends, then comes back up.
+    /// Breached: absorbs nothing and does not recharge until the lockout ends.
     Overloaded,
+    /// Lockout over: absorbs nothing while the pool recharges, then comes back
+    /// up once it holds `restart_fraction` of its capacity.
+    Recharging,
     ManuallyDisabled,
     /// Switched on and not absorbing yet; up when `chargeup_remaining` ends.
     ChargingUp,
+}
+
+impl ShieldStatus {
+    /// Down after a breach: locked out or recharging.
+    #[must_use]
+    pub fn is_breached(self) -> bool {
+        matches!(self, ShieldStatus::Overloaded | ShieldStatus::Recharging)
+    }
 }
 
 /// Runtime shield state for one ship.
@@ -62,8 +74,8 @@ pub struct ShieldState {
     pub overload_per_damage: f32,
     /// Longest lockout one breach can cause, in seconds.
     pub overload_max: f32,
-    /// Share of the pool the shield has when the lockout ends. Zero (empty) by
-    /// default; modules and special shields can raise it.
+    /// Share of its capacity a breached shield must recharge before it comes
+    /// back up. Full (1) by default; modules and special shields can lower it.
     pub restart_fraction: f32,
 }
 
@@ -84,7 +96,7 @@ impl Default for ShieldState {
             overload_base: DEFAULT_OVERLOAD_BASE,
             overload_per_damage: DEFAULT_OVERLOAD_PER_DAMAGE,
             overload_max: DEFAULT_OVERLOAD_MAX,
-            restart_fraction: 0.0,
+            restart_fraction: 1.0,
         }
     }
 }
@@ -200,12 +212,17 @@ impl ShieldState {
                 }
             }
             ShieldStatus::Overloaded => {
-                // Locked out: no absorbing and no regeneration. It restarts at
-                // `restart_fraction` of the pool and recharges as usual.
+                // Locked out: no absorbing and no regeneration.
                 self.lockout_remaining = (self.lockout_remaining - dt).max(0.0);
                 if self.lockout_remaining <= 0.0 {
+                    self.status = ShieldStatus::Recharging;
+                }
+            }
+            ShieldStatus::Recharging => {
+                // No recharge delay, and nothing absorbed until it is ready.
+                self.regenerate(regen_factor.clamp(0.0, 1.0), dt);
+                if self.current >= self.restart_fraction.clamp(0.0, 1.0) * self.max - 1e-4 {
                     self.status = ShieldStatus::Up;
-                    self.current = self.restart_fraction.clamp(0.0, 1.0) * self.max;
                     self.since_last_damage = 0.0;
                 }
             }
@@ -244,7 +261,7 @@ impl ShieldState {
                     ShieldStatus::Up
                 };
             }
-            ShieldStatus::Overloaded => {}
+            ShieldStatus::Overloaded | ShieldStatus::Recharging => {}
         }
     }
 
@@ -260,6 +277,7 @@ impl ShieldState {
                 let regenerating = refilling && self.since_last_damage >= self.recharge_delay;
                 self.upkeep + if regenerating { self.regen_cost } else { 0.0 }
             }
+            ShieldStatus::Recharging if refilling => self.regen_cost,
             _ => 0.0,
         };
         per_second.max(0.0) * dt.max(0.0)
@@ -348,13 +366,14 @@ mod tests {
     }
 
     #[test]
-    fn a_locked_out_shield_restarts_empty_and_recharges_normally() {
+    fn after_the_lockout_the_shield_recharges_down_and_only_comes_up_full() {
         let mut shield = ShieldState::new(10.0, 5.0, 2.0);
         shield.regen_cost = 2.0;
         assert!(shield.absorb(20.0, 1.0, 1.0).collapsed);
         let lockout = shield.lockout_remaining;
 
-        // Down: hits pass through, the toggle is ignored and nothing recharges.
+        // Locked out: hits pass through, the toggle is ignored, nothing
+        // recharges and nothing is paid for.
         let hit = shield.absorb(5.0, 1.0, 1.0);
         assert!(!hit.collapsed);
         assert!((hit.bleed - 5.0).abs() < 1e-5);
@@ -368,27 +387,60 @@ mod tests {
         assert_eq!(shield.status, ShieldStatus::Overloaded);
         assert!(shield.current.abs() < 1e-5);
 
-        // Back up and empty, then the usual recharge delay applies.
+        // Lockout over: recharging, still absorbing nothing, and it pays for
+        // the recharge.
+        shield.tick(0.5, 1.0);
+        assert_eq!(shield.status, ShieldStatus::Recharging);
+        assert!((shield.demand(1.0) - 2.0).abs() < 1e-5);
+        let hit = shield.absorb(3.0, 1.0, 1.0);
+        assert!(
+            (hit.bleed - 3.0).abs() < 1e-5,
+            "a recharging shield absorbs nothing"
+        );
+        shield.toggle_manual();
+        assert_eq!(
+            shield.status,
+            ShieldStatus::Recharging,
+            "the toggle is ignored"
+        );
+
+        // A brownout slows the recharge; it is up only when full.
+        shield.tick(1.0, 0.5);
+        assert!((shield.current - 2.5).abs() < 1e-5);
+        shield.tick(1.0, 1.0);
+        assert_eq!(shield.status, ShieldStatus::Recharging);
         shield.tick(0.5, 1.0);
         assert_eq!(shield.status, ShieldStatus::Up);
-        assert!(shield.current.abs() < 1e-5);
-        shield.tick(1.0, 1.0);
-        assert!(
-            shield.current.abs() < 1e-5,
-            "still inside the recharge delay"
-        );
-        shield.tick(2.0, 1.0);
-        assert!(shield.current > 0.0);
+        assert!((shield.current - 10.0).abs() < 1e-5);
     }
 
     #[test]
-    fn a_restart_fraction_gives_the_shield_a_head_start() {
-        let mut shield = ShieldState::new(10.0, 5.0, 4.0);
-        shield.restart_fraction = 0.25;
+    fn the_next_hit_after_coming_back_does_not_breach_it_again() {
+        let mut shield = ShieldState::new(10.0, 5.0, 2.0);
         shield.absorb(20.0, 1.0, 1.0);
         shield.tick(shield.lockout_remaining, 1.0);
+        for _ in 0..10 {
+            shield.tick(1.0, 1.0);
+        }
         assert_eq!(shield.status, ShieldStatus::Up);
-        assert!((shield.current - 2.5).abs() < 1e-5);
+        assert!(
+            !shield.absorb(6.0, 1.0, 1.0).collapsed,
+            "a full pool takes a hit"
+        );
+    }
+
+    #[test]
+    fn a_lower_restart_fraction_brings_the_shield_back_sooner() {
+        let mut shield = ShieldState::new(10.0, 5.0, 4.0);
+        shield.restart_fraction = 0.5;
+        shield.absorb(20.0, 1.0, 1.0);
+        shield.tick(shield.lockout_remaining, 1.0);
+        assert_eq!(shield.status, ShieldStatus::Recharging);
+        shield.tick(0.5, 1.0);
+        assert_eq!(shield.status, ShieldStatus::Recharging);
+        shield.tick(0.5, 1.0);
+        assert_eq!(shield.status, ShieldStatus::Up);
+        assert!((shield.current - 5.0).abs() < 1e-5);
     }
 
     #[test]
@@ -443,6 +495,6 @@ mod tests {
         shield.tick(DEFAULT_OVERLOAD_BASE - 0.5, 1.0);
         assert_eq!(shield.status, ShieldStatus::Overloaded);
         shield.tick(0.5, 1.0);
-        assert_eq!(shield.status, ShieldStatus::Up);
+        assert_eq!(shield.status, ShieldStatus::Recharging);
     }
 }

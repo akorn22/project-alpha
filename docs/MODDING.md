@@ -323,7 +323,7 @@ Omitted fields keep the code defaults. The other fields, with their defaults:
 | `shield_overload_base` | 3.0 | seconds a shield stays locked out after a breach, before any overflow is added |
 | `shield_overload_per_damage` | 0.05 | extra lockout seconds per point of overflow (damage beyond what the shield still held, times the type's `overflow_factor`) |
 | `shield_overload_max` | 12.0 | longest lockout one breach can cause |
-| `shield_restart_fraction` | 0.0 | share of its pool a shield has when the lockout ends (empty by default) |
+| `shield_restart_fraction` | 1.0 | share of its capacity a breached shield must recharge, after the lockout, before it comes back up (full by default, so the next hit never meets an empty shield) |
 | `shield_disruption_time` | 6.0 | seconds a breach takes out a module that depends completely on the energy grid; the breach's severity (overflow / shield capacity) and each module's `grid_dependence` scale it down |
 | `module_min_exposure` | 0.4 | share of internal damage that reaches modules behind an intact armour region; rises to 1 as the region wears down |
 | `stripped_armor_floor` | 0.08 | share of its armour value a stripped region keeps, so heavy plating still turns some damage |
