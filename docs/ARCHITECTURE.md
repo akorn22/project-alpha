@@ -37,7 +37,7 @@ alpha-content::load_mods(root)
 ContentDb   (BTreeMap<ShipId, Sourced<ShipDef>>, …; stable ID order)
         │  SelectedScenario + FleetRefit (player + ally loadouts)
         ▼
-arena::spawn_arena
+ship::arena::spawn_arena
         │  build_ship(&ShipSpawn)
         ▼
 ShipBuild   (effective hull, mass, width, inertia, handling, fitted modules)
@@ -97,7 +97,7 @@ not paused. Pausing is a resource, not a state, so the arena is not rebuilt.
 ## Ship systems and damage
 
 `alpha-content` resolves a spawn into a `ShipBuild`: hull stats, mass, inertia
-and a `fitted` list of (mount, module). `alpha-game::ship::build_systems` turns
+and a `fitted` list of (mount, module). `alpha-game::ship::build::build_systems` turns
 that into:
 
 * `FlightParams` with a `Thruster` for every engine module (offset, direction,
@@ -115,46 +115,46 @@ systems can hang off the same module list.
 ## Collisions and AI avoidance
 
 Ships collide as their hull shape (`alpha-sim::collision::HullShape`, the armour
-regions). `collisions::ship_collisions` snapshots all live ships, finds the
+regions). `combat::collisions::ship_collisions` snapshots all live ships, finds the
 deepest overlap of every pair with `hull_contact` (separating-axis test over the
 regions) and resolves it with `resolve_contact` (position correction plus a
 restitution impulse at the contact point, so off-centre impacts spin), then
 applies the accumulated damage to hulls and the modules nearest each contact
-point. Shots use `segment_hull_entry`, a swept test against the same regions. It runs after `flight::step_ships` and before
+point. Shots use `segment_hull_entry`, a swept test against the same regions. It runs after `ship::flight::step_ships` and before
 firing. The pure collision helper is unit-tested in `alpha-sim`.
 
-`flight::select_ai_targets` also stores the nearest other ship in `AiAvoid`.
-`flight::apply_ai_input` merges `alpha-sim::ai::avoid` into the AI's strafe and
+`ship::flight::select_ai_targets` also stores the nearest other ship in `AiAvoid`.
+`ship::flight::apply_ai_input` merges `alpha-sim::ai::avoid` into the AI's strafe and
 throttle, but never its turn channel. This keeps aiming/fire decisions
 predictable while giving ships a basic escape response.
 
 ## Visual effects and the assist
 
-`flight::AutoStabilize` (default on, toggled with `Z`) only fills throttle/strafe
+`ship::flight::AutoStabilize` (default on, toggled with `Z`) only fills throttle/strafe
 when the player is not translating. It calls `alpha-sim::flight::stabilize_linear`,
 which projects the needed force onto the main/retro/strafe channels; it never
 emits a turn command, so mouse aiming and angular momentum remain manual.
 
-`visuals::draw_engine_fx` draws one primitive block per operational thruster and
+`render::visuals::draw_engine_fx` draws one primitive block per operational thruster and
 spawns exhaust particles proportional to the current input; destroyed engines
 vanish. This uses a **separate** `FxRng`, so visual randomness can never alter
 weapon spread/AI decisions in the deterministic simulation.
 
 ## Menus, refit and the selected scenario
 
-`menu.rs` owns the title screen, scenario picker, mods list, settings stub and
+`ui/menu.rs` owns the title screen, scenario picker, mods list, settings stub and
 result screens. They are keyboard-driven text screens for now: up/down/W/S to
 select, Enter to confirm, Esc to back. `SelectedScenario` is the bridge between
-the picker/result screens and `arena::spawn_arena`; without it the arena falls
+the picker/result screens and `ship::arena::spawn_arena`; without it the arena falls
 back to the lowest-ID scenario.
 
-`hangar.rs` owns the `Hangar` state between the picker and combat. It builds a
+`hangar/mod.rs` owns the `Hangar` state between the picker and combat. It builds a
 `FleetRefit` from the selected scenario: one `RefitShip` per player-side spawn
 (the player plus every ally), each holding a copy of the scenario spawn and its
 default loadout. The scenario fixes the hull; the screen edits only modules.
 `FleetRefit::covers` decides whether an existing refit still belongs to the
 scenario, so choosing another scenario rebuilds it from that scenario's data.
-`arena::spawn_arena` filters the refit by `covers` and replaces the loadout of
+`ship::arena::spawn_arena` filters the refit by `covers` and replaces the loadout of
 the matching slot, leaving position, heading, faction and AI order to the
 scenario. Retry keeps the refit; changing scenario discards it.
 
@@ -219,16 +219,16 @@ next major gameplay milestone, so the seams matter:
 
 Concretely:
 
-* `flight::read_pilot_input` turns mouse position into a heading request and
+* `ship::flight::read_pilot_input` turns mouse position into a heading request and
   WASD into thrust/strafe. It runs before the fixed loop.
-* `flight::select_ai_targets` resolves an `AiTarget` per AI ship each tick.
+* `ship::flight::select_ai_targets` resolves an `AiTarget` per AI ship each tick.
   Allies prefer `FleetCommand::Attack(entity)` if valid, else the nearest
   hostile; hostiles always take the nearest player-team ship. Positions are
   copied into the target component, so no stale entity references are read.
-* `flight::apply_ai_input` turns `AiPilot`, `AiTarget` and `FleetCommand` into a
+* `ship::flight::apply_ai_input` turns `AiPilot`, `AiTarget` and `FleetCommand` into a
   `ControlInput` and a fire decision. `alpha-sim::ai` provides `pursue`, `hold`,
   `goto` and `retreat`; the Bevy layer only wires data together.
-* `fleet` owns `FleetCommand`, `Tactical`, the paused overview, mouse/keyboard
+* `ship::fleet` owns `FleetCommand`, `Tactical`, the paused overview, mouse/keyboard
   order input, and order gizmos. `state` owns the Tab/Esc transitions and the
   virtual-time pause, to keep input handling in one place.
 * The tactical view runs in `Update` while the sim is paused; gizmos still draw,
@@ -275,17 +275,17 @@ MODDING.md).
 | add a new stat to hulls | `alpha-content::defs`, `registry::ShipBuild`, validation, MODDING.md |
 | add a fitting constraint | `MountDef.accepts`, `ModuleDef.tags`, `registry::build_ship`, validation |
 | add a thruster role | content `EngineControl`, `alpha-sim::flight::ThrusterControl`, game conversion |
-| damage a new system type | content `ModuleKind`, `ship::ModuleRuntime`, `combat::step_bullets` |
-| change collision response | `alpha-sim::collision::resolve_contact`, `collisions::ship_collisions` |
-| improve AI avoidance | `alpha-sim::ai::avoid`, `flight::apply_ai_input` |
+| damage a new system type | content `ModuleKind`, `ship::ModuleRuntime`, `combat::projectiles::step_bullets` |
+| change collision response | `alpha-sim::collision::resolve_contact`, `combat::collisions::ship_collisions` |
+| improve AI avoidance | `alpha-sim::ai::avoid`, `ship::flight::apply_ai_input` |
 | add sprites | `ShipDef.sprite`, the planned mod asset source, `alpha-game::ship` |
-| add a flight assist | `alpha-sim::flight::stabilize_linear`, `alpha-game::flight::AutoStabilize` |
-| add engine effects | `alpha-game::visuals::draw_engine_fx` |
+| add a flight assist | `alpha-sim::flight::stabilize_linear`, `alpha-game::ship::flight::AutoStabilize` |
+| add engine effects | `alpha-game::render::visuals::draw_engine_fx` |
 | add a new gameplay rule | `alpha-sim` (pure), then a system in `alpha-game` |
 | add a component/system | the relevant `alpha-game` module, gated by `playing` |
-| add a HUD element | `alpha-game::hud` (marker component + spawn in `setup_hud`) |
+| add a HUD element | `alpha-game::ui::hud` (marker component + spawn in `setup_hud`) |
 | change the refit screen | `alpha-game::hangar::refit` (data), `hangar::scene` (ship/camera) or `hangar::ui` (panels/input) |
-| change how a refit reaches combat | `FleetRefit::covers` and `arena::effective_spawn` |
+| change how a refit reaches combat | `FleetRefit::covers` and `ship::arena::effective_spawn` |
 | add a scenario/enemy | `assets/mods/*/scenarios`, `alpha-sim::ai` for behaviour |
 | add a new definition type | `defs::Definition` variant, registry map, validator, loader test |
 | add a save format | new crate (`alpha-save`), depends on content/sim, not on Bevy internals |
@@ -302,5 +302,5 @@ When they earn their keep, not before:
 * `alpha-tools` — mod packaging, art validation, sprite atlas builder, balance
   tables.
 * Fleet order/selection module — if per-ship selection and formations outgrow
-  `fleet.rs`, split it into its own module (or `alpha-fleet`) before considering
+  `ship/fleet.rs`, split it into its own module (or `alpha-fleet`) before considering
   a crate. Co-op/network input is deferred with multiplayer.

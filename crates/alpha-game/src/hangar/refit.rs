@@ -4,7 +4,7 @@
 //! player-side spawn. The scenario owns the hull, position, heading, faction
 //! and AI order; this module only edits and validates the loadout. It has no
 //! Bevy UI dependencies, which keeps the fitting rules testable and makes the
-//! spawn override in `arena.rs` a small, explicit seam.
+//! spawn override in `ship/arena.rs` a small, explicit seam.
 
 use alpha_content::ContentDb;
 use alpha_content::defs::{
@@ -61,7 +61,7 @@ impl RefitShip {
 /// The working loadout for every player-side ship in the selected scenario.
 ///
 /// This is the single source of truth for the hangar UI *and* for the spawn
-/// override in `arena.rs`, so what the player sees is exactly what launches.
+/// override in `ship/arena.rs`, so what the player sees is exactly what launches.
 #[derive(Resource, Debug, Clone, Default)]
 pub struct FleetRefit {
     pub scenario: Option<ScenarioId>,

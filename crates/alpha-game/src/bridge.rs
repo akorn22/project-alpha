@@ -32,9 +32,9 @@ use bevy::ui::{ComputedNode, UiGlobalTransform};
 use bevy::window::{CursorMoved, PrimaryWindow, WindowEvent};
 use serde_json::{Value, json};
 
-use crate::fleet::Tactical;
-use crate::menu::SelectedScenario;
+use crate::ship::fleet::Tactical;
 use crate::state::{AppState, Paused};
+use crate::ui::menu::SelectedScenario;
 
 const DEFAULT_PORT: u16 = 15702;
 

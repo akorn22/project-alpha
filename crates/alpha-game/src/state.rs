@@ -16,8 +16,8 @@
 
 use bevy::prelude::*;
 
-use crate::fleet::Tactical;
-use crate::flight::AutoStabilize;
+use crate::ship::fleet::Tactical;
+use crate::ship::flight::AutoStabilize;
 
 #[derive(States, Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum AppState {

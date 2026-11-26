@@ -21,26 +21,14 @@
 #[cfg(feature = "dev-bridge")]
 mod bridge;
 
-mod arena;
-mod backdrop;
-mod camera;
-mod collisions;
 mod combat;
 mod content;
-mod fleet;
-mod flight;
-mod fx;
 mod hangar;
-mod hud;
-mod hull_visuals;
-mod menu;
-mod projectile_fx;
-mod shield_fx;
+mod render;
 mod ship;
 mod state;
-mod style;
+mod ui;
 mod ui_scale;
-mod visuals;
 
 use bevy::asset::AssetMetaCheck;
 use bevy::prelude::*;
@@ -72,30 +60,30 @@ fn main() -> AppExit {
                 ..default()
             }),
     )
-    .insert_resource(ClearColor(style::BACKGROUND))
+    .insert_resource(ClearColor(render::style::BACKGROUND))
     .init_state::<AppState>()
     .init_resource::<Paused>()
     .add_plugins((
         content::ContentPlugin,
         ship::ShipPlugin,
-        flight::FlightPlugin,
+        ship::flight::FlightPlugin,
         hangar::HangarPlugin,
-        fleet::FleetPlugin,
+        ship::fleet::FleetPlugin,
         combat::CombatPlugin,
-        arena::ArenaPlugin,
-        camera::CameraPlugin,
-        hud::HudPlugin,
-        menu::MenuPlugin,
-        visuals::VisualsPlugin,
+        ship::arena::ArenaPlugin,
+        render::camera::CameraPlugin,
+        ui::hud::HudPlugin,
+        ui::menu::MenuPlugin,
+        render::visuals::VisualsPlugin,
         state::StatePlugin,
         ui_scale::UiScalePlugin,
     ))
     .add_plugins((
-        backdrop::BackdropPlugin,
-        fx::FxPlugin,
-        hull_visuals::HullVisualsPlugin,
-        projectile_fx::ProjectileFxPlugin,
-        shield_fx::ShieldFxPlugin,
+        render::backdrop::BackdropPlugin,
+        render::fx::FxPlugin,
+        render::hull_visuals::HullVisualsPlugin,
+        render::projectile_fx::ProjectileFxPlugin,
+        render::shield_fx::ShieldFxPlugin,
     ));
 
     #[cfg(feature = "dev-bridge")]
