@@ -1,0 +1,11 @@
+(
+    kind: "module",
+    id: "base.module.ion_lance",
+    name: "Ion Lance",
+    description: "A medium ion weapon that strips shields and disrupts exposed systems.",
+    size: medium,
+    tags: ["laser", "ion"],
+    mass: 4.0,
+    health: 45.0,
+    effect: (type: "weapon", weapon: "base.weapon.ion_lance"),
+)

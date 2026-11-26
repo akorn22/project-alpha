@@ -1,0 +1,21 @@
+(
+    kind: "weapon",
+    id: "base.weapon.heavy_pulse_laser",
+    name: "Heavy Pulse Laser",
+    description: "A medium energy gun: paired thermal pulses with good range and a steady power draw.",
+    damage: 20.0,
+    damage_type: thermal,
+    turn_rate: 1.8,
+    cooldown: 0.8,
+    firing: (burst: 2, interval: 0.08, cooldown: 0.8),
+    energy: (per_shot: 8.0),
+    projectile_speed: 900.0,
+    spread: 0.008,
+    projectile_lifetime: 1.0,
+    projectile_radius: 5.0,
+    projectile: (
+        kind: hitscan,
+        damage_distance: 700.0,
+        falloff_fraction: 0.05,
+    ),
+)

@@ -1,0 +1,11 @@
+(
+    kind: "module",
+    id: "base.module.missile_swarm",
+    name: "Missile Swarm",
+    description: "A small launcher for a burst of eight light guided missiles.",
+    size: small,
+    tags: ["kinetic", "missile"],
+    mass: 2.5,
+    health: 30.0,
+    effect: (type: "weapon", weapon: "base.weapon.missile_swarm"),
+)
