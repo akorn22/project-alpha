@@ -946,7 +946,6 @@ pub fn spawn_ship(
         }
     };
     let hull_def = db.ship(&spawn.ship)?;
-    let mesh = meshes.add(hull_mesh(hull_def));
 
     let color = db.faction_color(spawn.faction.as_ref());
     let tint = if player {
@@ -994,6 +993,7 @@ pub fn spawn_ship(
         "resolved ship"
     );
 
+    let looks = crate::hull_visuals::module_looks(&systems.modules);
     let mut entity = commands.spawn((
         Name::new(build.name.clone()),
         ShipBody {
@@ -1016,10 +1016,17 @@ pub fn spawn_ship(
         SelectedTarget::default(),
         Transform::from_xyz(state.pos.x, state.pos.y, crate::style::z::SHIP)
             .with_rotation(Quat::from_rotation_z(state.heading)),
-        Mesh2d(mesh),
-        MeshMaterial2d(materials.add(tint)),
         DespawnOnExit(AppState::Combat),
     ));
+    crate::hull_visuals::spawn_hull_visuals(
+        &mut entity,
+        hull_def,
+        &looks,
+        tint,
+        team,
+        meshes,
+        materials,
+    );
 
     if player {
         entity.insert(PlayerShip);

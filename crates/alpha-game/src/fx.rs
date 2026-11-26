@@ -153,8 +153,12 @@ pub struct Particle {
     pub velocity: Vec2,
     pub ttl: f32,
     pub max_ttl: f32,
+    /// Peak colour; the alpha fades from its own value to nothing.
     pub color: Color,
     pub size: f32,
+    /// Size at the end of life, as a multiple of `size`: below 1 a spark
+    /// shrinks, above 1 smoke spreads.
+    pub end_scale: f32,
 }
 
 pub(crate) fn spawn_particle(
@@ -199,6 +203,7 @@ pub(crate) fn spawn_burst(
                 max_ttl: ttl,
                 color: glow(color, 2.5),
                 size: rng.range(3.0, 9.0),
+                end_scale: 0.4,
             },
         );
     }
@@ -218,8 +223,9 @@ fn update_particles(
         }
         transform.translation += (particle.velocity * dt).extend(0.0);
         let life = (particle.ttl / particle.max_ttl).clamp(0.0, 1.0);
-        sprite.color = particle.color.with_alpha(life);
-        sprite.custom_size = Some(Vec2::splat(particle.size * (0.4 + 0.6 * life)));
+        sprite.color = particle.color.with_alpha(particle.color.alpha() * life);
+        let scale = particle.end_scale + (1.0 - particle.end_scale) * life;
+        sprite.custom_size = Some(Vec2::splat(particle.size * scale));
     }
 }
 

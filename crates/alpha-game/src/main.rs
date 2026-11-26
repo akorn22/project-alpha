@@ -31,6 +31,7 @@ mod flight;
 mod fx;
 mod hangar;
 mod hud;
+mod hull_visuals;
 mod menu;
 mod ship;
 mod state;
@@ -77,6 +78,7 @@ fn main() -> AppExit {
         menu::MenuPlugin,
         visuals::VisualsPlugin,
         fx::FxPlugin,
+        hull_visuals::HullVisualsPlugin,
         state::StatePlugin,
         ui_scale::UiScalePlugin,
     ));

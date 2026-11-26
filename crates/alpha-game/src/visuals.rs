@@ -87,9 +87,9 @@ fn scroll_stars(
     }
 }
 
-/// Primitive engine readout: a small outlined rectangle per thruster plus an
-/// exhaust plume and particles proportional to the current input. Main drives
-/// are big, manoeuvring thrusters are small; disabled engines disappear.
+/// Engine exhaust: a plume and particles proportional to the current input.
+/// The nozzles themselves are part of the hull visuals; disabled engines make
+/// no exhaust.
 fn draw_engine_fx(
     mut commands: Commands,
     time: Res<Time<Real>>,
@@ -133,17 +133,6 @@ fn draw_engine_fx(
             let width = (length * 0.45).clamp(2.0, 7.0);
             let angle = direction.to_angle();
 
-            let block_color = if amount > 0.02 {
-                base.with_alpha((0.35 + 0.55 * amount.min(1.0)).min(0.95))
-            } else {
-                Color::srgba(0.3, 0.35, 0.42, 0.55)
-            };
-            gizmos.rect_2d(
-                Isometry2d::new(position - direction * (length * 0.5), Rot2::radians(angle)),
-                Vec2::new(length, width),
-                block_color,
-            );
-
             if amount <= 0.02 {
                 continue;
             }
@@ -175,6 +164,7 @@ fn draw_engine_fx(
                     max_ttl: ttl,
                     color: glow(base, 1.8),
                     size: fx.0.range(2.5, 6.0),
+                    end_scale: 0.4,
                 },
             );
         }
