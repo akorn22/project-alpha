@@ -32,6 +32,8 @@ const MIN_SCALE: f32 = 0.025;
 const MAX_SCALE: f32 = 2.0;
 const PAN_LIMIT: f32 = 1800.0;
 const GRID_STEP: f32 = 20.0;
+/// Minor grid lines closer than this on screen are not drawn.
+const MIN_MINOR_LINE_PIXELS: f32 = 8.0;
 
 pub(super) struct HangarScenePlugin;
 
@@ -52,6 +54,7 @@ impl Plugin for HangarScenePlugin {
                 Update,
                 (
                     sync_scene,
+                    recenter_view,
                     apply_camera,
                     update_slot_visuals,
                     update_region_slots,
@@ -507,6 +510,20 @@ fn apply_camera(
     }
 }
 
+/// Home frames the selected ship again, whatever the pan and zoom.
+fn recenter_view(
+    keys: Res<ButtonInput<KeyCode>>,
+    content: Option<Res<GameContent>>,
+    refit: Res<FleetRefit>,
+    window: Query<&Window, With<PrimaryWindow>>,
+    mut view: ResMut<HangarView>,
+) {
+    if keys.just_pressed(KeyCode::Home) {
+        view.center = Vec2::ZERO;
+        view.scale = fit_scale(content.as_deref(), &refit, window.single().ok());
+    }
+}
+
 fn on_press(_press: On<PointerPress>, mut view: ResMut<HangarView>) {
     view.drag_travel = 0.0;
 }
@@ -803,6 +820,8 @@ fn draw_scene(
             let group = socket_group(db, ship, mount, module);
             let (range, tint) = if editing == Some(index) {
                 (ui.editing_weapon_range(db), ArcTint::Selected)
+            } else if ui.hovered_slot == Some(index) {
+                (weapon_of(db, module).map(weapon_range), ArcTint::Selected)
             } else if group.is_some() && group == ui.highlighted_group() {
                 (
                     weapon_of(db, module).map(weapon_range),
@@ -981,23 +1000,23 @@ fn draw_grid(view: &HangarView, window: Option<&Window>, gizmos: &mut Gizmos) {
         + GRID_STEP;
     let low = view.center - half;
     let high = view.center + half;
+    // Zoomed far out, the minor lines would be a dense haze: major lines only.
+    let minor = GRID_STEP / view.scale >= MIN_MINOR_LINE_PIXELS;
     let range =
         |from: f32, to: f32| (from / GRID_STEP).floor() as i64..=(to / GRID_STEP).ceil() as i64;
     for index in range(low.x, high.x) {
-        let x = index as f32 * GRID_STEP;
-        gizmos.line_2d(
-            Vec2::new(x, low.y),
-            Vec2::new(x, high.y),
-            grid_color(index.rem_euclid(5) == 0),
-        );
+        let major = index.rem_euclid(5) == 0;
+        if major || minor {
+            let x = index as f32 * GRID_STEP;
+            gizmos.line_2d(Vec2::new(x, low.y), Vec2::new(x, high.y), grid_color(major));
+        }
     }
     for index in range(low.y, high.y) {
-        let y = index as f32 * GRID_STEP;
-        gizmos.line_2d(
-            Vec2::new(low.x, y),
-            Vec2::new(high.x, y),
-            grid_color(index.rem_euclid(5) == 0),
-        );
+        let major = index.rem_euclid(5) == 0;
+        if major || minor {
+            let y = index as f32 * GRID_STEP;
+            gizmos.line_2d(Vec2::new(low.x, y), Vec2::new(high.x, y), grid_color(major));
+        }
     }
 }
 
