@@ -132,6 +132,8 @@ pub(super) struct HangarUi {
     confirmation_spawned: Option<ResetScope>,
     pub(super) groups_open: bool,
     groups_dirty: bool,
+    /// Group that weapon clicks assign to; `None` cycles to the next group.
+    active_group: Option<u8>,
     stats_key: Option<StatsKey>,
     /// The drawer's full comparison table is expanded.
     details_open: bool,
@@ -181,6 +183,12 @@ struct ConfirmationOverlay;
 
 #[derive(Component)]
 struct FireGroupsOverlay;
+
+/// A group's card; clicking it makes the group the target for weapon clicks.
+#[derive(Component)]
+struct GroupCard {
+    group: u8,
+}
 
 #[derive(Component)]
 struct GroupAutofire {
@@ -1272,13 +1280,18 @@ fn sync_groups_overlay(
     let Some(content) = content else {
         return;
     };
-    spawn_groups_overlay(&mut commands, content.db(), &refit);
+    spawn_groups_overlay(&mut commands, content.db(), &refit, ui.active_group);
 }
 
 /// The fire groups panel, docked where the component drawer opens. Weapons
 /// change group by clicking their sockets on the ship.
 #[allow(clippy::too_many_lines)]
-fn spawn_groups_overlay(commands: &mut Commands, db: &ContentDb, refit: &FleetRefit) {
+fn spawn_groups_overlay(
+    commands: &mut Commands,
+    db: &ContentDb,
+    refit: &FleetRefit,
+    active: Option<u8>,
+) {
     let Some(ship) = refit.selected_ship() else {
         return;
     };
@@ -1343,7 +1356,8 @@ fn spawn_groups_overlay(commands: &mut Commands, db: &ContentDb, refit: &FleetRe
                     spawn_action(header, "CLOSE", HangarAction::CloseGroups, false);
                 });
             panel.spawn(label(
-                "Click a weapon on the ship to move it to the next group.",
+                "Click a weapon to move it to the next group, right-click for the previous.\n\
+                 Or click a group below, then click weapons to add them to it.",
                 10.5,
                 Color::srgb(0.62, 0.74, 0.86),
             ));
@@ -1365,13 +1379,16 @@ fn spawn_groups_overlay(commands: &mut Commands, db: &ContentDb, refit: &FleetRe
                     ScrollPosition::default(),
                 ))
                 .with_children(|list| {
-                    if groups.iter().all(Vec::is_empty) {
-                        list.spawn(label("No weapons fitted.", 11.0, DIM));
-                    }
                     for (group, names) in (1..=5_u8).zip(&groups) {
-                        if !names.is_empty() {
-                            spawn_group_card(list, db, refit, ship, group, names);
-                        }
+                        spawn_group_card(
+                            list,
+                            db,
+                            refit,
+                            ship,
+                            group,
+                            names,
+                            active == Some(group),
+                        );
                     }
                 });
 
@@ -1395,6 +1412,7 @@ fn spawn_group_card(
     ship: &RefitShip,
     group: u8,
     names: &[String],
+    active: bool,
 ) {
     let autofire = refit.group_autofire(db, group);
     parent
@@ -1408,8 +1426,22 @@ fn spawn_group_card(
                 border: UiRect::left(px(3.0)),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.05, 0.085, 0.13, 0.85)),
+            BackgroundColor(if active {
+                Color::srgba(0.1, 0.17, 0.26, 0.95)
+            } else {
+                Color::srgba(0.05, 0.085, 0.13, 0.85)
+            }),
             BorderColor::all(group_color(group)),
+            Outline::new(
+                px(1.0),
+                px(0.0),
+                if active {
+                    group_color(group)
+                } else {
+                    Color::NONE
+                },
+            ),
+            GroupCard { group },
         ))
         .with_children(|card| {
             card.spawn(Node {
@@ -1440,7 +1472,11 @@ fn spawn_group_card(
                     GroupPriority { group },
                 );
             });
-            card.spawn(label(counted_list(names.iter().cloned()), 11.0, VALUE));
+            if names.is_empty() {
+                card.spawn(label("Empty", 11.0, DIM));
+            } else {
+                card.spawn(label(counted_list(names.iter().cloned()), 11.0, VALUE));
+            }
         });
 }
 
@@ -2076,7 +2112,11 @@ fn on_hangar_click(
     actions: Query<&HangarAction>,
     selection_actions: Query<&SelectionAction>,
     confirm_actions: Query<&ConfirmAction>,
-    (group_autofire, group_priorities): (Query<&GroupAutofire>, Query<&GroupPriority>),
+    (group_autofire, group_priorities, group_cards): (
+        Query<&GroupAutofire>,
+        Query<&GroupPriority>,
+        Query<&GroupCard>,
+    ),
     layer_buttons: Query<&LayerButton>,
     fleet_rows: Query<&FleetRow>,
     module_options: Query<&ModuleOption>,
@@ -2085,10 +2125,17 @@ fn on_hangar_click(
     view: Res<HangarView>,
     time: Res<Time<Real>>,
 ) {
-    if *state.get() != AppState::Hangar || click.button != PointerButton::Primary {
+    if *state.get() != AppState::Hangar {
         return;
     }
     let target = click.event_target();
+    // Right-click only steps a weapon back a group.
+    let back = click.button == PointerButton::Secondary;
+    if back && !(ui.groups_open && slots.contains(target))
+        || !back && click.button != PointerButton::Primary
+    {
+        return;
+    }
 
     if let Ok(action) = confirm_actions.get(target) {
         if *action == ConfirmAction::Confirm {
@@ -2132,6 +2179,12 @@ fn on_hangar_click(
         return;
     }
 
+    if let Ok(card) = group_cards.get(target) {
+        ui.active_group = (ui.active_group != Some(card.group)).then_some(card.group);
+        ui.groups_dirty = true;
+        return;
+    }
+
     if let Ok(action) = actions.get(target) {
         match action {
             HangarAction::Finish => next.set(AppState::Combat),
@@ -2141,6 +2194,7 @@ fn on_hangar_click(
             HangarAction::OpenGroups => {
                 ui.selection = None;
                 ui.groups_open = true;
+                ui.active_group = None;
                 ui.groups_dirty = true;
             }
             HangarAction::CloseGroups => ui.groups_open = false,
@@ -2193,11 +2247,19 @@ fn on_hangar_click(
     {
         if ui.groups_open {
             let db = content.db();
+            let active = ui.active_group;
             let next_group = refit.ships.get(slot.ship).and_then(|ship| {
                 let mount = db.ship(&ship.spawn.ship)?.mounts.get(slot.mount)?;
                 let module = loadout_module(&ship.spawn, &mount.id).and_then(|id| db.module(id))?;
-                matches!(module.effect, ModuleKind::Weapon { .. })
-                    .then(|| (mount.id.clone(), effective_group(db, ship, mount) % 5 + 1))
+                matches!(module.effect, ModuleKind::Weapon { .. }).then(|| {
+                    let current = effective_group(db, ship, mount);
+                    let group = match active {
+                        Some(group) if !back => group,
+                        _ if back => (current + 3) % 5 + 1,
+                        _ => current % 5 + 1,
+                    };
+                    (mount.id.clone(), group)
+                })
             });
             if let Some((mount, group)) = next_group {
                 refit.set_group(&mount, group);
