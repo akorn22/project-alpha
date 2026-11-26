@@ -22,7 +22,10 @@ use crate::state::AppState;
 /// Entity, position, velocity, team and whether it is destroyed./// Entity, position, velocity, team and whether it is destroyed.
 type ShipContact = (Entity, Vec2, Vec2, Team, bool);
 
-fn guide_bullet(bullet: &mut Bullet, contacts: &[ShipContact]) {
+/// Position, team, radius and turn-rate cut of a ship's working ECM suite.
+type Jammer = (Vec2, Team, f32, f32);
+
+fn guide_bullet(bullet: &mut Bullet, contacts: &[ShipContact], jammers: &[Jammer]) {
     let Some(guidance) = bullet.projectile.projectile.guidance else {
         return;
     };
@@ -85,9 +88,16 @@ fn guide_bullet(bullet: &mut Bullet, contacts: &[ShipContact]) {
     let lead_time = distance / bullet.projectile.vel.length().max(1.0);
     let aim = contact.1 + contact.2 * lead_time;
     let desired = (aim - bullet.projectile.pos).to_angle();
+    let jammed: f32 = jammers
+        .iter()
+        .filter(|(pos, team, radius, _)| {
+            *team != bullet.team && bullet.projectile.pos.distance(*pos) <= *radius
+        })
+        .map(|(_, _, _, penalty)| 1.0 - penalty)
+        .product();
     bullet
         .projectile
-        .steer(desired, guidance.turn_rate, alpha_sim::FIXED_DT);
+        .steer(desired, guidance.turn_rate * jammed, alpha_sim::FIXED_DT);
 }
 
 #[allow(
@@ -106,10 +116,19 @@ pub(super) fn step_bullets(
     mut impacts: MessageWriter<ProjectileImpact>,
     mut fx: MessageWriter<FxEvent>,
     ships: ShipQuery,
+    ecm: Query<(&ShipBody, &Team, &ShipSystems)>,
 ) {
     let rules = rules
         .as_ref()
         .map_or_else(CombatRules::default, |rules| **rules);
+    let jammers: Vec<Jammer> = ecm
+        .iter()
+        .filter_map(|(body, team, systems)| {
+            systems
+                .jamming()
+                .map(|(radius, penalty)| (body.state.pos, *team, radius, penalty))
+        })
+        .collect();
     let contacts: Vec<ShipContact> = ships
         .iter()
         .map(|(entity, body, team, health)| {
@@ -146,7 +165,7 @@ pub(super) fn step_bullets(
         };
         bullet.prev = from;
         transform.translation = to.extend(2.0);
-        guide_bullet(&mut bullet, &contacts);
+        guide_bullet(&mut bullet, &contacts, &jammers);
 
         if let Some(arena) = &arena
             && !arena.0.contains(to, 64.0)

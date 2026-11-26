@@ -695,6 +695,27 @@ fn check_module(problems: &mut Vec<ContentError>, db: &ContentDb, module: &Sourc
                     timeout_mult,
                     timeout_mult.is_finite() && timeout_mult > 0.0,
                 ),
+                UtilityEffect::TargetingComputer {
+                    tracking_mult,
+                    spread_mult,
+                } => (
+                    "tracking_mult and spread_mult",
+                    tracking_mult.min(spread_mult),
+                    tracking_mult.is_finite() && tracking_mult > 0.0 && non_negative(spread_mult),
+                ),
+                UtilityEffect::SensorArray { seek_range_mult } => (
+                    "seek_range_mult",
+                    seek_range_mult,
+                    seek_range_mult.is_finite() && seek_range_mult > 0.0,
+                ),
+                UtilityEffect::EcmSuite {
+                    radius,
+                    turn_penalty,
+                } => (
+                    "radius and turn_penalty",
+                    radius.min(turn_penalty),
+                    non_negative(radius) && (0.0..=1.0).contains(&turn_penalty),
+                ),
                 UtilityEffect::ShieldBooster { capacity, regen } => (
                     "capacity and regen",
                     capacity.min(regen),

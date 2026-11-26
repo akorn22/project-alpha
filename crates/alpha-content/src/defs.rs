@@ -712,6 +712,17 @@ pub enum UtilityEffect {
     SurgeProtector { timeout_mult: f32 },
     /// Adds shield capacity and regeneration to a ship that has a shield.
     ShieldBooster { capacity: f32, regen: f32 },
+    /// Multiplies the ship's weapon tracking speed and shot spread (below 1
+    /// tightens the spread).
+    TargetingComputer {
+        tracking_mult: f32,
+        spread_mult: f32,
+    },
+    /// Multiplies the seek range of guided missiles the ship launches.
+    SensorArray { seek_range_mult: f32 },
+    /// Jams hostile guided missiles within `radius`: their steering turn rate
+    /// is cut by `turn_penalty` (0 none, 1 blind).
+    EcmSuite { radius: f32, turn_penalty: f32 },
 }
 
 impl UtilityEffect {
@@ -722,6 +733,9 @@ impl UtilityEffect {
             UtilityEffect::NanitePlating { .. } => "nanite plating",
             UtilityEffect::SurgeProtector { .. } => "surge protector",
             UtilityEffect::ShieldBooster { .. } => "shield booster",
+            UtilityEffect::TargetingComputer { .. } => "targeting computer",
+            UtilityEffect::SensorArray { .. } => "sensor array",
+            UtilityEffect::EcmSuite { .. } => "ecm suite",
         }
     }
 }

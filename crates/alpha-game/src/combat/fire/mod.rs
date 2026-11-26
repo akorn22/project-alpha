@@ -172,6 +172,7 @@ pub(super) fn fire_weapons(
     for (owner, mut body, mut systems, team, selected, mut request, mut energy) in &mut ships {
         // Recoil of this tick's shots: hull-local mount and world impulse.
         let mut recoil: Vec<(Vec2, Vec2)> = Vec::new();
+        let control = systems.fire_control();
         for module in &mut systems.modules {
             if !module.operational || module.disrupted > 0.0 {
                 if let Some(weapon) = &mut module.weapon {
@@ -235,7 +236,7 @@ pub(super) fn fire_weapons(
             let relative = angle_difference(mount.angle, desired_local);
             let target_local = wrap_angle(mount.angle + relative.clamp(-mount.arc(), mount.arc()));
             let error = angle_difference(weapon.current_angle, target_local);
-            let step = weapon.spec.turn_rate * alpha_sim::FIXED_DT;
+            let step = weapon.spec.turn_rate * control.tracking * alpha_sim::FIXED_DT;
             weapon.current_angle = wrap_angle(weapon.current_angle + error.clamp(-step, step));
             let fire_angle = wrap_angle(body.state.heading + weapon.current_angle);
             let can_fire = angle_difference(fire_angle, desired_angle).abs() <= 0.05;
@@ -285,8 +286,13 @@ pub(super) fn fire_weapons(
             }
             let interval = weapon.spec.firing.interval;
             let mut shots = 0;
+            let mut spec = weapon.spec;
+            spec.spread *= control.spread;
+            if let Some(guidance) = &mut spec.projectile.guidance {
+                guidance.seek_range *= control.seek_range;
+            }
             while let Some(shot) = weapon.state.try_fire_with_energy(
-                &weapon.spec,
+                &spec,
                 fire_angle,
                 &mut rng.0,
                 energy.as_deref_mut().map(|energy| &mut energy.0),

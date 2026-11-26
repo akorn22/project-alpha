@@ -435,6 +435,10 @@ They count only while the module is operational and not disrupted.
 | `surge_protector` | `timeout_mult` | Multiplies shield-breach disruption times (below 1 shortens them). |
 | `shield_booster` | `capacity`, `regen` | Adds shield capacity and regeneration; needs a ship with a shield module. |
 
+| `targeting_computer` | `tracking_mult`, `spread_mult` | Multiplies weapon slew speed and shot spread of the ship. |
+| `sensor_array` | `seek_range_mult` | Multiplies the seek range of guided missiles the ship launches. |
+| `ecm_suite` | `radius`, `turn_penalty` | Hostile guided missiles within `radius` lose `turn_penalty` of their turn rate. The strongest suite counts. |
+
 Several modules of one kind multiply (or add, for `nanite_plating`).
 
 **Armour plating.** An armour mount names the region it covers with
@@ -602,8 +606,8 @@ Run `alpha-validate` before shipping. Warnings do not fail the command; errors d
 * **Single player, one directly flown ship.** Scenarios can add AI allies and
   the Tab tactical view issues fleet orders today. Per-ship/per-flight selection,
   formations and multiple player-flown ships are the next fleet milestone.
-* **Utility effects are a first set** (damage control and shield support).
-  Fire-control and flight effects are still to come. Armour, shield, reactor,
+* **Utility effects are a first set** (damage control, shield support and fire control).
+  Flight effects are still to come. Armour, shield, reactor,
   battery and booster effects are removed when their module dies.
 * **The refit screen changes modules, not hulls.** Hull choice comes from the
   scenario. Named per-hull refit presets, the utility effect pass and the final

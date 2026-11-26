@@ -698,3 +698,44 @@ fn unit_square() -> Vec<Vec2> {
         Vec2::new(-1.0, 1.0),
     ]
 }
+
+#[test]
+fn fire_control_modules_stack_and_need_to_be_working() {
+    use alpha_content::defs::UtilityEffect::{EcmSuite, SensorArray, TargetingComputer};
+    let mut systems = ShipSystems {
+        modules: vec![
+            utility(
+                "computer",
+                TargetingComputer {
+                    tracking_mult: 1.5,
+                    spread_mult: 0.5,
+                },
+            ),
+            utility(
+                "sensors",
+                SensorArray {
+                    seek_range_mult: 2.0,
+                },
+            ),
+            utility(
+                "ecm",
+                EcmSuite {
+                    radius: 200.0,
+                    turn_penalty: 0.6,
+                },
+            ),
+        ],
+        ..ShipSystems::default()
+    };
+    let control = systems.fire_control();
+    assert_eq!(
+        (control.tracking, control.spread, control.seek_range),
+        (1.5, 0.5, 2.0)
+    );
+    assert_eq!(systems.jamming(), Some((200.0, 0.6)));
+
+    systems.modules[2].operational = false;
+    systems.modules[0].disrupted = 2.0;
+    assert_eq!(systems.jamming(), None);
+    assert_eq!(systems.fire_control().tracking, 1.0);
+}

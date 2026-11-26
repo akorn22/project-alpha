@@ -16,6 +16,24 @@ pub struct ShipSystems {
     pub repair_target: Option<usize>,
 }
 
+/// Weapon multipliers of a ship's fire-control modules; all 1.0 without any.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FireControl {
+    pub tracking: f32,
+    pub spread: f32,
+    pub seek_range: f32,
+}
+
+impl Default for FireControl {
+    fn default() -> Self {
+        Self {
+            tracking: 1.0,
+            spread: 1.0,
+            seek_range: 1.0,
+        }
+    }
+}
+
 impl Default for ShipSystems {
     fn default() -> Self {
         Self {
@@ -142,6 +160,40 @@ impl ShipSystems {
                 _ => 1.0,
             })
             .product()
+    }
+
+    /// Weapon multipliers from the working fire-control modules.
+    pub fn fire_control(&self) -> FireControl {
+        let mut control = FireControl::default();
+        for effect in self.active_utilities() {
+            match effect {
+                UtilityEffect::TargetingComputer {
+                    tracking_mult,
+                    spread_mult,
+                } => {
+                    control.tracking *= tracking_mult;
+                    control.spread *= spread_mult;
+                }
+                UtilityEffect::SensorArray { seek_range_mult } => {
+                    control.seek_range *= seek_range_mult;
+                }
+                _ => {}
+            }
+        }
+        control
+    }
+
+    /// Radius and turn-rate cut of the strongest working ECM suite, if any.
+    pub fn jamming(&self) -> Option<(f32, f32)> {
+        self.active_utilities()
+            .filter_map(|effect| match effect {
+                UtilityEffect::EcmSuite {
+                    radius,
+                    turn_penalty,
+                } => Some((radius, turn_penalty)),
+                _ => None,
+            })
+            .reduce(|a, b| (a.0.max(b.0), a.1.max(b.1)))
     }
 
     /// Armour health per second the working nanite plating restores per region.

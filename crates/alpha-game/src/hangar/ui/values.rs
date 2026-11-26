@@ -391,6 +391,20 @@ pub(super) fn module_summary(db: &ContentDb, module: &ModuleDef) -> String {
             UtilityEffect::SurgeProtector { timeout_mult } => {
                 format!("breach timeouts x{timeout_mult:.2}")
             }
+            UtilityEffect::TargetingComputer {
+                tracking_mult,
+                spread_mult,
+            } => format!("tracking x{tracking_mult:.2}, spread x{spread_mult:.2}"),
+            UtilityEffect::SensorArray { seek_range_mult } => {
+                format!("missile seek range x{seek_range_mult:.2}")
+            }
+            UtilityEffect::EcmSuite {
+                radius,
+                turn_penalty,
+            } => format!(
+                "jams missiles within {radius:.0}: turn rate -{:.0}%",
+                turn_penalty * 100.0
+            ),
             UtilityEffect::ShieldBooster { capacity, regen } => {
                 format!("+{capacity:.0} shield, +{regen:.1}/s")
             }
