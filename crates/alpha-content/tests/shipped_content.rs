@@ -408,3 +408,26 @@ fn plating_reinforces_the_region_of_its_mount() {
         "other regions are untouched"
     );
 }
+
+#[test]
+fn bombs_are_slow_rockets_that_keep_the_bombers_velocity() {
+    use alpha_content::defs::ProjectileKind;
+
+    let report = load_mods(&mods_root());
+    for id in ["base.weapon.gravity_bomb", "base.weapon.cluster_bomb"] {
+        let bomb = report
+            .db
+            .weapon(&id.parse().unwrap())
+            .unwrap_or_else(|| panic!("{id} exists"));
+        let projectile = bomb.projectile.as_ref().expect("bombs have a projectile");
+        assert_eq!(projectile.kind, ProjectileKind::Rocket);
+        assert!(projectile.thrust.is_none(), "{id} has no motor");
+        assert!(projectile.guidance.is_none(), "{id} is unguided");
+        assert!(
+            projectile.speed.unwrap() <= 40.0,
+            "{id} is dropped, not fired"
+        );
+        assert!(projectile.blast_radius.unwrap() >= 40.0);
+        assert!(projectile.health.is_some(), "{id} can be shot down");
+    }
+}

@@ -632,3 +632,13 @@ Run `alpha-validate` before shipping. Warnings do not fail the command; errors d
   control and command are satisfying.
 * **No mod settings/UI.** `enabled` and load order come from manifests; there is
   no in-game mod menu yet.
+
+## Bombs
+
+A bomb is an ordinary `rocket` projectile with a very low muzzle `speed`, no
+`thrust` and no `guidance`. Shots inherit the shooter's velocity, so a bomb
+leaves the bay almost at rest relative to the ship and travels where the ship
+was heading: the bomber's run decides where it lands. Give it a large
+`blast_radius` and `health` so point defence can shoot it down. Fit bombs with
+the `bomb` tag (`gravity_bomb`, `cluster_bomb`). They detonate on contact only;
+a proximity fuze is not implemented.

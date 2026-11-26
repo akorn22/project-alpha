@@ -1,0 +1,11 @@
+(
+    kind: "module",
+    id: "base.module.cluster_bomb",
+    name: "Cluster Bomb Rack",
+    description: "A small rack of light bombs.",
+    size: small,
+    tags: ["bomb", "explosive"],
+    mass: 3.0,
+    health: 35.0,
+    effect: (type: "weapon", weapon: "base.weapon.cluster_bomb"),
+)
