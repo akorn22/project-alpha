@@ -8,7 +8,8 @@
 
 use alpha_content::ContentDb;
 use alpha_content::defs::{
-    AutofirePriority, GroupSettingDef, ModuleKind, MountDef, MountFitting, ScenarioDef, ShipSpawn,
+    AutofirePriority, GroupSettingDef, ModuleDef, ModuleKind, MountDef, MountFitting, ScenarioDef,
+    ShipSpawn, WeaponClass,
 };
 use alpha_content::id::{ModuleId, ScenarioId, ShipId};
 use alpha_content::registry::{BuildError, ShipBuild};
@@ -507,14 +508,63 @@ impl ShipStats {
 
 // --------------------------------------------------------------------------
 
+/// What a module is, in one or two words: the keyword the picker groups by.
+pub(super) fn module_category(db: &ContentDb, module: &ModuleDef) -> String {
+    match &module.effect {
+        ModuleKind::Weapon { weapon } => db.weapon(weapon).map_or_else(
+            || "weapon".to_owned(),
+            |weapon| format!("{} weapon", weapon.class),
+        ),
+        ModuleKind::Thruster { .. } => "thruster".to_owned(),
+        ModuleKind::Armor { .. } => "plating".to_owned(),
+        ModuleKind::Shield { .. } => "shield".to_owned(),
+        ModuleKind::Reactor { .. } => "reactor".to_owned(),
+        ModuleKind::Battery { .. } => "battery".to_owned(),
+        ModuleKind::Utility { effect } => effect.label().to_owned(),
+    }
+}
+
+/// Where a category sits in the picker: weapons by class, then thrusters,
+/// shields, reactors, batteries, support systems, plating.
+fn category_rank(db: &ContentDb, module: &ModuleDef) -> u8 {
+    match &module.effect {
+        ModuleKind::Weapon { weapon } => db.weapon(weapon).map_or(3, |weapon| match weapon.class {
+            WeaponClass::Ballistic => 0,
+            WeaponClass::Energy => 1,
+            WeaponClass::Missile => 2,
+        }),
+        ModuleKind::Thruster { .. } => 4,
+        ModuleKind::Shield { .. } => 5,
+        ModuleKind::Reactor { .. } => 6,
+        ModuleKind::Battery { .. } => 7,
+        ModuleKind::Utility { .. } => 8,
+        ModuleKind::Armor { .. } => 9,
+    }
+}
+
+/// The modules that fit `mount` (all of its kind with `show_all`), grouped by
+/// category and, inside a category, biggest first, then by name. A large slot
+/// therefore lists all its batteries together, best first.
 pub(super) fn visible_modules(
     db: &ContentDb,
     ship: &ShipId,
     mount: &MountDef,
     show_all: bool,
 ) -> Vec<ModuleId> {
-    db.modules()
+    let mut modules: Vec<_> = db
+        .modules()
         .filter(|module| show_all || db.check_fitting(ship, &mount.id, &module.id).is_ok())
+        .collect();
+    modules.sort_by_cached_key(|module| {
+        (
+            category_rank(db, module),
+            module_category(db, module),
+            std::cmp::Reverse(module.size),
+            module.name.clone(),
+        )
+    });
+    modules
+        .into_iter()
         .map(|module| module.id.clone())
         .collect()
 }
@@ -702,5 +752,42 @@ mod tests {
         assert!(!refit.covers(other));
         refit.ensure_for(&report.db, other);
         assert!(refit.covers(other));
+    }
+
+    #[test]
+    fn a_large_system_slot_lists_each_category_together_biggest_first() {
+        let report = content();
+        let db = &report.db;
+        let bastion = "base.ship.bastion".parse().unwrap();
+        let ship = db.ship(&bastion).expect("bastion");
+        let slot = ship
+            .mounts
+            .iter()
+            .find(|mount| mount.id == "shield_fore")
+            .expect("a large system slot");
+        let listed = visible_modules(db, &bastion, slot, false);
+        let categories: Vec<String> = listed
+            .iter()
+            .map(|id| module_category(db, &db.module(id).unwrap().def))
+            .collect();
+        // Contiguous groups: a category never reappears after another began.
+        let mut seen: Vec<&String> = Vec::new();
+        for category in &categories {
+            if seen.last() != Some(&category) {
+                assert!(
+                    !seen.contains(&category),
+                    "{category} is split: {categories:?}"
+                );
+                seen.push(category);
+            }
+        }
+        // All the batteries together, the biggest first.
+        let batteries: Vec<_> = listed
+            .iter()
+            .filter(|id| module_category(db, &db.module(id).unwrap().def) == "battery")
+            .map(|id| db.module(id).unwrap().def.size)
+            .collect();
+        assert!(batteries.len() >= 3);
+        assert!(batteries.windows(2).all(|pair| pair[0] >= pair[1]));
     }
 }

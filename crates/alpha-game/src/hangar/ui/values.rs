@@ -344,25 +344,9 @@ pub(super) fn module_summary(db: &ContentDb, module: &ModuleDef) -> String {
     format!(
         "{} {}  |  {}",
         module.size.label(),
-        module_category(db, module),
+        super::super::refit::module_category(db, module),
         module_numbers(db, module)
     )
-}
-
-/// What a module is, in one or two words.
-pub(super) fn module_category(db: &ContentDb, module: &ModuleDef) -> String {
-    match &module.effect {
-        ModuleKind::Weapon { weapon } => db.weapon(weapon).map_or_else(
-            || "weapon".to_owned(),
-            |weapon| format!("{} weapon", weapon.class),
-        ),
-        ModuleKind::Thruster { .. } => "thruster".to_owned(),
-        ModuleKind::Armor { .. } => "plating".to_owned(),
-        ModuleKind::Shield { .. } => "shield".to_owned(),
-        ModuleKind::Reactor { .. } => "reactor".to_owned(),
-        ModuleKind::Battery { .. } => "battery".to_owned(),
-        ModuleKind::Utility { effect } => effect.label().to_owned(),
-    }
 }
 
 /// What a slot takes, for the picker header and the slot tooltip.

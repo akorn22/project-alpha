@@ -11,6 +11,7 @@ use super::{
     Res, ResMut, ScrollArea, ScrollPosition, SelectionAction, SelectionOverlay, SlotSelection,
     String, TextLayout, ToOwned, UiRect, Vec, With, default, format, percent, px, visible_modules,
 };
+use crate::hangar::refit::module_category;
 
 // --------------------------------------------------------------------------
 // Component picker
@@ -107,15 +108,8 @@ pub(super) fn spawn_selection_overlay(
         .as_ref()
         .and_then(|id| db.module(id))
         .map(|module| &module.def);
-    // Only what fits, the equipped module first so it is always in view.
-    let mut options = visible_modules(db, &ship.spawn.ship, mount, false);
-    if let Some(index) = options
-        .iter()
-        .position(|id| Some(id) == selection.equipped.as_ref())
-    {
-        let equipped = options.remove(index);
-        options.insert(0, equipped);
-    }
+    // Only what fits, grouped by category with the biggest first.
+    let options = visible_modules(db, &ship.spawn.ship, mount, false);
     let rows = comparison_rows(db, ship, mount, candidate, equipped);
     let split = rows
         .iter()
@@ -342,7 +336,15 @@ pub(super) fn spawn_option_list(
             if options.is_empty() {
                 list.spawn(label("Nothing fits this mount.", 11.0, DIM));
             }
+            let mut group = String::new();
             for id in options {
+                if let Some(module) = db.module(id) {
+                    let category = module_category(db, module);
+                    if category != group {
+                        list.spawn(label(category.to_uppercase(), 9.5, ACCENT));
+                        group = category;
+                    }
+                }
                 spawn_module_option(list, db, id, selection);
             }
         });
