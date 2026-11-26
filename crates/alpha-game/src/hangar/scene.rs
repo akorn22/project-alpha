@@ -18,7 +18,7 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
 use super::refit::{FleetRefit, RefitShip, loadout_module};
-use super::ui::{HangarUi, RefitLayer};
+use super::ui::{HangarUi, RefitLayer, weapon_of, weapon_range};
 use crate::content::GameContent;
 use crate::flight::cursor_world;
 use crate::ship::{group_color, hull_mesh, hull_polygons, polygon_mesh};
@@ -29,11 +29,11 @@ const SHIP_ROTATION: f32 = std::f32::consts::FRAC_PI_2;
 /// Share of the window height the hull length fills at the default zoom.
 const SHIP_SCREEN_SHARE: f32 = 0.6;
 const MIN_SCALE: f32 = 0.025;
-const MAX_SCALE: f32 = 0.75;
+const MAX_SCALE: f32 = 2.0;
 const PAN_LIMIT: f32 = 1800.0;
 const GRID_STEP: f32 = 20.0;
-const GRID_HALF_EXTENT: f32 = 900.0;
-const GRID_LINES: u16 = 90;
+const GRID_HALF_EXTENT: f32 = 2000.0;
+const GRID_LINES: u16 = 200;
 
 pub(super) struct HangarScenePlugin;
 
@@ -789,11 +789,32 @@ fn draw_scene(
             &mut gizmos,
         );
     }
-    if matches!(ui.shown_layer(), RefitLayer::All | RefitLayer::Weapons)
-        && let Some(mount) = ui.editing_mount().and_then(|index| hull.mounts.get(index))
-        && mount.kind == MountKind::Weapon
-    {
-        draw_weapon_arc(hull, mount, &rotate_point, &mut gizmos);
+    if matches!(ui.shown_layer(), RefitLayer::All | RefitLayer::Weapons) {
+        let db = content.db();
+        let editing = ui.editing_mount();
+        for (index, mount) in hull.mounts.iter().enumerate() {
+            if mount.kind != MountKind::Weapon {
+                continue;
+            }
+            let module = loadout_module(&ship.spawn, &mount.id)
+                .and_then(|id| db.module(id))
+                .map(|module| &module.def);
+            let group = socket_group(db, ship, mount, module);
+            let (range, tint) = if editing == Some(index) {
+                (ui.editing_weapon_range(db), ArcTint::Selected)
+            } else if group.is_some() && group == ui.highlighted_group() {
+                (
+                    weapon_of(db, module).map(weapon_range),
+                    ArcTint::Group(group_color(group.unwrap_or(1))),
+                )
+            } else {
+                (weapon_of(db, module).map(weapon_range), ArcTint::Muted)
+            };
+            // An empty mount only shows its arc while it is being edited.
+            if range.is_some() || editing == Some(index) {
+                draw_weapon_arc(hull, mount, range, tint, &rotate_point, &mut gizmos);
+            }
+        }
     }
     if matches!(ui.shown_layer(), RefitLayer::All | RefitLayer::Engines) {
         draw_engine_vectors(hull, &rotate_point, &mut gizmos);
@@ -871,19 +892,45 @@ fn draw_armor_regions(
     }
 }
 
+#[derive(Clone, Copy)]
+enum ArcTint {
+    Muted,
+    Selected,
+    Group(Color),
+}
+
 #[allow(clippy::cast_precision_loss)]
 fn draw_weapon_arc(
     hull: &ShipDef,
     mount: &MountDef,
+    range: Option<f32>,
+    tint: ArcTint,
     rotate_point: &impl Fn(Vec2) -> Vec2,
     gizmos: &mut Gizmos,
 ) {
     let center = rotate_point(mount.offset);
     let facing = mount.angle + SHIP_ROTATION;
     let half_arc = mount.arc().clamp(0.0, std::f32::consts::PI);
-    let radius = (hull.length * 0.18).max(8.0);
-    let steps = 24;
-    let color = Color::srgba(0.95, 0.62, 0.28, 0.75);
+    // True weapon range, so the sector shows reach; a small fallback while empty.
+    let radius = range.unwrap_or_else(|| (hull.length * 0.18).max(8.0));
+    let steps = 48;
+    let (color, facing_color, edge_color) = match tint {
+        ArcTint::Selected => (
+            Color::srgba(0.95, 0.62, 0.28, 0.75),
+            Color::srgba(1.0, 0.78, 0.4, 0.7),
+            Color::srgba(0.9, 0.55, 0.24, 0.4),
+        ),
+        ArcTint::Group(color) => (
+            color.with_alpha(0.85),
+            color.with_alpha(0.6),
+            color.with_alpha(0.5),
+        ),
+        ArcTint::Muted => (
+            Color::srgba(0.6, 0.7, 0.8, 0.16),
+            Color::srgba(0.6, 0.7, 0.8, 0.1),
+            Color::srgba(0.6, 0.7, 0.8, 0.08),
+        ),
+    };
     let mut previous = center + Vec2::from_angle(facing + half_arc) * radius;
     for index in 1..=steps {
         let t = index as f32 / steps as f32;
@@ -895,14 +942,10 @@ fn draw_weapon_arc(
     gizmos.line_2d(
         center,
         center + Vec2::from_angle(facing) * radius,
-        Color::srgba(1.0, 0.78, 0.4, 0.7),
+        facing_color,
     );
     for edge in [facing - half_arc, facing + half_arc] {
-        gizmos.line_2d(
-            center,
-            center + Vec2::from_angle(edge) * radius,
-            Color::srgba(0.9, 0.55, 0.24, 0.4),
-        );
+        gizmos.line_2d(center, center + Vec2::from_angle(edge) * radius, edge_color);
     }
 }
 

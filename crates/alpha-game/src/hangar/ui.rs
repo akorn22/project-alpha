@@ -86,6 +86,22 @@ impl HangarUi {
     pub(super) fn editing_mount(&self) -> Option<usize> {
         self.selection.as_ref().map(|selection| selection.mount)
     }
+
+    /// Group whose weapons are highlighted: the selected card while the panel is open.
+    pub(super) fn highlighted_group(&self) -> Option<u8> {
+        self.active_group.filter(|_| self.groups_open)
+    }
+
+    /// Nominal range of the weapon in the open picker: the previewed
+    /// candidate, else the fitted one.
+    pub(super) fn editing_weapon_range(&self, db: &ContentDb) -> Option<f32> {
+        let selection = self.selection.as_ref()?;
+        let id = selection
+            .candidate
+            .as_ref()
+            .or(selection.equipped.as_ref())?;
+        weapon_of(db, db.module(id).map(|module| &module.def)).map(weapon_range)
+    }
 }
 
 impl RefitLayer {
@@ -3378,7 +3394,10 @@ fn unit_suffix(unit: &str) -> String {
     }
 }
 
-fn weapon_of<'a>(db: &'a ContentDb, module: Option<&ModuleDef>) -> Option<&'a WeaponDef> {
+pub(super) fn weapon_of<'a>(
+    db: &'a ContentDb,
+    module: Option<&ModuleDef>,
+) -> Option<&'a WeaponDef> {
     let id = module.and_then(|module| module.effect.weapon())?;
     db.weapon(id).map(|weapon| &weapon.def)
 }
@@ -3496,7 +3515,7 @@ fn weapon_impulse(db: &ContentDb, weapon: &WeaponDef) -> f32 {
     })
 }
 
-fn weapon_range(weapon: &WeaponDef) -> f32 {
+pub(super) fn weapon_range(weapon: &WeaponDef) -> f32 {
     crate::ship::weapon_spec(weapon).projectile.nominal_range()
 }
 
