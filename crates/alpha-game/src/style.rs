@@ -93,6 +93,72 @@ mod tests {
         }
     }
 
+    /// Machado et al. (2009) full-severity colour vision deficiency matrices,
+    /// applied to linear RGB.
+    const DEFICIENCIES: [(&str, [[f32; 3]; 3]); 3] = [
+        (
+            "protanopia",
+            [
+                [0.152_286, 1.052_583, -0.204_868],
+                [0.114_503, 0.786_281, 0.099_216],
+                [-0.003_882, -0.048_116, 1.051_998],
+            ],
+        ),
+        (
+            "deuteranopia",
+            [
+                [0.367_322, 0.860_646, -0.227_968],
+                [0.280_085, 0.672_501, 0.047_413],
+                [-0.011_820, 0.042_940, 0.968_881],
+            ],
+        ),
+        (
+            "tritanopia",
+            [
+                [1.255_528, -0.076_749, -0.178_779],
+                [-0.078_411, 0.930_809, 0.147_602],
+                [0.004_733, 0.691_367, 0.303_900],
+            ],
+        ),
+    ];
+
+    fn simulate(color: Color, matrix: &[[f32; 3]; 3]) -> [f32; 3] {
+        let linear = color.to_linear();
+        let rgb = [linear.red, linear.green, linear.blue];
+        matrix.map(|row| (row[0] * rgb[0] + row[1] * rgb[1] + row[2] * rgb[2]).clamp(0.0, 1.0))
+    }
+
+    /// Distance between two colours as someone with the given deficiency sees
+    /// them.
+    fn seen_apart(a: Color, b: Color, matrix: &[[f32; 3]; 3]) -> f32 {
+        let (a, b) = (simulate(a, matrix), simulate(b, matrix));
+        (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt()
+    }
+
+    #[test]
+    fn friend_and_foe_stay_apart_for_the_common_kinds_of_colour_blindness() {
+        use crate::ship::Team;
+        // Shot colours, markers, and the two factions' hull colours (hostile
+        // hulls are drawn 40 brighter per channel).
+        let pairs = [
+            (Team::Player.bullet_color(), Team::Hostile.bullet_color()),
+            (ACCENT, DANGER),
+            (
+                Color::srgb_u8(90, 200, 255),
+                Color::srgb_u8(255 - 40, 90 + 40, 70 + 40),
+            ),
+        ];
+        for (name, matrix) in &DEFICIENCIES[..2] {
+            for (friend, foe) in pairs {
+                let apart = seen_apart(friend, foe, matrix);
+                assert!(
+                    apart > 0.3,
+                    "{name}: {friend:?} and {foe:?} are only {apart} apart"
+                );
+            }
+        }
+    }
+
     #[test]
     fn draw_order_runs_from_the_backdrop_to_the_shockwaves() {
         let order = [z::STARS, z::SHIP, z::PROJECTILE, z::PARTICLE, z::SHOCKWAVE];

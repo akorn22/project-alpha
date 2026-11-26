@@ -46,6 +46,7 @@ Without Nix you need Rust 1.99.1 (see `rust-toolchain.toml`) and Bevy's
 | `Esc` | pause (or close tactical view) |
 | `R` | restart scenario |
 | `F5` | reload all mods |
+| `F9` | effects quality high / low (low turns bloom off and thins sparks); also in Settings, with camera shake on / off |
 | `F1` | show / hide the controls |
 | menus | `Up`/`Down` (or `W`/`S`) select, `Enter` confirm, `Esc` back |
 

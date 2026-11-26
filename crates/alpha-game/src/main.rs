@@ -59,6 +59,13 @@ fn main() -> AppExit {
                 primary_window: Some(Window {
                     title: "Project Alpha".into(),
                     resolution: (1280, 720).into(),
+                    // Bridge builds measure performance, so they must not be
+                    // capped at the display's refresh rate.
+                    present_mode: if cfg!(feature = "dev-bridge") {
+                        bevy::window::PresentMode::AutoNoVsync
+                    } else {
+                        bevy::window::PresentMode::AutoVsync
+                    },
                     ..default()
                 }),
                 ..default()
@@ -90,7 +97,14 @@ fn main() -> AppExit {
     ));
 
     #[cfg(feature = "dev-bridge")]
-    app.add_plugins(bridge::DevBridgePlugin);
+    app.add_plugins((
+        bridge::DevBridgePlugin,
+        // Frame time and entity counts, logged once a second, for performance
+        // checks while the bridge drives a fight.
+        bevy::diagnostic::FrameTimeDiagnosticsPlugin::default(),
+        bevy::diagnostic::EntityCountDiagnosticsPlugin::default(),
+        bevy::diagnostic::LogDiagnosticsPlugin::default(),
+    ));
 
     app.run()
 }

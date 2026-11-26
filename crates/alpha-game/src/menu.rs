@@ -13,7 +13,9 @@ use bevy::window::{MonitorSelection, PrimaryWindow, WindowMode};
 use std::fmt::Write as _;
 
 use crate::arena::RunStats;
+use crate::camera::ShakeSetting;
 use crate::content::GameContent;
+use crate::fx::FxQuality;
 use crate::ship::{Health, PlayerShip, ShipSystems};
 use crate::state::AppState;
 
@@ -245,10 +247,13 @@ fn setup_settings(mut commands: Commands, mut cursor: ResMut<MenuCursor>) {
     spawn_screen(&mut commands, AppState::Settings);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn settings(
     keys: Res<ButtonInput<KeyCode>>,
     mut cursor: ResMut<MenuCursor>,
     mut settings: ResMut<GameSettings>,
+    mut quality: ResMut<FxQuality>,
+    mut shake: ResMut<ShakeSetting>,
     mut next: ResMut<NextState<AppState>>,
     mut window: Query<&mut Window, With<PrimaryWindow>>,
     mut text: Query<&mut Text, With<MenuText>>,
@@ -259,6 +264,14 @@ fn settings(
             if settings.fullscreen { "ON" } else { "OFF" }
         ),
         format!("Master volume: {:.0}%", settings.master_volume * 100.0),
+        format!(
+            "Effects quality: {}",
+            match *quality {
+                FxQuality::High => "HIGH",
+                FxQuality::Low => "LOW",
+            }
+        ),
+        format!("Camera shake: {}", if shake.0 { "ON" } else { "OFF" }),
         "Input rebinding: coming later".to_owned(),
         "Back".to_owned(),
     ];
@@ -296,7 +309,14 @@ fn settings(
                     settings.master_volume = 0.0;
                 }
             }
-            3 => next.set(AppState::MainMenu),
+            2 => {
+                *quality = match *quality {
+                    FxQuality::High => FxQuality::Low,
+                    FxQuality::Low => FxQuality::High,
+                };
+            }
+            3 => shake.0 = !shake.0,
+            5 => next.set(AppState::MainMenu),
             _ => {}
         }
     }
@@ -307,7 +327,7 @@ fn settings(
             "SETTINGS",
             &items,
             cursor.0,
-            "Up/Down select | Left/Right volume | Enter toggle | Esc back\nAudio is not wired up yet.",
+            "Up/Down select | Left/Right volume | Enter toggle | Esc back\nAudio is not wired up yet. Effects quality low turns bloom off and thins sparks.",
         );
     }
 }
