@@ -2,6 +2,7 @@
     kind: "module",
     id: "base.module.plasma_projector",
     name: "Plasma Projector",
+    short_name: "Plasma",
     description: "A small thermal turret for close-range energy brawling.",
     size: small,
     tags: ["laser", "plasma"],

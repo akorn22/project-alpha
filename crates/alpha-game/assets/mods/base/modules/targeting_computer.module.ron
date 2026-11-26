@@ -2,6 +2,7 @@
     kind: "module",
     id: "base.module.targeting_computer",
     name: "Targeting Computer",
+    short_name: "Targeting",
     description: "Fire-control computer: weapons slew 30% faster and shoot 30% tighter.",
     size: small,
     tags: ["support"],

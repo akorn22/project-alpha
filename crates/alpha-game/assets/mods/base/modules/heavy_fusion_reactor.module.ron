@@ -2,6 +2,7 @@
     kind: "module",
     id: "base.module.heavy_fusion_reactor",
     name: "Heavy Fusion Reactor",
+    short_name: "Heavy Reactor",
     description: "A medium reactor: a lot more power for the space.",
     size: medium,
     tags: ["reactor"],

@@ -2,6 +2,7 @@
     kind: "module",
     id: "base.module.cluster_bomb",
     name: "Cluster Bomb Rack",
+    short_name: "Cluster Bombs",
     description: "A small rack of light bombs.",
     size: small,
     tags: ["bomb", "explosive"],

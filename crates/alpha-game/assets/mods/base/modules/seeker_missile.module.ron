@@ -2,6 +2,7 @@
     kind: "module",
     id: "base.module.seeker_missile",
     name: "Seeker Missile",
+    short_name: "Seeker",
     description: "A small guided hardpoint weapon with limited reloads.",
     size: small,
     tags: ["kinetic", "missile"],

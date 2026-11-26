@@ -2,6 +2,7 @@
     kind: "module",
     id: "base.module.capital_battery_bank",
     name: "Capital Battery Bank",
+    short_name: "Capital Battery",
     description: "A large battery bank.",
     size: large,
     tags: ["battery"],

@@ -2,6 +2,7 @@
     kind: "module",
     id: "base.module.heavy_pulse_laser",
     name: "Heavy Pulse Laser",
+    short_name: "Hvy Pulse",
     description: "A medium energy gun for turret or fixed mounts.",
     size: medium,
     tags: ["laser", "energy"],

@@ -21,6 +21,8 @@ use crate::ship::{
 
 const WEAPON_ROWS: usize = 16;
 const WEAPON_NAME_WIDTH: f32 = 96.0;
+/// Longest weapon name the panel shows before cutting it with an ellipsis.
+const WEAPON_NAME_CHARS: usize = 13;
 const WEAPON_BAR_WIDTH: f32 = 56.0;
 const OWN_SCHEMATIC: f32 = 132.0;
 const TARGET_SCHEMATIC: f32 = 68.0;
@@ -112,8 +114,11 @@ pub(super) fn spawn_own_panel(parent: &mut ChildSpawnerCommands) {
                         .with_children(|row| {
                             row.spawn((
                                 label("", 10.5, MUTED_DIM),
+                                TextLayout::no_wrap(),
                                 Node {
-                                    min_width: px(WEAPON_NAME_WIDTH),
+                                    width: px(WEAPON_NAME_WIDTH),
+                                    flex_shrink: 0.0,
+                                    overflow: Overflow::clip(),
                                     ..default()
                                 },
                                 WeaponName(index),
@@ -205,6 +210,15 @@ pub(super) fn spawn_target_panel(parent: &mut ChildSpawnerCommands) {
         });
 }
 
+/// `name` cut to at most `max` characters, ending in an ellipsis when cut.
+fn fit_name(name: &str, max: usize) -> String {
+    if name.chars().count() <= max {
+        return name.to_owned();
+    }
+    let kept: String = name.chars().take(max.saturating_sub(1)).collect();
+    format!("{}…", kept.trim_end())
+}
+
 /// One line of the weapon panel.
 #[derive(Debug, Clone, PartialEq)]
 struct WeaponLine {
@@ -233,7 +247,7 @@ fn header_line(name: String, color: Color) -> WeaponLine {
 fn weapon_line(module: &crate::ship::ModuleRuntime) -> WeaponLine {
     let line = |fill: f32, info: String, color: Color| WeaponLine {
         header: false,
-        name: module.module.name.clone(),
+        name: fit_name(module.module.display_name(), WEAPON_NAME_CHARS),
         fill: fill.clamp(0.0, 1.0),
         info,
         color,
@@ -822,6 +836,13 @@ mod tests {
             "reload half done: {}",
             line.fill
         );
+    }
+
+    #[test]
+    fn long_weapon_names_are_cut_with_an_ellipsis() {
+        assert_eq!(fit_name("PD Laser", 13), "PD Laser");
+        assert_eq!(fit_name("Point Defence Laser", 13), "Point Defenc…");
+        assert!(fit_name("Spinal Mass Driver", 13).chars().count() <= 13);
     }
 
     #[test]

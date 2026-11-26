@@ -666,6 +666,10 @@ pub struct EnergyCostDef {
 pub struct ModuleDef {
     pub id: ModuleId,
     pub name: String,
+    /// A shorter name for tight spaces such as the weapon panel
+    /// (`PD Laser`). Omitted: the full name, cut to fit when it is too long.
+    #[serde(default)]
+    pub short_name: Option<String>,
     #[serde(default)]
     pub description: String,
     #[serde(default)]
@@ -691,6 +695,12 @@ pub struct ModuleDef {
 }
 
 impl ModuleDef {
+    /// The name to show where space is tight.
+    #[must_use]
+    pub fn display_name(&self) -> &str {
+        self.short_name.as_deref().unwrap_or(&self.name)
+    }
+
     /// How much this module relies on the energy grid, in `0.0..=1.0`: the
     /// explicit value, else a default from its kind. Beams and other
     /// energy-cost weapons are grid-bound; kinetic weapons and launchers have

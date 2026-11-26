@@ -2,6 +2,7 @@
     kind: "module",
     id: "base.module.point_defence_laser",
     name: "Point Defence Laser",
+    short_name: "PD Laser",
     description: "A hitscan point-defence turret. Fast tracking, short range, excellent against rockets.",
     size: small,
     tags: ["laser", "pd"],

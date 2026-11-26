@@ -363,6 +363,7 @@ Omitted fields keep the code defaults. The other fields, with their defaults:
     mass: 1.2,
     health: 25.0,                // structural hit points
     tags: ["laser", "energy"],   // free metadata, not used for fitting
+    short_name: "Heavy Pulse",    // optional: shown where space is tight (the weapon panel)
     effect: ( type: "weapon", weapon: "mymod.weapon.repeater" ),
 )
 ```

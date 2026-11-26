@@ -2,6 +2,7 @@
     kind: "module",
     id: "base.module.capital_fusion_reactor",
     name: "Capital Fusion Reactor",
+    short_name: "Capital Reactor",
     description: "A large reactor for capital hulls.",
     size: large,
     tags: ["reactor"],

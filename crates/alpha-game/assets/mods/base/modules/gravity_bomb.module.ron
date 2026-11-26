@@ -2,6 +2,7 @@
     kind: "module",
     id: "base.module.gravity_bomb",
     name: "Gravity Bomb Bay",
+    short_name: "Gravity Bomb",
     description: "A medium bay for heavy bombs.",
     size: medium,
     tags: ["bomb", "explosive"],

@@ -2,6 +2,7 @@
     kind: "module",
     id: "base.module.broadside_battery",
     name: "Broadside Battery",
+    short_name: "Broadside",
     description: "A medium flank battery that fires a heavy burst of kinetic slugs.",
     size: medium,
     tags: ["kinetic"],

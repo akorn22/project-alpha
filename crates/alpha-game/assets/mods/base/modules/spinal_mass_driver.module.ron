@@ -2,6 +2,7 @@
     kind: "module",
     id: "base.module.spinal_mass_driver",
     name: "Spinal Mass Driver",
+    short_name: "Spinal Driver",
     description: "A medium hardpoint spinal gun for corvette-scale hulls.",
     size: medium,
     tags: ["kinetic", "spinal"],

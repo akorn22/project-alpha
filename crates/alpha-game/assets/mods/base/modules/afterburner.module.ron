@@ -2,6 +2,7 @@
     kind: "module",
     id: "base.module.afterburner",
     name: "Afterburner Pack",
+    short_name: "Afterburner",
     description: "Boost adds 0.6 more to the main drive multiplier. The extra thrust costs energy on engines that draw it.",
     size: small,
     tags: ["support"],

@@ -2,6 +2,7 @@
     kind: "module",
     id: "base.module.inertial_dampers",
     name: "Inertial Dampers",
+    short_name: "Dampers",
     description: "Damps rotation: the ship stops spinning sooner, at the price of a lower top turn rate.",
     size: small,
     tags: ["support"],

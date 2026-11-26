@@ -2,6 +2,7 @@
     kind: "module",
     id: "base.module.heavy_battery_bank",
     name: "Heavy Battery Bank",
+    short_name: "Heavy Battery",
     description: "A medium battery bank for sustained fire.",
     size: medium,
     tags: ["battery"],

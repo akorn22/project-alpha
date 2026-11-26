@@ -2,6 +2,7 @@
     kind: "module",
     id: "base.module.composite_plating",
     name: "Composite Plating",
+    short_name: "Composite",
     description: "Hard, thin plates: much better mitigation, little extra armour health.",
     size: small,
     tags: ["plating"],

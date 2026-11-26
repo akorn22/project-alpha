@@ -2,6 +2,7 @@
     kind: "module",
     id: "base.module.point_defence",
     name: "Point Defence Turret",
+    short_name: "PD Turret",
     description: "A small turret that can shoot down rockets and torpedoes.",
     size: small,
     tags: ["laser", "pd"],

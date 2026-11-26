@@ -40,6 +40,7 @@ pub(crate) fn module(name: &str, offset: Vec2, health: f32) -> ModuleRuntime {
         module: ModuleDef {
             id: ModuleId::new(format!("test.module.{name}")).unwrap(),
             name: name.into(),
+            short_name: None,
             description: String::new(),
             size: MountSize::Small,
             mass: 1.0,
