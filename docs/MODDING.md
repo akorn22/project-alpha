@@ -125,7 +125,7 @@ strings.
     id: "mymod.ship.falcon",
     name: "Falcon",
     description: "Optional text.",
-    class: interceptor,          // interceptor | fighter | corvette | frigate | cruiser
+    class: interceptor,          // interceptor | fighter | corvette | frigate | cruiser | battleship
     hull: 120.0,                 // hull points before armour modules
     mass: 24.0,                  // hull mass; modules add their own
     length: 56.0,                // hull length (camera framing, inertia)
@@ -150,27 +150,31 @@ strings.
         inertia_multiplier: 1.0, // > 1 makes the same hull feel heavier
     ),
     mounts: [
-        // Engine cluster: position + angle define the force and its torque.
+        // Thruster slots: position and angle define the force and its torque.
+        // Any thruster module fits; the flight model works out what each one
+        // is used for from where it sits and which way it points.
         (id: "main_left", offset: (-24.0, 5.0), angle: 0.0,
-         size: medium, kind: engine, accepts: ["main"]),
+         size: medium, kind: thruster),
         (id: "main_right", offset: (-24.0, -5.0), angle: 0.0,
-         size: medium, kind: engine, accepts: ["main"]),
+         size: medium, kind: thruster),
         (id: "turn_left", offset: (22.0, -15.0), angle: 1.5708,
-         size: small, kind: engine, accepts: ["turn_left"]),
+         size: small, kind: thruster),
         (id: "turn_right", offset: (22.0, 15.0), angle: -1.5708,
-         size: small, kind: engine, accepts: ["turn_right"]),
+         size: small, kind: thruster),
         (id: "strafe_left", offset: (0.0, -19.0), angle: 1.5708,
-         size: small, kind: engine, accepts: ["strafe_left"]),
+         size: small, kind: thruster),
         (id: "strafe_right", offset: (0.0, 19.0), angle: -1.5708,
-         size: small, kind: engine, accepts: ["strafe_right"]),
+         size: small, kind: thruster),
         (id: "retro_left", offset: (26.0, 6.0), angle: 3.14159,
-         size: small, kind: engine, accepts: ["retro"]),
+         size: small, kind: thruster),
         (id: "retro_right", offset: (26.0, -6.0), angle: 3.14159,
-         size: small, kind: engine, accepts: ["retro"]),
-        // Weapons and armour.
-        (id: "nose", offset: (28.0, 0.0), size: small, kind: weapon, accepts: ["laser"]),
+         size: small, kind: thruster),
+        // Weapons: a size, and a class (omit it for a universal slot).
+        (id: "nose", offset: (28.0, 0.0), size: small, kind: weapon),
         (id: "left_wing", offset: (8.0, 16.0), size: small, kind: weapon,
-         accepts: ["laser"], mount_type: turret, arc: 2.1),
+         weapon_class: Some(energy), mount_type: turret, arc: 2.1),
+        // Internal systems: shield, reactor, battery and support modules.
+        (id: "system_1", offset: (-12.0, 8.0), size: small, kind: system),
         // One armour mount per region, so every region can be plated.
         (id: "plating", offset: (0.0, 0.0), size: small, kind: armor,
          armor_region: "core"),
@@ -202,7 +206,7 @@ outward); the turn thrusters and strafe pairs in the base hulls are mirrored for
 this reason. Putting them on the wrong side works physically but fires the plume
 through the hull, which looks wrong.
 
-**How the flight model uses this.** Each fitted engine module becomes a
+**How the flight model uses this.** Each fitted thruster module becomes a
 thruster at its mount position, pointing along the mount angle, with the thrust
 from the module. Main drives are usually a mirrored pair: losing one therefore
 halves thrust and creates yaw (sometimes a spin). Place them symmetrically unless
@@ -220,8 +224,8 @@ speed; boost raises main thrust temporarily.
 
 **Scale conventions.** Small hulls are 50–80 units long, and `width` defaults
 to `0.64 × length` if omitted. Main drives
-are in the thousands of force units (base `main_drive` is 1900), turn thrusters
-around 28, strafe around 650. Don't tune these in isolation: mass and inertia
+are in the thousands of force units (base `thruster` is 1800), attitude jets
+for turning around 28 to 70, light thrusters 700. Don't tune these in isolation: mass and inertia
 scale everything, and `inertia_multiplier` is the per-hull feel knob.
 
 ### Weapon
@@ -233,6 +237,7 @@ scale everything, and `inertia_multiplier` is the per-hull feel knob.
     name: "Repeater",
     damage: 8.0,
     damage_type: thermal,        // kinetic | thermal | explosive | ion
+    class: energy,               // required: ballistic | energy | missile
     turn_rate: 2.5,              // required: slew rate inside the mount arc
     cooldown: 0.22,              // seconds between shots
     projectile_speed: 600.0,
@@ -257,8 +262,9 @@ scale everything, and `inertia_multiplier` is the per-hull feel knob.
     ammo: (capacity: 30, reload_time: 3.0, reload_amount: 30, max_reloads: 10), // optional
 )
 ```
-Weapon fitting is limited by mount **kind, size and tags**, not by whether the
-mount is a hardpoint or turret. Any weapon that fits may be placed on either.
+A weapon has a `class: ballistic | energy | missile` (required). Weapon fitting
+is limited by the slot's **size and class**, not by whether the mount is a
+hardpoint or turret (see "Fitting" below).
 `mount_type` is a mount property (`hardpoint`, `turret`, `fixed` or
 `broadside`); `arc` is the mount's half-angle in radians. Defaults by type:
 
@@ -356,7 +362,7 @@ Omitted fields keep the code defaults. The other fields, with their defaults:
     size: small,
     mass: 1.2,
     health: 25.0,                // structural hit points
-    tags: ["laser", "energy"],   // matched against a mount's accepts list
+    tags: ["laser", "energy"],   // free metadata, not used for fitting
     effect: ( type: "weapon", weapon: "mymod.weapon.repeater" ),
 )
 ```
@@ -382,47 +388,43 @@ launchers 0.3, engines 0.5 or 0.2 without an energy cost, utility 0.5, shields
 * reactor modules lose their output and battery modules lose their capacity
   (stored energy is clamped).
 
-An engine module:
+A thruster module:
 
 ```ron
 (
     kind: "module",
-    id: "mymod.module.main_drive",
-    name: "Main Drive",
+    id: "mymod.module.thruster",
+    name: "Thruster",
     size: medium,
     mass: 5.0,
     health: 50.0,
-    tags: ["main"],
     effect: (
-        type: "engine",
-        thrust: 1900.0,
-        control: main,
-        energy_per_thrust: 0.002, // default 0: free on legacy ships
+        type: "thruster",
+        thrust: 1800.0,
+        energy_per_thrust: 0.0015, // default 0: free to run
     ),
 )
 ```
 
-Each fitted engine is also visualized automatically as a primitive engine
-block/plume, with exhaust particles scaled by the current input; there is no
-sprite to author for this yet.
+Every fitted thruster is also visualized automatically as a nozzle with a
+plume scaled by the current input; there is no sprite to author for this yet.
 
-`engine.control` is the pilot input that fires it:
+**Thrusters are generic.** A thruster slot has a position and an angle, and
+nothing else decides what the thruster is for. The flight model (see
+`alpha-sim/src/thrust.rs`) works out, for each pilot input (forward, brake,
+strafe left/right, turn left/right), which thrusters should fire and how hard,
+so that the ship moves that way and nowhere else where its thrusters allow:
+opposing thrusters at the bow and stern form a couple that turns the ship
+without pushing it sideways, symmetric main drives cancel each other's yaw,
+and a lone thruster at the bow turns the ship crookedly. A thruster takes
+part in an input when it pushes mostly that way (a lateral thruster at the
+bow counts as a turn thruster; one near the centre line as a strafe thruster).
+When a thruster is lost, the remaining ones are reallocated. Place thrusters
+where you want the handling you expect, and fit smaller modules in slots that
+should be gentle (the base game's RCS jets for turning).
 
-| Control | Fires on | Typical placement |
-|---|---|---|
-| `main` | forward throttle (and boost) | rear, symmetric pair |
-| `retro` | reverse throttle / braking | front, symmetric pair |
-| `strafe_left` | strafe left (`A`) | hull side, centreline |
-| `strafe_right` | strafe right (`D`) | hull side, centreline |
-| `turn_left` | turn left / counter-clockwise | nose side |
-| `turn_right` | turn right / clockwise | nose side |
-
-`tags` are short lowercase tokens (`laser`, `kinetic`, `main`, `turn_left`, …).
-Mods may invent tags; an unknown tag simply never matches. A mount with
-`accepts: ["laser", "missile"]` fits modules tagged `laser` **or** `missile`
-(OR semantics), as long as kind and size also match. A mount with no `accepts`
-accepts any module of the right kind and size. Tags are validated for format
-and duplicates.
+`tags` on modules are free metadata (for example for AI loadouts); they have
+no effect on fitting.
 
 `effect` variants:
 
@@ -430,7 +432,7 @@ and duplicates.
 |---|---|---|
 | `weapon` | `weapon` | yes, fires if the module is operational |
 | `armor` | `region`, `armor_bonus`, `health_bonus`, `structure_bonus` | yes; reinforces the armour region of the mount it is fitted to (see below), and/or adds structure. |
-| `engine` | `thrust`, `control`, `energy_per_thrust` | yes, becomes a thruster and optionally draws energy |
+| `thruster` | `thrust`, `energy_per_thrust` | yes, becomes a thruster and optionally draws energy |
 | `shield` | `capacity`, `regen`, `upkeep`, `regen_cost`, `recharge_delay` | yes, a global shield pool with overload and manual disable |
 | `reactor` | `power` | yes, continuous energy output |
 | `battery` | `capacity` | yes, energy storage |
@@ -465,17 +467,23 @@ game ships `light_plating` (small: +3 armour, +135 hp), `composite_plating`
 (small: +6 armour, +60 hp, heavier) and `heavy_plating` (medium: +5 armour,
 +300 hp, much heavier).
 
-A module fits a mount when **all** of these hold:
+### Fitting
 
-1. the mount's `kind` matches the module's effect kind,
-2. the mount is the same size or larger than the module,
-3. either the mount has no `accepts` list, or the module has at least one
-   accepted tag.
+There are four slot kinds: `weapon`, `thruster`, `system` and `armor`. A
+module fits a slot when:
 
-Example: the base Mauler's nose mount is `kind: weapon, size: medium,
-accepts: ["kinetic"]`, so it takes the autocannon but not the pulse laser. The
-Kestrel's main mounts accept `main`, so only a main drive (or another module
-tagged `main`) fits there.
+1. the slot's `kind` matches the module's kind (shields, reactors, batteries
+   and utility modules are all `system` modules),
+2. the slot is the same size or larger than the module (small, medium,
+   large), and
+3. for a weapon, the slot's `weapon_class` is the weapon's `class`, or the
+   slot has no `weapon_class` (a universal slot takes any class).
+
+Examples: a medium `ballistic` slot takes a small or medium autocannon but not
+a pulse laser; a large system slot takes a shield projector, a heavy reactor or
+a small crew quarters. Armour plating also has to match its slot's region (see
+above). The refit screen lists every module of a slot's kind and says why a
+module does not fit.
 
 ### Faction
 
@@ -600,8 +608,8 @@ The loader checks, among others:
   engine `thrust > 0`, `spread >= 0`, ...).
 * Every module's weapon exists.
 * Every scenario resolves: ship exists, mounts exist, modules exist, kinds,
-  sizes and fitting tags fit, factions exist, and the arena size is positive.
-* Fitting tags are lowercase, 1–32 characters, and not duplicated.
+  sizes and weapon classes fit, factions exist, and the arena size is positive.
+* Module tags are lowercase, 1–32 characters, and not duplicated.
 * Every ship has unique mount IDs.
 
 Run `alpha-validate` before shipping. Warnings do not fail the command; errors do.

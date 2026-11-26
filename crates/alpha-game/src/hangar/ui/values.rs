@@ -1,6 +1,6 @@
 use super::{
-    AutofirePriority, ContentDb, DamageProfileDef, DamageType, EngineControl, ModuleDef,
-    ModuleKind, MountDef, ProjectileKind, RefitShip, String, ToOwned, UtilityEffect, WeaponDef,
+    AutofirePriority, BuildError, ContentDb, DamageProfileDef, DamageType, ModuleDef, ModuleKind,
+    MountDef, MountKind, ProjectileKind, RefitShip, String, ToOwned, UtilityEffect, WeaponDef,
     format,
 };
 
@@ -242,7 +242,7 @@ pub(super) fn total_rounds(weapon: &WeaponDef) -> Option<f32> {
 
 pub(super) fn engine_energy(module: &ModuleDef) -> Option<f32> {
     match module.effect {
-        ModuleKind::Engine {
+        ModuleKind::Thruster {
             energy_per_thrust, ..
         } => Some(energy_per_thrust),
         _ => None,
@@ -286,11 +286,9 @@ pub(super) fn shield_recharge_delay(module: &ModuleDef) -> Option<f32> {
     }
 }
 
-pub(super) fn engine_of(module: Option<&ModuleDef>) -> Option<(f32, EngineControl)> {
+pub(super) fn engine_of(module: Option<&ModuleDef>) -> Option<f32> {
     match &module?.effect {
-        ModuleKind::Engine {
-            thrust, control, ..
-        } => Some((*thrust, *control)),
+        ModuleKind::Thruster { thrust, .. } => Some(*thrust),
         _ => None,
     }
 }
@@ -342,7 +340,85 @@ pub(super) fn tags_of(module: Option<&ModuleDef>) -> Option<String> {
 // Text builders
 // --------------------------------------------------------------------------
 
+/// The picker's one-line description: size and category, then the numbers.
 pub(super) fn module_summary(db: &ContentDb, module: &ModuleDef) -> String {
+    format!(
+        "{} {}  |  {}",
+        module.size.label(),
+        module_category(db, module),
+        module_numbers(db, module)
+    )
+}
+
+/// What a module is, in one or two words.
+pub(super) fn module_category(db: &ContentDb, module: &ModuleDef) -> String {
+    match &module.effect {
+        ModuleKind::Weapon { weapon } => db.weapon(weapon).map_or_else(
+            || "weapon".to_owned(),
+            |weapon| format!("{} weapon", weapon.class),
+        ),
+        ModuleKind::Thruster { .. } => "thruster".to_owned(),
+        ModuleKind::Armor { .. } => "plating".to_owned(),
+        ModuleKind::Shield { .. } => "shield".to_owned(),
+        ModuleKind::Reactor { .. } => "reactor".to_owned(),
+        ModuleKind::Battery { .. } => "battery".to_owned(),
+        ModuleKind::Utility { effect } => effect.label().to_owned(),
+    }
+}
+
+/// What a slot takes, for the picker header and the slot tooltip.
+pub(super) fn slot_summary(mount: &MountDef) -> String {
+    let size = mount.size.label();
+    match mount.kind {
+        MountKind::Weapon => format!(
+            "{size} weapon slot  |  {} up to {size}  |  {}",
+            mount.weapon_class.map_or_else(
+                || "any weapon".to_owned(),
+                |class| format!("{class} weapons")
+            ),
+            mount.mount_type.label()
+        ),
+        MountKind::Thruster => {
+            format!("{size} thruster slot  |  any thruster up to {size}")
+        }
+        MountKind::System => {
+            format!(
+                "{size} system slot  |  any shield, reactor, battery or support module up to {size}"
+            )
+        }
+        MountKind::Armor => format!(
+            "{size} armour slot  |  plating up to {size}{}",
+            mount
+                .armor_region
+                .as_deref()
+                .map_or_else(String::new, |region| format!(" for the {region}"))
+        ),
+    }
+}
+
+/// Why a module does not fit a slot, in the picker's words.
+pub(super) fn fit_reason(error: &BuildError) -> String {
+    match error {
+        BuildError::TooBig {
+            mount_size,
+            module_size,
+            ..
+        } => format!("too big: a {module_size} module in a {mount_size} slot"),
+        BuildError::WrongWeaponClass {
+            mount_class,
+            weapon_class,
+            ..
+        } => format!("this slot takes {mount_class} weapons, not {weapon_class}"),
+        BuildError::WrongKind {
+            mount_kind,
+            module_kind,
+            ..
+        } => format!("a {module_kind} module does not go in a {mount_kind} slot"),
+        other => other.to_string(),
+    }
+}
+
+fn module_numbers(db: &ContentDb, module: &ModuleDef) -> String {
     match &module.effect {
         ModuleKind::Weapon { weapon } => db.weapon(weapon).map_or_else(
             || "missing weapon".to_owned(),
@@ -358,11 +434,7 @@ pub(super) fn module_summary(db: &ContentDb, module: &ModuleDef) -> String {
                 }
             },
         ),
-        ModuleKind::Engine {
-            thrust, control, ..
-        } => {
-            format!("{thrust:.0} thrust, {}", control_label(*control))
-        }
+        ModuleKind::Thruster { thrust, .. } => format!("{thrust:.0} thrust"),
         ModuleKind::Armor {
             region,
             armor_bonus,
@@ -427,17 +499,6 @@ pub(super) fn format_number(value: f32) -> String {
         format!("{value:.0}")
     } else {
         format!("{value:.1}")
-    }
-}
-
-pub(super) fn control_label(control: EngineControl) -> &'static str {
-    match control {
-        EngineControl::Main => "main",
-        EngineControl::Retro => "retro",
-        EngineControl::StrafeLeft => "strafe left",
-        EngineControl::StrafeRight => "strafe right",
-        EngineControl::TurnLeft => "turn left",
-        EngineControl::TurnRight => "turn right",
     }
 }
 

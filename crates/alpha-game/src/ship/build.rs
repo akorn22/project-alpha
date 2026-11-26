@@ -5,16 +5,14 @@
 //! and [`ai_params_for_build`] derives the AI's engagement range from it.
 
 use alpha_content::ShipBuild;
-use alpha_content::defs::{
-    AutofirePriority, DamageType as ContentDamageType, EngineControl, ModuleKind,
-};
+use alpha_content::defs::{AutofirePriority, DamageType as ContentDamageType, ModuleKind};
 use alpha_sim::ai::AiParams;
 use alpha_sim::combat::{
     AmmoSpec, FiringSpec, FuelSpec, GuidanceSpec, ProjectileKind, ProjectileSpec, WeaponSpec,
     WeaponState,
 };
 use alpha_sim::damage::DamageType;
-use alpha_sim::flight::{FlightParams, Thruster, ThrusterControl};
+use alpha_sim::flight::{FlightParams, Thruster};
 use bevy::prelude::*;
 
 use super::{ModuleRuntime, ShipSystems, WeaponRuntime};
@@ -110,15 +108,34 @@ fn damage_type(damage_type: ContentDamageType) -> DamageType {
     }
 }
 
-fn thruster_control(control: EngineControl) -> ThrusterControl {
-    match control {
-        EngineControl::Main => ThrusterControl::Main,
-        EngineControl::Retro => ThrusterControl::Retro,
-        EngineControl::StrafeLeft => ThrusterControl::StrafeLeft,
-        EngineControl::StrafeRight => ThrusterControl::StrafeRight,
-        EngineControl::TurnLeft => ThrusterControl::TurnLeft,
-        EngineControl::TurnRight => ThrusterControl::TurnRight,
-    }
+/// The flight model of a build's thrusters alone, for the refit stats: which
+/// thrust each pilot channel gets from the fitted thrusters and their slots.
+#[must_use]
+pub fn thruster_preview(build: &ShipBuild) -> FlightParams {
+    let thrusters = build
+        .fitted
+        .iter()
+        .filter_map(|fitted| match &fitted.module.effect {
+            ModuleKind::Thruster {
+                thrust,
+                energy_per_thrust,
+            } => Some(Thruster {
+                energy_per_thrust: *energy_per_thrust,
+                ..Thruster::new(
+                    fitted.mount.offset,
+                    Vec2::from_angle(fitted.mount.angle),
+                    *thrust,
+                )
+            }),
+            _ => None,
+        })
+        .collect();
+    let mut params = FlightParams {
+        thrusters,
+        ..FlightParams::default()
+    };
+    params.allocate();
+    params
 }
 
 /// Autofire and priority a fire group falls back to when content does not set
@@ -176,19 +193,14 @@ pub(super) fn build_systems(build: &ShipBuild, player: bool) -> (FlightParams, S
         let mut weapon = None;
 
         match &module.effect {
-            ModuleKind::Engine {
+            ModuleKind::Thruster {
                 thrust,
-                control,
                 energy_per_thrust,
             } => {
                 let index = thrusters.len();
                 thrusters.push(Thruster {
-                    offset: mount.offset,
-                    direction: Vec2::from_angle(mount.angle).normalize_or_zero(),
-                    thrust: *thrust,
                     energy_per_thrust: *energy_per_thrust,
-                    control: thruster_control(*control),
-                    enabled: true,
+                    ..Thruster::new(mount.offset, Vec2::from_angle(mount.angle), *thrust)
                 });
                 thruster = Some(index);
             }
@@ -236,7 +248,7 @@ pub(super) fn build_systems(build: &ShipBuild, player: bool) -> (FlightParams, S
         });
     }
 
-    let params = FlightParams {
+    let mut params = FlightParams {
         mass: build.mass,
         inertia: build.inertia,
         linear_drag: build.handling.linear_drag,
@@ -245,6 +257,7 @@ pub(super) fn build_systems(build: &ShipBuild, player: bool) -> (FlightParams, S
         bonus: alpha_sim::flight::FlightBonus::default(),
         thrusters,
     };
+    params.allocate();
 
     (
         params,

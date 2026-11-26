@@ -1,0 +1,11 @@
+(
+    kind: "module",
+    id: "base.module.capital_fusion_reactor",
+    name: "Capital Fusion Reactor",
+    description: "A large reactor for capital hulls.",
+    size: large,
+    tags: ["reactor"],
+    mass: 14.0,
+    health: 120.0,
+    effect: (type: "reactor", power: 300.0),
+)

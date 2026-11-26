@@ -342,7 +342,7 @@ fn base_ships_are_built_from_engines_and_inertia() {
     let engines = build
         .fitted
         .iter()
-        .filter(|fitted| matches!(fitted.module.effect, ModuleKind::Engine { .. }))
+        .filter(|fitted| matches!(fitted.module.effect, ModuleKind::Thruster { .. }))
         .count();
     assert!(engines >= 8, "expected a full thruster fit, got {engines}");
     assert!(
@@ -430,4 +430,29 @@ fn bombs_are_slow_rockets_that_keep_the_bombers_velocity() {
         assert!(projectile.blast_radius.unwrap() >= 40.0);
         assert!(projectile.health.is_some(), "{id} can be shot down");
     }
+}
+
+#[test]
+fn big_hulls_have_big_system_slots_and_the_fit_rule_is_size_and_class() {
+    let report = load_mods(&mods_root());
+    let db = &report.db;
+    let fits = |ship: &str, mount: &str, module: &str| {
+        db.check_fitting(
+            &format!("base.ship.{ship}").parse().unwrap(),
+            mount,
+            &format!("base.module.{module}").parse().unwrap(),
+        )
+    };
+    // A cruiser's shield slot takes the projector; a corvette's does not.
+    assert!(fits("bastion", "shield_fore", "shield_projector").is_ok());
+    assert!(fits("bastion", "shield_fore", "shield_cell").is_ok());
+    assert!(fits("mauler", "shield", "shield_projector").is_err());
+    // Any system module goes in any system slot of enough size.
+    assert!(fits("bastion", "reactor_port", "shield_generator").is_ok());
+    // A thruster slot takes any thruster that is small enough, whatever its job.
+    assert!(fits("kestrel", "turn_left", "rcs_jet").is_ok());
+    assert!(fits("kestrel", "turn_left", "thruster").is_err());
+    // A classed weapon slot rejects other classes.
+    assert!(fits("hornet", "bomb_center", "gravity_bomb").is_ok());
+    assert!(fits("hornet", "bomb_center", "pulse_laser").is_err());
 }

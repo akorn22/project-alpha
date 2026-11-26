@@ -642,23 +642,22 @@ fn check_module(problems: &mut Vec<ContentError>, db: &ContentDb, module: &Sourc
                 }
             }
         }
-        ModuleKind::Engine {
+        ModuleKind::Thruster {
             thrust,
             energy_per_thrust,
-            ..
         } => {
             if !positive(*thrust) {
                 problems.push(invalid(
                     module,
                     key.clone(),
-                    format!("engine thrust must be > 0, got {thrust}"),
+                    format!("thruster thrust must be > 0, got {thrust}"),
                 ));
             }
             if !non_negative(*energy_per_thrust) {
                 problems.push(invalid(
                     module,
                     key.clone(),
-                    format!("engine energy_per_thrust must be >= 0, got {energy_per_thrust}"),
+                    format!("thruster energy_per_thrust must be >= 0, got {energy_per_thrust}"),
                 ));
             }
         }
@@ -968,13 +967,6 @@ fn check_ship(problems: &mut Vec<ContentError>, ship: &Sourced<ShipDef>) {
                 ),
             ));
         }
-        check_tags(
-            problems,
-            ship,
-            &key,
-            &format!("mount `{}` accepts", mount.id),
-            &mount.accepts,
-        );
     }
 
     if let Some(problem) = prefix_problem(ship, key, ship.id.as_str()) {

@@ -7,6 +7,7 @@
 pub mod backdrop;
 pub mod camera;
 pub mod fx;
+pub mod glyphs;
 pub mod hull_visuals;
 pub mod projectile_fx;
 pub mod shield_fx;

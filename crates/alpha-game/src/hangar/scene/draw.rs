@@ -228,7 +228,7 @@ pub(super) fn draw_engine_vectors(
     gizmos: &mut Gizmos,
 ) {
     for mount in &hull.mounts {
-        if mount.kind != MountKind::Engine {
+        if mount.kind != MountKind::Thruster {
             continue;
         }
         let center = rotate_point(mount.offset);

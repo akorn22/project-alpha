@@ -5,6 +5,7 @@
     description: "A rapid area-defence turret: bursts of explosive shells that shred missile swarms and brush nearby hulls.",
     damage: 8.0,
     damage_type: explosive,
+    class: ballistic,
     turn_rate: 3.6,
     cooldown: 0.45,
     firing: (burst: 2, interval: 0.05, cooldown: 0.5),

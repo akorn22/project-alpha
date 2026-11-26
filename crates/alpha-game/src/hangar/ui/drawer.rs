@@ -1,7 +1,7 @@
 use super::compare::{CompareRow, comparison_rows};
-use super::values::module_summary;
+use super::values::{fit_reason, module_summary, slot_summary};
 use super::widgets::{
-    ACCENT, DIM, GOOD, VALUE, button_background, button_outline, capitalise, divider, label,
+    ACCENT, BAD, DIM, GOOD, VALUE, button_background, button_outline, capitalise, divider, label,
 };
 use super::{
     ACTION_BAR_HEIGHT, AlignItems, AppState, BackgroundColor, ButtonVisual, ChildSpawnerCommands,
@@ -9,7 +9,7 @@ use super::{
     FlexDirection, GameContent, GlobalZIndex, HangarUi, Justify, JustifyContent, ModuleDef,
     ModuleId, ModuleOption, MountDef, Name, Node, Outline, Overflow, Pickable, PositionType, Query,
     Res, ResMut, ScrollArea, ScrollPosition, SelectionAction, SelectionOverlay, SlotSelection,
-    String, TextLayout, ToOwned, UiRect, Vec, With, default, format, percent, px, visible_modules,
+    String, TextLayout, ToOwned, UiRect, Vec, With, default, format, percent, px, slot_modules,
 };
 
 // --------------------------------------------------------------------------
@@ -107,15 +107,25 @@ pub(super) fn spawn_selection_overlay(
         .as_ref()
         .and_then(|id| db.module(id))
         .map(|module| &module.def);
-    let mut options = visible_modules(db, &ship.spawn.ship, mount, false);
-    // The equipped module first, so it is always in view.
-    if let Some(index) = options
-        .iter()
-        .position(|id| Some(id) == selection.equipped.as_ref())
-    {
-        let equipped = options.remove(index);
-        options.insert(0, equipped);
-    }
+    // Every module of this slot's kind: the ones that fit first (the
+    // equipped one on top), then the rest with the reason they do not.
+    let mut options: Vec<(ModuleId, Option<String>)> = slot_modules(db, mount)
+        .into_iter()
+        .map(|id| {
+            let problem = db
+                .check_fitting(&ship.spawn.ship, &mount.id, &id)
+                .err()
+                .map(|error| fit_reason(&error));
+            (id, problem)
+        })
+        .collect();
+    options
+        .sort_by_key(|(id, problem)| (problem.is_some(), Some(id) != selection.equipped.as_ref()));
+    let candidate_problem = selection
+        .candidate
+        .as_ref()
+        .and_then(|id| options.iter().find(|(option, _)| option == id))
+        .and_then(|(_, problem)| problem.clone());
     let rows = comparison_rows(db, ship, mount, candidate, equipped);
     let split = rows
         .iter()
@@ -161,7 +171,12 @@ pub(super) fn spawn_selection_overlay(
                 &changes,
                 details_open,
             );
-            spawn_drawer_footer(drawer, selection, details_open);
+            spawn_drawer_footer(
+                drawer,
+                selection,
+                details_open,
+                candidate_problem.as_deref(),
+            );
         });
 }
 
@@ -253,16 +268,7 @@ pub(super) fn spawn_drawer_header(parent: &mut ChildSpawnerCommands, mount: &Mou
                 })
                 .with_children(|titles| {
                     titles.spawn(label(capitalise(&mount.id), 18.0, VALUE));
-                    titles.spawn(label(
-                        format!(
-                            "{} {} mount  |  {}",
-                            mount.size.label(),
-                            mount.kind.label(),
-                            mount.mount_type.label()
-                        ),
-                        10.5,
-                        DIM,
-                    ));
+                    titles.spawn(label(slot_summary(mount), 10.5, DIM));
                 });
             spawn_selection_button(header, "CLOSE", SelectionAction::Close, false);
         });
@@ -272,6 +278,7 @@ pub(super) fn spawn_drawer_footer(
     parent: &mut ChildSpawnerCommands,
     selection: &SlotSelection,
     details_open: bool,
+    problem: Option<&str>,
 ) {
     parent
         .spawn(Node {
@@ -319,7 +326,10 @@ pub(super) fn spawn_drawer_footer(
                     ));
                 });
         });
-    parent.spawn(label("double-click or Enter to equip", 9.5, DIM));
+    match problem {
+        Some(problem) => parent.spawn(label(format!("Cannot equip: {problem}"), 10.5, BAD)),
+        None => parent.spawn(label("double-click or Enter to equip", 9.5, DIM)),
+    };
 }
 
 pub(super) const DRAWER_WIDTH: f32 = 440.0;
@@ -330,7 +340,7 @@ pub(super) fn spawn_option_list(
     parent: &mut ChildSpawnerCommands,
     db: &ContentDb,
     selection: &SlotSelection,
-    options: &[ModuleId],
+    options: &[(ModuleId, Option<String>)],
 ) {
     parent
         .spawn((
@@ -351,8 +361,8 @@ pub(super) fn spawn_option_list(
             if options.is_empty() {
                 list.spawn(label("Nothing fits this mount.", 11.0, DIM));
             }
-            for id in options {
-                spawn_module_option(list, db, id, selection);
+            for (id, problem) in options {
+                spawn_module_option(list, db, id, selection, problem.as_deref());
             }
         });
 }
@@ -362,6 +372,7 @@ pub(super) fn spawn_module_option(
     db: &ContentDb,
     id: &ModuleId,
     selection: &SlotSelection,
+    problem: Option<&str>,
 ) {
     let Some(module) = db.module(id) else {
         return;
@@ -393,8 +404,16 @@ pub(super) fn spawn_module_option(
                 Pickable::IGNORE,
             ))
             .with_children(|text| {
-                text.spawn(label(module.name.clone(), 12.5, VALUE));
+                let unavailable = problem.is_some();
+                text.spawn(label(
+                    module.name.clone(),
+                    12.5,
+                    if unavailable { DIM } else { VALUE },
+                ));
                 text.spawn(label(module_summary(db, module), 10.0, DIM));
+                if let Some(problem) = problem {
+                    text.spawn(label(format!("Cannot equip: {problem}"), 10.0, BAD));
+                }
             });
             if is_equipped {
                 row.spawn(label("EQUIPPED", 9.5, GOOD));

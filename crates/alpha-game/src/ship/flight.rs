@@ -555,19 +555,27 @@ pub(crate) fn step_ships(
         let thrust_grant = energy.map_or(1.0, |energy| energy.grants().thrusters);
 
         // Sync thruster enable flags and weapon cooldowns from module state.
+        let mut reallocate = false;
         for index in 0..systems.modules.len() {
             let disruptive = systems.modules[index].disrupted > 0.0;
             let operational = systems.modules[index].operational;
             if let Some(thruster_index) = systems.modules[index].thruster
                 && let Some(thruster) = body.params.thrusters.get_mut(thruster_index)
             {
-                thruster.enabled = operational && !disruptive;
+                let enabled = operational && !disruptive;
+                if thruster.enabled != enabled {
+                    thruster.enabled = enabled;
+                    reallocate = true;
+                }
             }
             if let Some(weapon) = &mut systems.modules[index].weapon {
                 weapon.state.update(alpha_sim::FIXED_DT);
             }
         }
 
+        if reallocate {
+            body.params.allocate();
+        }
         body.params.bonus = systems.flight_bonus();
         let ShipBody {
             state,

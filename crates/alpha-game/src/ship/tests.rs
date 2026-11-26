@@ -28,8 +28,8 @@ pub(crate) fn module(name: &str, offset: Vec2, health: f32) -> ModuleRuntime {
             offset,
             angle: 0.0,
             size: MountSize::Small,
-            kind: MountKind::Utility,
-            accepts: Vec::new(),
+            kind: MountKind::System,
+            weapon_class: None,
             armor_region: None,
             mount_type: alpha_content::defs::MountType::Hardpoint,
             arc: None,
@@ -342,7 +342,7 @@ fn a_heavy_hit_is_capped_in_shove_and_spin() {
 
 #[test]
 fn hit_spin_is_a_share_of_the_ships_own_turn_rate() {
-    use alpha_sim::flight::{Thruster, ThrusterControl};
+    use alpha_sim::flight::Thruster;
     let mut params = FlightParams {
         inertia: 100.0,
         angular_drag: 0.5,
@@ -350,10 +350,10 @@ fn hit_spin_is_a_share_of_the_ships_own_turn_rate() {
             Vec2::new(0.0, 10.0),
             Vec2::new(-1.0, 0.0),
             50.0,
-            ThrusterControl::TurnLeft,
         )],
         ..Default::default()
     };
+    params.allocate();
     // Torque 500 over inertia x drag 50: it holds 10 rad/s.
     assert!((params.turn_rate() - 10.0).abs() < 1e-4);
     let body = |params| ShipBody {
@@ -774,4 +774,56 @@ fn flight_modules_add_up_while_they_work() {
     systems.modules[2].operational = false;
     assert_eq!(systems.hit_spin_mult(), 1.0);
     assert_eq!(systems.flight_bonus().turn_thrust, 1.0);
+}
+
+#[test]
+fn every_shipped_loadout_can_fly_in_every_direction() {
+    use alpha_content::load_mods;
+    use alpha_sim::flight::ThrusterControl as Channel;
+    use std::path::Path;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/mods");
+    let report = load_mods(&root);
+    for scenario in report.db.scenarios() {
+        let ships = std::iter::once(&scenario.player)
+            .chain(&scenario.allies)
+            .chain(&scenario.hostiles);
+        for spawn in ships {
+            let build = report.db.build_ship(spawn).expect("builds");
+            let flight = crate::ship::thruster_preview(&build);
+            let force = |channel| flight.channel_effect(channel);
+            let label = format!("{} in {}", build.name, scenario.id);
+            assert!(force(Channel::Main).0.x > 0.0, "{label} cannot go forward");
+            assert!(force(Channel::Retro).0.x < 0.0, "{label} cannot brake");
+            assert!(
+                force(Channel::StrafeLeft).0.y > 0.0,
+                "{label} cannot strafe left"
+            );
+            assert!(
+                force(Channel::StrafeRight).0.y < 0.0,
+                "{label} cannot strafe right"
+            );
+            assert!(force(Channel::TurnLeft).1 > 0.0, "{label} cannot turn left");
+            assert!(
+                force(Channel::TurnRight).1 < 0.0,
+                "{label} cannot turn right"
+            );
+            // Straight flight must not yaw much: the drives are balanced.
+            let (push, yaw) = force(Channel::Main);
+            assert!(
+                yaw.abs() < 0.1 * push.x * build.length,
+                "{label} yaws {yaw} under main thrust {}",
+                push.x
+            );
+            println!(
+                "{label}: fwd {:.0} retro {:.0} strafe {:.0}/{:.0} turn {:.0}/{:.0}",
+                push.x,
+                -force(Channel::Retro).0.x,
+                force(Channel::StrafeLeft).0.y,
+                -force(Channel::StrafeRight).0.y,
+                force(Channel::TurnLeft).1,
+                -force(Channel::TurnRight).1,
+            );
+        }
+    }
 }

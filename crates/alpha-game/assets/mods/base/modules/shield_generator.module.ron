@@ -1,0 +1,18 @@
+(
+    kind: "module",
+    id: "base.module.shield_generator",
+    name: "Shield Generator",
+    description: "A medium shield: a much deeper pool than a cell. Collapse overloads it and disrupts systems.",
+    size: medium,
+    tags: ["shield"],
+    mass: 3.5,
+    health: 60.0,
+    effect: (
+        type: "shield",
+        capacity: 120.0,
+        regen: 12.0,
+        upkeep: 4.0,
+        regen_cost: 6.0,
+        recharge_delay: 4.0,
+    ),
+)

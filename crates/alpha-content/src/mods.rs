@@ -371,7 +371,7 @@ mod tests {
 
     const WEAPON: &str = r#"(
         kind: "weapon", id: "test.weapon.pulse", name: "Pulse",
-        damage: 6.0, turn_rate: 2.0, cooldown: 0.15, projectile_speed: 700.0,
+        class: energy, damage: 6.0, turn_rate: 2.0, cooldown: 0.15, projectile_speed: 700.0,
     )"#;
 
     const MODULE: &str = r#"(
@@ -455,7 +455,7 @@ mod tests {
             &root.join("patch/weapons/pulse.ron"),
             r#"(
                 kind: "weapon", id: "test.weapon.pulse", name: "Pulse Mk2",
-                damage: 9.0, turn_rate: 2.0, cooldown: 0.1, projectile_speed: 900.0,
+                class: energy, damage: 9.0, turn_rate: 2.0, cooldown: 0.1, projectile_speed: 900.0,
             )"#,
         );
 
@@ -550,7 +550,7 @@ mod tests {
     }
 
     #[test]
-    fn mounting_respects_fitting_tags() {
+    fn mounting_respects_weapon_class() {
         let root = scratch_dir("tags");
         write(
             &root.join("test/mod.ron"),
@@ -562,13 +562,20 @@ mod tests {
                 kind: "ship", id: "test.ship.gunboat", name: "Gunboat",
                 hull: 40.0, length: 12.0,
                 handling: (linear_drag: 0.3, angular_drag: 0.5),
-                mounts: [(id: "nose", size: small, kind: weapon, accepts: ["laser"])],
+                mounts: [(id: "nose", size: small, kind: weapon, weapon_class: Some(energy))],
             )"#,
         );
         write(
             &root.join("test/weapons/gun.ron"),
             r#"(
-                kind: "weapon", id: "test.weapon.gun", name: "Gun",
+                kind: "weapon", id: "test.weapon.gun", name: "Gun", class: ballistic,
+                damage: 1.0, turn_rate: 2.0, cooldown: 0.1, projectile_speed: 100.0,
+            )"#,
+        );
+        write(
+            &root.join("test/weapons/beam.ron"),
+            r#"(
+                kind: "weapon", id: "test.weapon.beam", name: "Beam", class: energy,
                 damage: 1.0, turn_rate: 2.0, cooldown: 0.1, projectile_speed: 100.0,
             )"#,
         );
@@ -577,7 +584,7 @@ mod tests {
             r#"(
                 kind: "module", id: "test.module.laser", name: "Laser",
                 size: small, tags: ["laser"],
-                effect: (type: "weapon", weapon: "test.weapon.gun"),
+                effect: (type: "weapon", weapon: "test.weapon.beam"),
             )"#,
         );
         write(
@@ -607,7 +614,7 @@ mod tests {
         assert!(
             report.errors.iter().any(|error| matches!(
                 error,
-                ContentError::Invalid { message, .. } if message.contains("accepts")
+                ContentError::Invalid { message, .. } if message.contains("takes energy weapons")
             )),
             "{:#?}",
             report.errors

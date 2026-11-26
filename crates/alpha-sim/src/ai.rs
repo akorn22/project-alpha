@@ -347,9 +347,9 @@ mod tests {
 
     #[test]
     fn goto_settles_at_the_point() {
-        use crate::flight::{FlightParams, Thruster, ThrusterControl, step};
+        use crate::flight::{FlightParams, Thruster, step};
         let params = AiParams::default();
-        let flight = FlightParams {
+        let mut flight = FlightParams {
             mass: 10.0,
             inertia: 100.0,
             linear_drag: 0.3,
@@ -357,10 +357,11 @@ mod tests {
             boost_multiplier: 1.0,
             bonus: crate::flight::FlightBonus::default(),
             thrusters: vec![
-                Thruster::new(Vec2::ZERO, Vec2::X, 200.0, ThrusterControl::Main),
-                Thruster::new(Vec2::ZERO, -Vec2::X, 160.0, ThrusterControl::Retro),
+                Thruster::new(Vec2::ZERO, Vec2::X, 200.0),
+                Thruster::new(Vec2::ZERO, -Vec2::X, 160.0),
             ],
         };
+        flight.allocate();
         let mut state = state_at(Vec2::ZERO, 0.0);
         let point = Vec2::new(300.0, 0.0);
         for _ in 0..60 * 12 {

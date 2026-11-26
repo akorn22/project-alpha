@@ -5,6 +5,7 @@
     description: "A single enormous kinetic slug. Punishing reload, huge impulse, nose-on armour killer.",
     damage: 95.0,
     damage_type: kinetic,
+    class: ballistic,
     turn_rate: 0.6,
     cooldown: 5.0,
     firing: (burst: 1, interval: 0.0, cooldown: 5.0),

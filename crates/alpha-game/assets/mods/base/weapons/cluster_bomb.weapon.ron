@@ -5,6 +5,7 @@
     description: "A string of light bombs dropped in a line along the bomber's path. Each blast is small; the string saturates a target.",
     damage: 40.0,
     damage_type: explosive,
+    class: missile,
     turn_rate: 1.0,
     cooldown: 1.0,
     firing: (burst: 5, interval: 0.2, cooldown: 4.0),

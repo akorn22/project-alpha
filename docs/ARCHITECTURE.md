@@ -100,8 +100,9 @@ not paused. Pausing is a resource, not a state, so the arena is not rebuilt.
 and a `fitted` list of (mount, module). `alpha-game::ship::build::build_systems` turns
 that into:
 
-* `FlightParams` with a `Thruster` for every engine module (offset, direction,
-  thrust, control channel, enabled flag), plus mass/inertia/drag;
+* `FlightParams` with a `Thruster` for every thruster module (offset, direction,
+  thrust, per-channel weights from `alpha-sim::thrust::allocate`, enabled flag),
+  plus mass/inertia/drag;
 * `ShipSystems` with one `ModuleRuntime` per fitted module (health, operational,
   optional weapon cadence, optional thruster index).
 
@@ -273,8 +274,9 @@ MODDING.md).
 |---|---|
 | tune a ship/weapon | `assets/mods/base/*.ron` |
 | add a new stat to hulls | `alpha-content::defs`, `registry::ShipBuild`, validation, MODDING.md |
-| add a fitting constraint | `MountDef.accepts`, `ModuleDef.tags`, `registry::build_ship`, validation |
-| add a thruster role | content `EngineControl`, `alpha-sim::flight::ThrusterControl`, game conversion |
+| add a fitting constraint | `ContentDb::check_fit` (kind, size, weapon class), `BuildError`, validation, the picker's `fit_reason` |
+| change how thrusters are used | `alpha-sim::thrust` (allocation), `alpha-sim::flight::ThrusterControl` (pilot channels) |
+| add a module glyph | `render::glyphs` (shared by the hangar and combat) |
 | damage a new system type | content `ModuleKind`, `ship::ModuleRuntime`, `combat::projectiles::step_bullets` |
 | change collision response | `alpha-sim::collision::resolve_contact`, `combat::collisions::ship_collisions` |
 | improve AI avoidance | `alpha-sim::ai::avoid`, `ship::flight::apply_ai_input` |

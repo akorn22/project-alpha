@@ -5,6 +5,7 @@
     description: "Five kinetic slugs per burst for flank mounts: tight and fast, piling up damage at close range.",
     damage: 14.0,
     damage_type: kinetic,
+    class: ballistic,
     turn_rate: 1.1,
     cooldown: 1.8,
     firing: (burst: 5, interval: 0.08, cooldown: 1.8),

@@ -5,6 +5,7 @@
     description: "A heavy ion bolt that punches through shields and disrupts exposed systems. Slow to recharge.",
     damage: 55.0,
     damage_type: ion,
+    class: energy,
     turn_rate: 1.4,
     cooldown: 1.1,
     firing: (burst: 1, interval: 0.0, cooldown: 1.1),

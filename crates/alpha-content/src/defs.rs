@@ -237,11 +237,10 @@ pub struct MountDef {
     pub size: MountSize,
     #[serde(default)]
     pub kind: MountKind,
-    /// Fitting tags this mount accepts, e.g. `["laser"]` or `["missile",
-    /// "torpedo"]`. Empty means any module of the right kind and size fits.
-    /// A module must carry at least one of these tags (OR semantics).
+    /// The class of weapon this mount takes. Omitted: any class (a universal
+    /// mount). Ignored for non-weapon mounts.
     #[serde(default)]
-    pub accepts: Vec<String>,
+    pub weapon_class: Option<WeaponClass>,
     /// Armour region reinforced by a fitted armour plate. The region must exist
     /// on the hull.
     #[serde(default)]
@@ -361,12 +360,12 @@ impl MountSize {
 pub enum MountKind {
     #[default]
     Weapon,
-    Engine,
+    /// A thruster slot: any thruster module fits, and the slot's position and
+    /// direction decide what it does.
+    Thruster,
     Armor,
-    Shield,
-    Reactor,
-    Battery,
-    Utility,
+    /// An internal slot for shields, reactors, batteries and support modules.
+    System,
 }
 
 impl std::fmt::Display for MountKind {
@@ -380,12 +379,39 @@ impl MountKind {
     pub fn label(self) -> &'static str {
         match self {
             MountKind::Weapon => "weapon",
-            MountKind::Engine => "engine",
+            MountKind::Thruster => "thruster",
             MountKind::Armor => "armor",
-            MountKind::Shield => "shield",
-            MountKind::Reactor => "reactor",
-            MountKind::Battery => "battery",
-            MountKind::Utility => "utility",
+            MountKind::System => "system",
+        }
+    }
+}
+
+/// The broad family of a weapon. A weapon slot takes one class, or any class
+/// when it declares none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WeaponClass {
+    /// Guns that throw solid slugs and shells.
+    Ballistic,
+    /// Lasers, ion and plasma weapons.
+    Energy,
+    /// Rockets, missiles, torpedoes and bombs.
+    Missile,
+}
+
+impl std::fmt::Display for WeaponClass {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.label())
+    }
+}
+
+impl WeaponClass {
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            WeaponClass::Ballistic => "ballistic",
+            WeaponClass::Energy => "energy",
+            WeaponClass::Missile => "missile",
         }
     }
 }
@@ -589,6 +615,8 @@ pub struct WeaponDef {
     /// Damage family used by armour/shield/module resolution.
     #[serde(default)]
     pub damage_type: DamageType,
+    /// Which weapon slots take this weapon.
+    pub class: WeaponClass,
     /// Tracking rate in rad/s. Every weapon slews within its mount's arc at
     /// this rate; a hardpoint simply has a much smaller arc than a turret.
     pub turn_rate: f32,
@@ -689,7 +717,7 @@ impl ModuleDef {
                     0.3
                 }
             }),
-            ModuleKind::Engine {
+            ModuleKind::Thruster {
                 energy_per_thrust, ..
             } => {
                 if *energy_per_thrust > 0.0 {
@@ -759,13 +787,13 @@ pub enum ModuleKind {
         recharge_delay: f32,
     },
     /// A thruster at the mount's position, pointing along the mount's angle.
-    /// `control` decides which pilot input fires it; `thrust` is its maximum
-    /// force. Off-centre thrust produces torque, so placement matters.
-    Engine {
+    /// `thrust` is its maximum force. What it is used for follows from the
+    /// slot: the flight model fires it for whichever pilot channels its
+    /// position and direction suit, so placement matters.
+    Thruster {
         thrust: f32,
-        control: EngineControl,
-        /// Energy per unit of actual thrust per second. Default 0 keeps legacy
-        /// engines free.
+        /// Energy per unit of actual thrust per second. Default 0 keeps
+        /// thrusters free.
         #[serde(default)]
         energy_per_thrust: f32,
     },
@@ -844,36 +872,17 @@ fn default_shield_recharge_delay() -> f32 {
     4.0
 }
 
-/// Which control channel fires an engine module.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum EngineControl {
-    /// Fires on forward throttle. Most ships have two, symmetrically placed.
-    #[default]
-    Main,
-    /// Fires on reverse throttle (braking).
-    Retro,
-    /// Fires on strafe left.
-    StrafeLeft,
-    /// Fires on strafe right.
-    StrafeRight,
-    /// Fires on turn left (counter-clockwise).
-    TurnLeft,
-    /// Fires on turn right (clockwise).
-    TurnRight,
-}
-
 impl ModuleKind {
     #[must_use]
     pub fn mount_kind(&self) -> MountKind {
         match self {
             ModuleKind::Weapon { .. } => MountKind::Weapon,
             ModuleKind::Armor { .. } => MountKind::Armor,
-            ModuleKind::Shield { .. } => MountKind::Shield,
-            ModuleKind::Engine { .. } => MountKind::Engine,
-            ModuleKind::Reactor { .. } => MountKind::Reactor,
-            ModuleKind::Battery { .. } => MountKind::Battery,
-            ModuleKind::Utility { .. } => MountKind::Utility,
+            ModuleKind::Thruster { .. } => MountKind::Thruster,
+            ModuleKind::Shield { .. }
+            | ModuleKind::Reactor { .. }
+            | ModuleKind::Battery { .. }
+            | ModuleKind::Utility { .. } => MountKind::System,
         }
     }
 
@@ -1352,7 +1361,7 @@ mod tests {
             angle,
             size: MountSize::Small,
             kind: MountKind::Weapon,
-            accepts: Vec::new(),
+            weapon_class: None,
             armor_region: None,
             mount_type,
             arc: None,
@@ -1426,6 +1435,7 @@ mod tests {
             kind: "weapon",
             id: "test.weapon.repeater",
             name: "Repeater",
+            class: ballistic,
             damage: 1.0,
             cooldown: 1.0,
             projectile_speed: 100.0,

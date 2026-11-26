@@ -2,7 +2,8 @@
 //!
 //! A ship owns a list of [`Thruster`]s. Each one sits at an offset from the
 //! centre of mass, points in a local direction, has a maximum force and is
-//! fired by one control channel (main, retro, strafe, turn). Every tick:
+//! fired by the pilot channels that suit its position and direction (see
+//! [`crate::thrust`]). Every tick:
 //!
 //! * each active thruster adds a force at its position,
 //! * the sum of forces accelerates the ship (`F = m·a`),
@@ -19,7 +20,7 @@
 //! There is no hard speed cap.
 
 use crate::math::wrap_angle;
-use glam::Vec2;
+use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
 /// What the pilot (or AI) wants this tick. Components are in `[-1, 1]`;
@@ -53,7 +54,7 @@ impl ControlInput {
     }
 }
 
-/// Which input fires a thruster.
+/// One of the six pilot channels.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ThrusterControl {
     /// Forward throttle, multiplied by boost.
@@ -68,6 +69,35 @@ pub enum ThrusterControl {
 }
 
 impl ThrusterControl {
+    pub const ALL: [ThrusterControl; 6] = [
+        ThrusterControl::Main,
+        ThrusterControl::Retro,
+        ThrusterControl::StrafeLeft,
+        ThrusterControl::StrafeRight,
+        ThrusterControl::TurnLeft,
+        ThrusterControl::TurnRight,
+    ];
+
+    /// Position in [`Self::ALL`] and in [`Thruster::weights`].
+    #[must_use]
+    pub fn index(self) -> usize {
+        self as usize
+    }
+
+    /// The motion this channel asks for, as `(x, y, torque)` axes: +X forward,
+    /// +Y to the left, counter-clockwise torque positive.
+    #[must_use]
+    pub fn axis(self) -> Vec3 {
+        match self {
+            ThrusterControl::Main => Vec3::X,
+            ThrusterControl::Retro => Vec3::NEG_X,
+            ThrusterControl::StrafeLeft => Vec3::Y,
+            ThrusterControl::StrafeRight => Vec3::NEG_Y,
+            ThrusterControl::TurnLeft => Vec3::Z,
+            ThrusterControl::TurnRight => Vec3::NEG_Z,
+        }
+    }
+
     /// How hard this channel is firing for the given input, in `[0, 1]`.
     #[must_use]
     pub fn amount(self, input: ControlInput) -> f32 {
@@ -85,11 +115,6 @@ impl ThrusterControl {
     pub fn is_turn(self) -> bool {
         matches!(self, ThrusterControl::TurnLeft | ThrusterControl::TurnRight)
     }
-
-    #[must_use]
-    pub fn fires_on_boost(self) -> bool {
-        matches!(self, ThrusterControl::Main)
-    }
 }
 
 /// One engine/thruster instance. The game owns the enabled flag and turns it
@@ -106,21 +131,47 @@ pub struct Thruster {
     /// Energy drawn per unit of actual thrust, per second. Default 0 keeps
     /// legacy engines free.
     pub energy_per_thrust: f32,
-    pub control: ThrusterControl,
+    /// Firing level per pilot channel, indexed by [`ThrusterControl::index`].
+    /// Set by [`FlightParams::allocate`] from the enabled thrusters.
+    pub weights: [f32; 6],
     pub enabled: bool,
 }
 
 impl Thruster {
     #[must_use]
-    pub fn new(offset: Vec2, direction: Vec2, thrust: f32, control: ThrusterControl) -> Self {
+    pub fn new(offset: Vec2, direction: Vec2, thrust: f32) -> Self {
         Self {
             offset,
             direction: direction.normalize_or_zero(),
             thrust,
             energy_per_thrust: 0.0,
-            control,
+            weights: [0.0; 6],
             enabled: true,
         }
+    }
+
+    /// Firing level for this input, before boost: the weighted channels,
+    /// capped at 1, plus the turn bonus (`turn_thrust` above 1) on the turn
+    /// share.
+    #[must_use]
+    pub fn level(&self, input: ControlInput, turn_thrust: f32) -> f32 {
+        let (mut turn, mut other) = (0.0, 0.0);
+        for channel in ThrusterControl::ALL {
+            let share = channel.amount(input) * self.weights[channel.index()];
+            if channel.is_turn() {
+                turn += share;
+            } else {
+                other += share;
+            }
+        }
+        let base = (turn + other).min(1.0);
+        base + (turn_thrust - 1.0) * turn.min(base)
+    }
+
+    /// Whether boost multiplies this thruster: it pushes mostly forward.
+    #[must_use]
+    pub fn boosts(&self) -> bool {
+        self.direction.x > 0.5
     }
 }
 
@@ -141,11 +192,11 @@ pub fn thruster_energy_demand(params: &FlightParams, input: ControlInput, dt: f3
         if !thruster.enabled || thruster.energy_per_thrust <= 0.0 {
             continue;
         }
-        let mut amount = thruster.control.amount(input);
+        let mut amount = thruster.level(input, params.bonus.turn_thrust);
         if amount <= 0.0 {
             continue;
         }
-        if input.boost && thruster.control.fires_on_boost() {
+        if input.boost && thruster.boosts() {
             amount *= boost;
         }
         demand += thruster.thrust * amount * thruster.energy_per_thrust;
@@ -214,28 +265,34 @@ impl Default for FlightParams {
 }
 
 impl FlightParams {
-    /// Turn rate in rad/s the enabled turn thrusters hold against angular drag.
+    /// Work out which thrusters fire for which channel. Call after building
+    /// the thruster list and whenever a thruster is enabled or disabled.
+    pub fn allocate(&mut self) {
+        crate::thrust::allocate(&mut self.thrusters);
+    }
+
+    /// Net force (hull-local) and torque of one channel at full input.
+    #[must_use]
+    pub fn channel_effect(&self, channel: ThrusterControl) -> (Vec2, f32) {
+        let (mut force, mut torque) = (Vec2::ZERO, 0.0);
+        for thruster in self.thrusters.iter().filter(|thruster| thruster.enabled) {
+            let pushed = thruster.direction
+                * thruster.thrust
+                * thruster.weights[channel.index()].clamp(0.0, 1.0);
+            force += pushed;
+            torque += thruster.offset.perp_dot(pushed);
+        }
+        (force, torque)
+    }
+
+    /// Turn rate in rad/s the enabled thrusters hold against angular drag.
     #[must_use]
     pub fn turn_rate(&self) -> f32 {
-        let (mut left, mut right) = (0.0_f32, 0.0_f32);
-        for thruster in self.thrusters.iter().filter(|thruster| thruster.enabled) {
-            if matches!(
-                thruster.control,
-                ThrusterControl::TurnLeft | ThrusterControl::TurnRight
-            ) {
-                let torque = thruster
-                    .offset
-                    .perp_dot(thruster.direction * thruster.thrust);
-                if torque >= 0.0 {
-                    left += torque;
-                } else {
-                    right -= torque;
-                }
-            }
-        }
+        let left = self.channel_effect(ThrusterControl::TurnLeft).1;
+        let right = -self.channel_effect(ThrusterControl::TurnRight).1;
         let resistance = self.inertia * self.angular_drag_total();
         if resistance > f32::EPSILON {
-            left.max(right) / resistance
+            left.max(right).max(0.0) / resistance
         } else {
             0.0
         }
@@ -300,8 +357,8 @@ impl Default for StabilizeConfig {
 /// pilot is not pressing a translation control.
 ///
 /// This deliberately ignores angular motion: the mouse/turn channel stays
-/// fully manual. It only fires main/retro/strafe channels; turn thrusters are
-/// not used, so aiming does not get overridden.
+/// fully manual. It only fires main/retro/strafe channels; the turn channels
+/// are not used, so aiming does not get overridden.
 ///
 /// With thrusters knocked out, the surviving ones of a channel may no longer
 /// balance each other. The braking is then scaled down so the torque it adds
@@ -322,50 +379,15 @@ pub fn stabilize_linear(
     let desired_world = -state.vel * params.mass * config.linear_gain;
     let desired_local = desired_world.rotate(Vec2::from_angle(-state.heading));
 
-    // Total available force per translation channel, in hull-local space.
-    let mut main = Vec2::ZERO;
-    let mut retro = Vec2::ZERO;
-    let mut strafe_left = Vec2::ZERO;
-    let mut strafe_right = Vec2::ZERO;
-    // Torque each channel adds at full input, and the torque the turn
-    // thrusters can add counter-clockwise and clockwise.
-    let mut main_torque = 0.0;
-    let mut retro_torque = 0.0;
-    let mut strafe_left_torque = 0.0;
-    let mut strafe_right_torque = 0.0;
-    let (mut authority_left, mut authority_right) = (0.0_f32, 0.0_f32);
-    for thruster in &params.thrusters {
-        if !thruster.enabled {
-            continue;
-        }
-        let force = thruster.direction * thruster.thrust;
-        let torque = thruster.offset.perp_dot(force);
-        match thruster.control {
-            ThrusterControl::Main => {
-                main += force;
-                main_torque += torque;
-            }
-            ThrusterControl::Retro => {
-                retro += force;
-                retro_torque += torque;
-            }
-            ThrusterControl::StrafeLeft => {
-                strafe_left += force;
-                strafe_left_torque += torque;
-            }
-            ThrusterControl::StrafeRight => {
-                strafe_right += force;
-                strafe_right_torque += torque;
-            }
-            ThrusterControl::TurnLeft | ThrusterControl::TurnRight => {
-                if torque >= 0.0 {
-                    authority_left += torque;
-                } else {
-                    authority_right -= torque;
-                }
-            }
-        }
-    }
+    // Total available force per translation channel, in hull-local space,
+    // the torque each adds at full input, and the torque the turn channels
+    // can add counter-clockwise and clockwise.
+    let (main, main_torque) = params.channel_effect(ThrusterControl::Main);
+    let (retro, retro_torque) = params.channel_effect(ThrusterControl::Retro);
+    let (strafe_left, strafe_left_torque) = params.channel_effect(ThrusterControl::StrafeLeft);
+    let (strafe_right, strafe_right_torque) = params.channel_effect(ThrusterControl::StrafeRight);
+    let authority_left = params.channel_effect(ThrusterControl::TurnLeft).1.max(0.0);
+    let authority_right = (-params.channel_effect(ThrusterControl::TurnRight).1).max(0.0);
 
     let project = |force: Vec2| {
         if force.length_squared() > 1e-6 {
@@ -478,15 +500,12 @@ pub fn step_with_power(
         if !thruster.enabled {
             continue;
         }
-        let mut amount = thruster.control.amount(input);
+        let mut amount = thruster.level(input, params.bonus.turn_thrust);
         if amount <= 0.0 {
             continue;
         }
-        if input.boost && thruster.control.fires_on_boost() {
+        if input.boost && thruster.boosts() {
             amount *= boost;
-        }
-        if thruster.control.is_turn() {
-            amount *= params.bonus.turn_thrust;
         }
 
         let direction = thruster.direction.rotate(rotation);
@@ -526,7 +545,7 @@ mod tests {
 
     /// A Kestrel-like heavy hull with symmetric main drives and turn thrusters.
     fn heavy_params() -> FlightParams {
-        FlightParams {
+        let mut params = FlightParams {
             mass: 45.0,
             inertia: 990.0,
             linear_drag: 0.3,
@@ -534,56 +553,18 @@ mod tests {
             bonus: FlightBonus::default(),
             boost_multiplier: 1.55,
             thrusters: vec![
-                Thruster::new(
-                    Vec2::new(-24.0, 7.0),
-                    Vec2::X,
-                    1250.0,
-                    ThrusterControl::Main,
-                ),
-                Thruster::new(
-                    Vec2::new(-24.0, -7.0),
-                    Vec2::X,
-                    1250.0,
-                    ThrusterControl::Main,
-                ),
-                Thruster::new(
-                    Vec2::new(22.0, 15.0),
-                    Vec2::Y,
-                    28.0,
-                    ThrusterControl::TurnLeft,
-                ),
-                Thruster::new(
-                    Vec2::new(22.0, -15.0),
-                    -Vec2::Y,
-                    28.0,
-                    ThrusterControl::TurnRight,
-                ),
-                Thruster::new(
-                    Vec2::new(0.0, 19.0),
-                    Vec2::Y,
-                    450.0,
-                    ThrusterControl::StrafeLeft,
-                ),
-                Thruster::new(
-                    Vec2::new(0.0, -19.0),
-                    -Vec2::Y,
-                    450.0,
-                    ThrusterControl::StrafeRight,
-                ),
-                Thruster::new(
-                    Vec2::new(26.0, 6.0),
-                    -Vec2::X,
-                    550.0,
-                    ThrusterControl::Retro,
-                ),
-                Thruster::new(
-                    Vec2::new(26.0, -6.0),
-                    -Vec2::X,
-                    550.0,
-                    ThrusterControl::Retro,
-                ),
+                Thruster::new(Vec2::new(-24.0, 7.0), Vec2::X, 1250.0),
+                Thruster::new(Vec2::new(-24.0, -7.0), Vec2::X, 1250.0),
+                Thruster::new(Vec2::new(22.0, 15.0), Vec2::Y, 28.0),
+                Thruster::new(Vec2::new(22.0, -15.0), -Vec2::Y, 28.0),
+                Thruster::new(Vec2::new(0.0, 19.0), Vec2::Y, 450.0),
+                Thruster::new(Vec2::new(0.0, -19.0), -Vec2::Y, 450.0),
+                Thruster::new(Vec2::new(26.0, 6.0), -Vec2::X, 550.0),
+                Thruster::new(Vec2::new(26.0, -6.0), -Vec2::X, 550.0),
             ],
-        }
+        };
+        params.allocate();
+        params
     }
 
     #[test]
@@ -841,24 +822,16 @@ mod tests {
         // The left channel has thrusters at the middle and both ends, so it
         // balances; losing one end leaves a lopsided push.
         let mut params = heavy_params();
-        params.thrusters.push(Thruster::new(
-            Vec2::new(30.0, 19.0),
-            Vec2::Y,
-            450.0,
-            ThrusterControl::StrafeLeft,
-        ));
-        params.thrusters.push(Thruster::new(
-            Vec2::new(-30.0, 19.0),
-            Vec2::Y,
-            450.0,
-            ThrusterControl::StrafeLeft,
-        ));
-        params.thrusters.push(Thruster::new(
-            Vec2::new(30.0, -19.0),
-            -Vec2::Y,
-            450.0,
-            ThrusterControl::StrafeRight,
-        ));
+        params
+            .thrusters
+            .push(Thruster::new(Vec2::new(30.0, 19.0), Vec2::Y, 450.0));
+        params
+            .thrusters
+            .push(Thruster::new(Vec2::new(-30.0, 19.0), Vec2::Y, 450.0));
+        params
+            .thrusters
+            .push(Thruster::new(Vec2::new(30.0, -19.0), -Vec2::Y, 450.0));
+        params.allocate();
         let config = StabilizeConfig::default();
         // Moving right (-Y), so the left strafe channel brakes.
         let mut state = ship(0.0);
@@ -874,19 +847,20 @@ mod tests {
             .position(|thruster| thruster.offset == Vec2::new(-30.0, 19.0))
             .unwrap();
         params.thrusters[lost].enabled = false;
+        params.allocate();
         let lopsided = stabilize_linear(&state, &params, &config);
-        assert!(lopsided.strafe.abs() < balanced.strafe.abs());
+        let force = |params: &FlightParams| {
+            params
+                .channel_effect(ThrusterControl::StrafeLeft)
+                .0
+                .length()
+        };
+        assert!(
+            force(&params) < 0.5 * 1350.0,
+            "the surviving thrusters only fire as a balanced set"
+        );
         let torque = net_torque(&params, lopsided);
-        let turn_cw: f32 = params
-            .thrusters
-            .iter()
-            .filter(|thruster| thruster.control == ThrusterControl::TurnRight)
-            .map(|thruster| {
-                -thruster
-                    .offset
-                    .perp_dot(thruster.direction * thruster.thrust)
-            })
-            .sum();
+        let turn_cw = -params.channel_effect(ThrusterControl::TurnRight).1;
         assert!(
             torque.abs() <= turn_cw * STABILIZE_TORQUE_SHARE + 1e-3,
             "torque {torque} exceeds the turn authority {turn_cw}"

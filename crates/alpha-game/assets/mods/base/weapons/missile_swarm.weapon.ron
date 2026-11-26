@@ -5,6 +5,7 @@
     description: "A rack of eight light guided missiles. Trades single-hit damage for saturation and tracking.",
     damage: 10.0,
     damage_type: explosive,
+    class: missile,
     turn_rate: 1.6,
     cooldown: 6.0,
     firing: (burst: 8, interval: 0.12, cooldown: 6.0),

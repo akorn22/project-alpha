@@ -12,7 +12,7 @@
 use crate::defs::{
     ArmorRegionDef, CombatDef, Definition, DefinitionKey, FactionDef, GroupSettingDef, HandlingDef,
     ModManifest, ModuleDef, ModuleKind, MountDef, MountFitting, MountKind, MountSize, ScenarioDef,
-    ShipClass, ShipDef, ShipSpawn, UtilityEffect, WeaponDef,
+    ShipClass, ShipDef, ShipSpawn, UtilityEffect, WeaponClass, WeaponDef,
 };
 use crate::id::{CombatId, FactionId, ModId, ModuleId, ScenarioId, ShipId, WeaponId};
 use std::collections::BTreeMap;
@@ -224,7 +224,7 @@ impl ContentDb {
             .ok_or_else(|| BuildError::UnknownModule {
                 module: module_id.clone(),
             })?;
-        check_fit(ship, mount, module)
+        self.check_fit(ship, mount, module)
     }
 
     #[allow(clippy::too_many_lines)]
@@ -258,7 +258,7 @@ impl ContentDb {
                 module: fitting.module.clone(),
             })?;
 
-        check_fit(ship, mount, module)?;
+        self.check_fit(ship, mount, module)?;
 
         build.mass += module.mass;
         let mut fitted_weapon = None;
@@ -333,7 +333,7 @@ impl ContentDb {
                 build.shield_boost += capacity;
                 build.shield_boost_regen += regen;
             }
-            ModuleKind::Engine { .. } | ModuleKind::Utility { .. } => {}
+            ModuleKind::Thruster { .. } | ModuleKind::Utility { .. } => {}
         }
 
         let is_point_defence = fitted_weapon
@@ -439,34 +439,53 @@ pub struct FittedModule {
     pub autofire: Option<bool>,
 }
 
-fn check_fit(ship: &ShipDef, mount: &MountDef, module: &ModuleDef) -> Result<(), BuildError> {
-    if mount.kind != module.effect.mount_kind() {
-        return Err(BuildError::WrongKind {
-            ship: ship.id.clone(),
-            mount: mount.id.clone(),
-            mount_kind: mount.kind,
-            module: module.id.clone(),
-            module_kind: module.effect.mount_kind(),
-        });
+impl ContentDb {
+    /// The whole fitting rule: the module's kind matches the slot's, it is no
+    /// bigger than the slot, and a weapon's class matches the slot's class
+    /// (a slot without a class takes any).
+    fn check_fit(
+        &self,
+        ship: &ShipDef,
+        mount: &MountDef,
+        module: &ModuleDef,
+    ) -> Result<(), BuildError> {
+        if mount.kind != module.effect.mount_kind() {
+            return Err(BuildError::WrongKind {
+                ship: ship.id.clone(),
+                mount: mount.id.clone(),
+                mount_kind: mount.kind,
+                module: module.id.clone(),
+                module_kind: module.effect.mount_kind(),
+            });
+        }
+        if !mount.size.fits(module.size) {
+            return Err(BuildError::TooBig {
+                mount: mount.id.clone(),
+                mount_size: mount.size,
+                module: module.id.clone(),
+                module_size: module.size,
+            });
+        }
+        if let (Some(slot_class), ModuleKind::Weapon { weapon }) =
+            (mount.weapon_class, &module.effect)
+        {
+            let weapon_def = self
+                .weapon(weapon)
+                .ok_or_else(|| BuildError::UnknownWeapon {
+                    module: module.id.clone(),
+                    weapon: weapon.clone(),
+                })?;
+            if weapon_def.class != slot_class {
+                return Err(BuildError::WrongWeaponClass {
+                    mount: mount.id.clone(),
+                    mount_class: slot_class,
+                    module: module.id.clone(),
+                    weapon_class: weapon_def.class,
+                });
+            }
+        }
+        Ok(())
     }
-    if !mount.size.fits(module.size) {
-        return Err(BuildError::TooBig {
-            mount: mount.id.clone(),
-            mount_size: mount.size,
-            module: module.id.clone(),
-            module_size: module.size,
-        });
-    }
-    if !mount.accepts.is_empty() && !module.tags.iter().any(|tag| mount.accepts.contains(tag)) {
-        return Err(BuildError::TagNotAccepted {
-            ship: ship.id.clone(),
-            mount: mount.id.clone(),
-            accepts: mount.accepts.clone(),
-            module: module.id.clone(),
-            tags: module.tags.clone(),
-        });
-    }
-    Ok(())
 }
 
 /// A spawn that cannot be built from the loaded content.
@@ -495,7 +514,7 @@ pub enum BuildError {
     #[error("armour module `{module}` has no region and no structure bonus")]
     ArmorWithoutRegion { module: ModuleId },
     #[error(
-        "ship `{ship}` mount `{mount}` is a {mount_kind} mount, but module `{module}` is a {module_kind} module"
+        "ship `{ship}` slot `{mount}` is a {mount_kind} slot, but module `{module}` is a {module_kind} module"
     )]
     WrongKind {
         ship: ShipId,
@@ -504,7 +523,7 @@ pub enum BuildError {
         module: ModuleId,
         module_kind: MountKind,
     },
-    #[error("mount `{mount}` is {mount_size}, but module `{module}` is {module_size}")]
+    #[error("slot `{mount}` is {mount_size}, but module `{module}` is {module_size}: too big")]
     TooBig {
         mount: String,
         mount_size: MountSize,
@@ -512,14 +531,13 @@ pub enum BuildError {
         module_size: MountSize,
     },
     #[error(
-        "ship `{ship}` mount `{mount}` accepts {accepts:?}, but module `{module}` has tags {tags:?}"
+        "slot `{mount}` takes {mount_class} weapons, but module `{module}` is a {weapon_class} weapon"
     )]
-    TagNotAccepted {
-        ship: ShipId,
+    WrongWeaponClass {
         mount: String,
-        accepts: Vec<String>,
+        mount_class: WeaponClass,
         module: ModuleId,
-        tags: Vec<String>,
+        weapon_class: WeaponClass,
     },
 }
 

@@ -5,6 +5,7 @@
     description: "A rapid turret that prioritises hostile rockets.",
     damage: 3.0,
     damage_type: kinetic,
+    class: ballistic,
     turn_rate: 3.0,
     cooldown: 0.18,
     firing: (burst: 4, interval: 0.03, cooldown: 0.18),

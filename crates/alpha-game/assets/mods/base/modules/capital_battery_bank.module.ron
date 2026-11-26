@@ -1,0 +1,11 @@
+(
+    kind: "module",
+    id: "base.module.capital_battery_bank",
+    name: "Capital Battery Bank",
+    description: "A large battery bank.",
+    size: large,
+    tags: ["battery"],
+    mass: 10.0,
+    health: 90.0,
+    effect: (type: "battery", capacity: 900.0),
+)

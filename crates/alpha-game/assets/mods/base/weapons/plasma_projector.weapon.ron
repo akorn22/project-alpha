@@ -5,6 +5,7 @@
     description: "Slow thermal bolts with a short burst. Heavy close-range punch, energy hungry.",
     damage: 34.0,
     damage_type: thermal,
+    class: energy,
     turn_rate: 1.6,
     cooldown: 1.4,
     firing: (burst: 2, interval: 0.12, cooldown: 1.4),

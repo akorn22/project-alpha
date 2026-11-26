@@ -13,7 +13,7 @@
 
 use alpha_content::ContentDb;
 use alpha_content::defs::{
-    ModuleDef, ModuleKind, MountDef, MountFitting, MountKind, MountSize, ShipDef,
+    ModuleDef, ModuleKind, MountDef, MountFitting, MountKind, MountSize, ShipDef, WeaponClass,
 };
 use alpha_content::id::ShipId;
 use bevy::picking::mesh_picking::{MeshPickingPlugin, MeshPickingSettings};
@@ -23,6 +23,7 @@ use bevy::window::PrimaryWindow;
 use super::refit::{FleetRefit, RefitShip, loadout_module};
 
 use crate::content::GameContent;
+use crate::render::glyphs::{self, glyph_color, glyph_of, slot_color};
 use crate::ship::{hull_mesh, polygon_mesh};
 use crate::state::AppState;
 
@@ -311,7 +312,14 @@ fn spawn_ship_display(
                     let module = loadout_module(&ship.spawn, &mount.id)
                         .and_then(|id| db.module(id))
                         .map(|module| &module.def);
-                    spawn_slot(display, ship_index, mount_index, mount, module);
+                    let class = module.and_then(|module| {
+                        module
+                            .effect
+                            .weapon()
+                            .and_then(|weapon| db.weapon(weapon))
+                            .map(|weapon| weapon.class)
+                    });
+                    spawn_slot(display, ship_index, mount_index, mount, module, class);
                 }
 
                 // Each armour region opens the picker of the mount that
@@ -374,9 +382,10 @@ fn spawn_slot(
     mount_index: usize,
     mount: &MountDef,
     module: Option<&ModuleDef>,
+    class: Option<WeaponClass>,
 ) {
     let extents = slot_extents(mount);
-    let base = mount_color(mount.kind);
+    let base = slot_color(mount.kind, mount.weapon_class);
     let filled = module.is_some();
     let body_color = if filled {
         scale_color(base, 0.28)
@@ -412,7 +421,7 @@ fn spawn_slot(
         .with_children(|slot| {
             spawn_border(slot, extents, border_color, ship, mount_index, base, filled);
             if let Some(module) = module {
-                spawn_module_shape(slot, extents, base, module);
+                spawn_module_shape(slot, extents, module, class);
             }
         });
 }
@@ -470,36 +479,44 @@ fn spawn_border(
     }
 }
 
-/// A small, kind-specific silhouette. These are placeholders for the distinct
-/// weapon and hull models that combat will eventually use.
+/// The module's glyph (see [`glyphs`]), drawn inside its slot.
 fn spawn_module_shape(
     parent: &mut ChildSpawnerCommands,
     extents: Vec2,
-    base: Color,
     module: &ModuleDef,
+    class: Option<WeaponClass>,
 ) {
-    let bright = scale_color(base, 0.95);
-    let (size, offset) = match module.effect {
-        ModuleKind::Weapon { .. } => (
-            Vec2::new(extents.x * 0.95, extents.y * 0.28),
-            Vec2::new(extents.x * 0.45, 0.0),
-        ),
-        ModuleKind::Engine { .. } => (
-            Vec2::new(extents.x * 0.42, extents.y * 0.62),
-            Vec2::new(-extents.x * 0.12, 0.0),
-        ),
-        ModuleKind::Armor { .. } => (Vec2::new(extents.x * 0.78, extents.y * 0.78), Vec2::ZERO),
-        ModuleKind::Shield { .. } => (Vec2::new(extents.x * 0.58, extents.y * 0.58), Vec2::ZERO),
-        ModuleKind::Reactor { .. } | ModuleKind::Battery { .. } => {
-            (Vec2::new(extents.x * 0.32, extents.y * 0.32), Vec2::ZERO)
-        }
-        ModuleKind::Utility { .. } => (Vec2::new(extents.x * 0.22, extents.y * 0.22), Vec2::ZERO),
+    let Some(glyph) = glyph_of(module, class) else {
+        // Armour plating fills the slot: the region it covers shows it.
+        parent.spawn((
+            Sprite::from_color(
+                scale_color(Color::srgb(0.58, 0.65, 0.72), 0.95),
+                extents * 0.78,
+            ),
+            Transform::from_xyz(0.0, 0.0, 2.0),
+            Pickable::IGNORE,
+        ));
+        return;
     };
-    parent.spawn((
-        Sprite::from_color(bright, size),
-        Transform::from_xyz(offset.x, offset.y, 2.0),
-        Pickable::IGNORE,
-    ));
+    let color = glyph_color(glyph);
+    let scale = extents.min_element() * 0.95;
+    let mut depth = 0.0_f32;
+    for part in glyphs::parts(glyph) {
+        depth += 0.01;
+        parent.spawn((
+            Sprite::from_color(
+                scale_color(color, 0.3 + 0.65 * part.shade),
+                part.size * scale,
+            ),
+            Transform::from_xyz(
+                part.offset.x * extents.x,
+                part.offset.y * extents.y,
+                2.0 + depth,
+            )
+            .with_rotation(Quat::from_rotation_z(part.rotation)),
+            Pickable::IGNORE,
+        ));
+    }
 }
 
 // --------------------------------------------------------------------------
@@ -514,10 +531,9 @@ fn slot_extents(mount: &MountDef) -> Vec2 {
     };
     match mount.kind {
         MountKind::Weapon => Vec2::new(base * 1.65, base * 0.72),
-        MountKind::Engine => Vec2::new(base * 1.0, base * 0.9),
+        MountKind::Thruster => Vec2::new(base * 1.0, base * 0.9),
         MountKind::Armor => Vec2::splat(base * 1.35),
-        MountKind::Shield => Vec2::splat(base * 1.2),
-        MountKind::Reactor | MountKind::Battery | MountKind::Utility => Vec2::splat(base),
+        MountKind::System => Vec2::splat(base * 1.2),
     }
 }
 
@@ -529,18 +545,6 @@ fn armour_color(value: f32) -> Color {
         0.85 - 0.1 * strength,
         0.45,
     )
-}
-
-fn mount_color(kind: MountKind) -> Color {
-    match kind {
-        MountKind::Weapon => Color::srgb(0.95, 0.55, 0.24),
-        MountKind::Engine => Color::srgb(0.3, 0.75, 0.95),
-        MountKind::Armor => Color::srgb(0.58, 0.65, 0.72),
-        MountKind::Shield => Color::srgb(0.4, 0.55, 1.0),
-        MountKind::Reactor => Color::srgb(0.95, 0.8, 0.3),
-        MountKind::Battery => Color::srgb(0.65, 0.9, 0.35),
-        MountKind::Utility => Color::srgb(0.4, 0.85, 0.5),
-    }
 }
 
 fn scale_color(color: Color, factor: f32) -> Color {

@@ -5,6 +5,7 @@
     description: "Fast ion pulses. Weak against armour and structure, devastating to shields.",
     damage: 9.0,
     damage_type: ion,
+    class: energy,
     turn_rate: 3.2,
     cooldown: 0.5,
     firing: (burst: 3, interval: 0.05, cooldown: 0.5),

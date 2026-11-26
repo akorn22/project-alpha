@@ -5,6 +5,7 @@
     description: "A medium energy gun: paired thermal pulses with good range and a steady power draw.",
     damage: 20.0,
     damage_type: thermal,
+    class: energy,
     turn_rate: 1.8,
     cooldown: 0.8,
     firing: (burst: 2, interval: 0.08, cooldown: 0.8),

@@ -5,6 +5,7 @@
     description: "A salvo of slow, heavy unguided rockets. High impulse, limited ammo.",
     damage: 30.0,
     damage_type: explosive,
+    class: missile,
     turn_rate: 1.0,
     cooldown: 1.2,
     firing: (burst: 6, interval: 0.15, cooldown: 4.0),

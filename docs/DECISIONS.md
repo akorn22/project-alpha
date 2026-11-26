@@ -714,3 +714,35 @@ it look like a thing in the world.
 register further out than before (the bubble is bigger than the hull), and the
 look is data-free but shader-driven. The warp pass handles the 12 domes nearest
 the middle of the screen.
+
+## 0033 — Four slot kinds, sizes and weapon classes; thrusters are generic and allocated physically
+
+**Context:** playtesting showed that it was unclear why a weapon would not fit
+(fit depended on free-form `accepts` tags and the picker hid everything that did
+not fit), every direction had its own thruster module and slot, shields were thin
+(hulls only had small shield mounts), nearly every function had its own slot
+kind, and fitted modules looked alike.
+
+**Decision:**
+
+* Slot kinds are `weapon`, `thruster`, `system` and `armor`. Shields, reactors,
+  batteries and support modules are all `system` modules and fit any system slot
+  of enough size, so big hulls carry big shields (shield cell, generator,
+  projector; reactors and batteries likewise).
+* A module fits when the kind matches, the slot is at least the module's size
+  (small, medium, large) and, for weapons, the weapon class (`ballistic`,
+  `energy`, `missile`) matches the slot's class or the slot has none. Tags stay
+  as free metadata. Orientation (`mount_type`, `arc`, `blind`) never limits fitting.
+* There is one thruster module kind. Which pilot channel a thruster serves
+  follows from its slot: a non-negative least-squares-style fit per channel
+  (`alpha-sim::thrust`) finds the thrusters that give pure motion, so any
+  position and angle works, couples turn the ship, and losing a thruster is
+  compensated where physically possible.
+* The refit picker lists every module of the slot's kind and states why one
+  does not fit. Modules draw a glyph by category (weapon class, thruster,
+  shield, reactor, battery, support); armour trim shows the plating size.
+
+**Consequences:** content files changed everywhere (no compatibility with the old
+`accepts` / `control` format); flight feel changes slightly (a lost drive is
+compensated; heavy lateral thrusters near the ends help turning); hull slot sizes
+and the new module numbers are first guesses for the balance pass.

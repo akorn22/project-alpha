@@ -5,6 +5,7 @@
     description: "A very fast kinetic slug with high penetration. Slow to cycle, punishing when the shot connects.",
     damage: 70.0,
     damage_type: kinetic,
+    class: ballistic,
     turn_rate: 0.9,
     cooldown: 3.0,
     firing: (burst: 1, interval: 0.0, cooldown: 3.0),

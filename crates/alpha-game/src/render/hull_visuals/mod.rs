@@ -8,11 +8,13 @@
 //! entities for every visual part, so the interpolated transform of the ship
 //! moves them all. The mesh builders live in [`geometry`].
 
-use alpha_content::defs::{ModuleKind, MountSize, ShipDef};
+use alpha_content::defs::{ModuleKind, MountSize, ShipDef, WeaponClass};
+use alpha_content::registry::ShipBuild;
 use bevy::color::Mix;
 use bevy::prelude::*;
 
 use crate::render::fx::{FxAssets, FxRng, Particle, spawn_particle};
+use crate::render::glyphs::{self, Glyph, class_color, glyph_color, glyph_of, plating_tier};
 use crate::render::style::{self, glow, z};
 use crate::ship::{Health, ModuleRuntime, ShipBody, ShipSystems, Team, hull_polygons};
 use crate::state::{AppState, playing};
@@ -102,13 +104,36 @@ pub struct ModuleLook {
     pub kind: ModuleKindLook,
     /// Tint of an equipment module's body.
     pub accent: Color,
-    pub beam: bool,
+    /// The shape family of the module.
+    pub glyph: Glyph,
+    /// The class of a weapon, which tints its turret.
+    pub class: Option<WeaponClass>,
+}
+
+/// Plating tier (0 none, 1 light, 2 medium, 3 heavy) of each armour region of
+/// `hull`, from the plates fitted to `build`.
+#[must_use]
+pub fn plating_tiers(hull: &ShipDef, build: &ShipBuild) -> Vec<u8> {
+    hull.armor_regions
+        .iter()
+        .map(|region| {
+            build
+                .fitted
+                .iter()
+                .filter(|fitted| {
+                    fitted.module.armor_region(&fitted.mount) == Some(region.id.as_str())
+                })
+                .map(|fitted| plating_tier(fitted.module.size))
+                .max()
+                .unwrap_or(0)
+        })
+        .collect()
 }
 
 /// The visuals of the modules of a ship. Armour plating is not drawn: the
 /// region shows it.
 #[must_use]
-pub fn module_looks(modules: &[ModuleRuntime]) -> Vec<ModuleLook> {
+pub fn module_looks(modules: &[ModuleRuntime], classes: &[Option<WeaponClass>]) -> Vec<ModuleLook> {
     let radius = |size: MountSize| match size {
         MountSize::Small => 2.4,
         MountSize::Medium => 3.4,
@@ -118,30 +143,22 @@ pub fn module_looks(modules: &[ModuleRuntime]) -> Vec<ModuleLook> {
         .iter()
         .enumerate()
         .filter_map(|(index, module)| {
-            let (kind, accent) = match &module.module.effect {
-                ModuleKind::Weapon { .. } => (ModuleKindLook::Weapon, style::WARNING),
-                ModuleKind::Engine { .. } => (ModuleKindLook::Engine, style::ACCENT),
-                ModuleKind::Shield { .. } => (ModuleKindLook::Equipment, style::SHIELD),
-                ModuleKind::Reactor { .. } => (ModuleKindLook::Equipment, style::EMBER),
-                ModuleKind::Battery { .. } => {
-                    (ModuleKindLook::Equipment, Color::srgb(0.45, 0.9, 0.55))
-                }
-                ModuleKind::Utility { .. } => {
-                    (ModuleKindLook::Equipment, Color::srgb(0.7, 0.72, 0.78))
-                }
-                ModuleKind::Armor { .. } => return None,
+            let class = classes.get(index).copied().flatten();
+            let glyph = glyph_of(&module.module, class)?;
+            let kind = match &module.module.effect {
+                ModuleKind::Weapon { .. } => ModuleKindLook::Weapon,
+                ModuleKind::Thruster { .. } => ModuleKindLook::Engine,
+                _ => ModuleKindLook::Equipment,
             };
-            let beam = module.weapon.as_ref().is_some_and(|weapon| {
-                weapon.spec.projectile.kind == alpha_sim::combat::ProjectileKind::Beam
-            });
             Some(ModuleLook {
                 index,
                 offset: module.mount.offset,
                 angle: module.mount.angle,
                 radius: radius(module.mount.size),
                 kind,
-                accent,
-                beam,
+                accent: glyph_color(glyph),
+                glyph,
+                class,
             })
         })
         .collect()
@@ -206,11 +223,12 @@ struct ModuleMaterials {
 // --------------------------------------------------------------------------
 
 /// Add the visual children and the [`HullStyle`] to a freshly spawned ship.
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 pub fn spawn_hull_visuals(
     ship: &mut EntityCommands,
     hull: &ShipDef,
     looks: &[ModuleLook],
+    plating: &[u8],
     faction: Color,
     team: Team,
     meshes: &mut Assets<Mesh>,
@@ -240,6 +258,7 @@ pub fn spawn_hull_visuals(
         light_off: materials.add(ColorMaterial::from_color(Color::srgba(0.0, 0.0, 0.0, 0.0))),
     };
     let disc = meshes.add(unit_disc());
+    let quad = meshes.add(Rectangle::new(1.0, 1.0));
     let barrel = meshes.add(unit_barrel());
     let nozzle = meshes.add(unit_nozzle());
     let plume = meshes.add(unit_plume());
@@ -307,7 +326,10 @@ pub fn spawn_hull_visuals(
             ));
             parent.spawn((
                 Name::new("hull trim"),
-                Mesh2d(meshes.add(strip_mesh(&split.outer, TRIM_WIDTH))),
+                Mesh2d(meshes.add(strip_mesh(
+                    &split.outer,
+                    TRIM_WIDTH * (0.6 + 0.3 * f32::from(plating.get(index).copied().unwrap_or(0))),
+                ))),
                 MeshMaterial2d(trim_material),
                 Transform::from_xyz(0.0, 0.0, 0.03),
             ));
@@ -317,12 +339,16 @@ pub fn spawn_hull_visuals(
             let place = Vec3::new(look.offset.x, look.offset.y, 0.1);
             match look.kind {
                 ModuleKindLook::Weapon => {
-                    // Beams get a slimmer, longer emitter than a gun.
-                    let (length, width) = if look.beam {
-                        (look.radius * 2.6, look.radius * 0.5)
-                    } else {
-                        (look.radius * 2.0, look.radius * 0.8)
+                    // Emitters are slim and long, guns thick, missile pods short
+                    // and wide.
+                    let (length, width) = match look.glyph {
+                        Glyph::Emitter => (look.radius * 2.6, look.radius * 0.5),
+                        Glyph::Pod => (look.radius * 1.5, look.radius * 1.3),
+                        _ => (look.radius * 2.0, look.radius * 0.8),
                     };
+                    let turret_material = materials.add(ColorMaterial::from_color(
+                        class_color(look.class).mix(&Color::BLACK, 0.55),
+                    ));
                     parent.spawn((
                         Name::new("barrel"),
                         Mesh2d(barrel.clone()),
@@ -339,7 +365,7 @@ pub fn spawn_hull_visuals(
                     parent.spawn((
                         Name::new("turret"),
                         Mesh2d(disc.clone()),
-                        MeshMaterial2d(module_materials.metal.clone()),
+                        MeshMaterial2d(turret_material),
                         Transform::from_translation(place + Vec3::Z * 0.01).with_scale(Vec3::new(
                             look.radius,
                             look.radius,
@@ -389,18 +415,26 @@ pub fn spawn_hull_visuals(
                     }
                 }
                 ModuleKindLook::Equipment => {
-                    parent.spawn((
-                        Name::new("equipment"),
-                        Mesh2d(disc.clone()),
-                        MeshMaterial2d(materials.add(ColorMaterial::from_color(
-                            look.accent.mix(&Color::BLACK, 0.45),
-                        ))),
-                        Transform::from_translation(place).with_scale(Vec3::new(
-                            look.radius * 0.8,
-                            look.radius * 0.8,
-                            1.0,
-                        )),
-                    ));
+                    // The module's glyph, lying flat on the hull.
+                    let scale = look.radius * 2.0;
+                    let mut depth = 0.0_f32;
+                    for part in glyphs::parts(look.glyph) {
+                        depth += 0.001;
+                        parent.spawn((
+                            Name::new("equipment"),
+                            Mesh2d(quad.clone()),
+                            MeshMaterial2d(materials.add(ColorMaterial::from_color(
+                                look.accent.mix(&Color::BLACK, 0.65 - 0.5 * part.shade),
+                            ))),
+                            Transform::from_translation(place + Vec3::Z * depth)
+                                .with_rotation(Quat::from_rotation_z(look.angle + part.rotation))
+                                .with_scale(Vec3::new(
+                                    part.size.x * scale,
+                                    part.size.y * scale,
+                                    1.0,
+                                )),
+                        ));
+                    }
                 }
             }
             // The status light sits on top of every working module.
@@ -605,8 +639,8 @@ fn update_engine_plumes(
             .and_then(|index| body.params.thrusters.get(index))
             .filter(|thruster| thruster.enabled)
             .map_or(0.0, |thruster| {
-                let mut amount = thruster.control.amount(body.control);
-                if body.control.boost && thruster.control.fires_on_boost() {
+                let mut amount = thruster.level(body.control, body.params.bonus.turn_thrust);
+                if body.control.boost && thruster.boosts() {
                     amount *= body.params.boost_multiplier;
                 }
                 amount.clamp(0.0, 1.5)

@@ -89,7 +89,13 @@ pub fn spawn_ship(
         "resolved ship"
     );
 
-    let looks = crate::render::hull_visuals::module_looks(&systems.modules);
+    let classes: Vec<_> = build
+        .fitted
+        .iter()
+        .map(|fitted| fitted.weapon.as_ref().map(|weapon| weapon.class))
+        .collect();
+    let looks = crate::render::hull_visuals::module_looks(&systems.modules, &classes);
+    let plating = crate::render::hull_visuals::plating_tiers(hull_def, &build);
     let mut entity = commands.spawn((
         Name::new(build.name.clone()),
         ShipBody {
@@ -118,6 +124,7 @@ pub fn spawn_ship(
         &mut entity,
         hull_def,
         &looks,
+        &plating,
         tint,
         team,
         meshes,

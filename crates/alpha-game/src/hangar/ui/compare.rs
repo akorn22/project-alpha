@@ -1,14 +1,13 @@
 use super::values::{
-    armor_health, armor_of, armor_structure, autofire_label, battery_of, control_label,
-    damage_type_label, effective_group, effective_priority, engine_energy, engine_of,
-    finite_or_zero, max_reloads, projectile_kind_label, reactor_of, reload_amount, shield_of,
-    shield_recharge_delay, shield_regen_cost, shield_upkeep, tags_of, total_rounds,
-    weapon_anti_projectile, weapon_blind_fire, weapon_dps, weapon_energy_per_second,
-    weapon_energy_per_shot, weapon_has_guidance, weapon_impulse, weapon_of, weapon_profile,
-    weapon_projectile_drag, weapon_projectile_falloff, weapon_projectile_fuel,
-    weapon_projectile_kind, weapon_projectile_lifetime, weapon_projectile_mass,
-    weapon_projectile_radius, weapon_range, weapon_seek_cone, weapon_seek_range,
-    weapon_seek_turn_rate,
+    armor_health, armor_of, armor_structure, autofire_label, battery_of, damage_type_label,
+    effective_group, effective_priority, engine_energy, engine_of, finite_or_zero, max_reloads,
+    projectile_kind_label, reactor_of, reload_amount, shield_of, shield_recharge_delay,
+    shield_regen_cost, shield_upkeep, tags_of, total_rounds, weapon_anti_projectile,
+    weapon_blind_fire, weapon_dps, weapon_energy_per_second, weapon_energy_per_shot,
+    weapon_has_guidance, weapon_impulse, weapon_of, weapon_profile, weapon_projectile_drag,
+    weapon_projectile_falloff, weapon_projectile_fuel, weapon_projectile_kind,
+    weapon_projectile_lifetime, weapon_projectile_mass, weapon_projectile_radius, weapon_range,
+    weapon_seek_cone, weapon_seek_range, weapon_seek_turn_rate,
 };
 use super::{
     ContentDb, ModuleDef, ModuleKind, MountDef, MountFitting, RefitShip, ShipBuild, ShipStats,
@@ -86,11 +85,13 @@ pub(super) fn comparison_rows(
         &mut rows,
         Some(mount),
         Some(mount),
-        &[("Accepts", |mount| {
-            Some(if mount.accepts.is_empty() {
-                "any".to_owned()
-            } else {
-                mount.accepts.join(", ")
+        &[("Takes", |mount| {
+            Some(match (mount.kind, mount.weapon_class) {
+                (alpha_content::defs::MountKind::Weapon, Some(class)) => {
+                    format!("{class} weapons")
+                }
+                (alpha_content::defs::MountKind::Weapon, None) => "any weapon".to_owned(),
+                (kind, _) => format!("{kind} modules"),
             })
         })],
     );
@@ -443,15 +444,7 @@ pub(super) fn comparison_rows(
             &mut rows,
             candidate_engine,
             equipped_engine,
-            &[("Thrust", |(thrust, _)| Some(thrust), 0, "", true)],
-        );
-        push_text_rows(
-            &mut rows,
-            candidate_engine,
-            equipped_engine,
-            &[("Control", |(_, control)| {
-                Some(control_label(control).to_owned())
-            })],
+            &[("Thrust", Some, 0, "", true)],
         );
         push_numeric_rows(
             &mut rows,

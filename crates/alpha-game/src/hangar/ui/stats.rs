@@ -292,7 +292,10 @@ pub(super) fn spawn_stat_cards(
                 true,
             ),
         );
+        let no_power = current.reactor_output <= f32::EPSILON
+            && (current.sustained_draw > 0.0 || current.alpha_draw > 0.0);
         let (status, good) = match current.time_to_empty {
+            _ if no_power => ("NO POWER: fit a reactor in a system slot".to_owned(), false),
             Some(seconds) => (format!("empties in {seconds:.0} s"), false),
             None => ("stable".to_owned(), true),
         };

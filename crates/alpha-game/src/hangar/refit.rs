@@ -8,11 +8,11 @@
 
 use alpha_content::ContentDb;
 use alpha_content::defs::{
-    AutofirePriority, EngineControl, GroupSettingDef, ModuleKind, MountDef, MountFitting,
-    ScenarioDef, ShipSpawn,
+    AutofirePriority, GroupSettingDef, ModuleKind, MountDef, MountFitting, ScenarioDef, ShipSpawn,
 };
 use alpha_content::id::{ModuleId, ScenarioId, ShipId};
 use alpha_content::registry::{BuildError, ShipBuild};
+use alpha_sim::flight::ThrusterControl;
 use bevy::prelude::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -438,11 +438,6 @@ impl ShipStats {
             modules: build.fitted.len(),
             ..Default::default()
         };
-        let mut strafe_left = 0.0_f32;
-        let mut strafe_right = 0.0_f32;
-        let mut turn_left = 0.0_f32;
-        let mut turn_right = 0.0_f32;
-
         stats.sustained_draw = build.shield_upkeep + build.shield_regen_cost;
         for fitted in &build.fitted {
             if let Some(weapon) = &fitted.weapon {
@@ -453,34 +448,29 @@ impl ShipStats {
                     stats.alpha_draw += energy.per_shot;
                 }
             }
-            if let ModuleKind::Engine {
+            if let ModuleKind::Thruster {
                 thrust,
-                control,
                 energy_per_thrust,
             } = &fitted.module.effect
             {
                 stats.sustained_draw += thrust * energy_per_thrust;
-                match control {
-                    EngineControl::Main => stats.main_thrust += thrust,
-                    EngineControl::Retro => stats.retro_thrust += thrust,
-                    EngineControl::StrafeLeft => strafe_left += thrust,
-                    EngineControl::StrafeRight => strafe_right += thrust,
-                    EngineControl::TurnLeft | EngineControl::TurnRight => {
-                        let force = Vec2::from_angle(fitted.mount.angle) * *thrust;
-                        let torque =
-                            fitted.mount.offset.x * force.y - fitted.mount.offset.y * force.x;
-                        if torque >= 0.0 {
-                            turn_left += torque;
-                        } else {
-                            turn_right -= torque;
-                        }
-                    }
-                }
             }
         }
 
-        stats.strafe_thrust = strafe_left.max(strafe_right);
-        stats.turn_torque = turn_left.max(turn_right);
+        // What each pilot channel gets out of the fitted thrusters.
+        let flight = crate::ship::thruster_preview(build);
+        let force = |channel| flight.channel_effect(channel).0;
+        stats.main_thrust = force(ThrusterControl::Main).x.max(0.0);
+        stats.retro_thrust = (-force(ThrusterControl::Retro).x).max(0.0);
+        stats.strafe_thrust = force(ThrusterControl::StrafeLeft)
+            .y
+            .max(-force(ThrusterControl::StrafeRight).y)
+            .max(0.0);
+        stats.turn_torque = flight
+            .channel_effect(ThrusterControl::TurnLeft)
+            .1
+            .max(-flight.channel_effect(ThrusterControl::TurnRight).1)
+            .max(0.0);
         let net = stats.sustained_draw - stats.reactor_output;
         stats.time_to_empty = (net > f32::EPSILON && stats.battery_capacity > 0.0)
             .then(|| stats.battery_capacity / net);
@@ -516,6 +506,15 @@ impl ShipStats {
 }
 
 // --------------------------------------------------------------------------
+
+/// Every module that belongs in this kind of slot, fitting or not, so the
+/// picker can say why an entry is unavailable instead of hiding it.
+pub(super) fn slot_modules(db: &ContentDb, mount: &MountDef) -> Vec<ModuleId> {
+    db.modules()
+        .filter(|module| module.effect.mount_kind() == mount.kind)
+        .map(|module| module.id.clone())
+        .collect()
+}
 
 pub(super) fn visible_modules(
     db: &ContentDb,

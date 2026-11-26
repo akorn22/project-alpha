@@ -22,17 +22,19 @@
 //! * [`widgets`] — the shared labels, panels, buttons and colours.
 
 use alpha_content::defs::{
-    AutofirePriority, DamageProfileDef, DamageType, EngineControl, ModuleDef, ModuleKind, MountDef,
-    MountFitting, ProjectileKind, UtilityEffect, WeaponDef,
+    AutofirePriority, DamageProfileDef, DamageType, ModuleDef, ModuleKind, MountDef, MountFitting,
+    MountKind, ProjectileKind, UtilityEffect, WeaponDef,
 };
 use alpha_content::id::ModuleId;
+use alpha_content::registry::BuildError;
 use alpha_content::{ContentDb, ShipBuild};
 use bevy::prelude::*;
 use bevy::text::FontSize;
 use bevy::ui_widgets::ScrollArea;
 
 use super::refit::{
-    FleetRefit, RefitShip, ShipStats, loadout_differs, loadout_module, visible_modules,
+    FleetRefit, RefitShip, ShipStats, loadout_differs, loadout_module, slot_modules,
+    visible_modules,
 };
 use super::scene::{CLICK_SLOP, HangarView, Slot};
 use crate::content::GameContent;
@@ -157,11 +159,8 @@ impl RefitLayer {
             RefitLayer::All => true,
             RefitLayer::Armour => kind == MountKind::Armor,
             RefitLayer::Weapons => kind == MountKind::Weapon,
-            RefitLayer::Engines => kind == MountKind::Engine,
-            RefitLayer::Systems => matches!(
-                kind,
-                MountKind::Shield | MountKind::Reactor | MountKind::Battery | MountKind::Utility
-            ),
+            RefitLayer::Engines => kind == MountKind::Thruster,
+            RefitLayer::Systems => kind == MountKind::System,
         }
     }
 }
@@ -513,14 +512,12 @@ mod tests {
     #[test]
     fn layer_filter_matches_the_expected_mount_kinds() {
         assert!(RefitLayer::All.matches(MountKind::Weapon));
-        assert!(RefitLayer::All.matches(MountKind::Engine));
+        assert!(RefitLayer::All.matches(MountKind::Thruster));
         assert!(RefitLayer::Weapons.matches(MountKind::Weapon));
-        assert!(!RefitLayer::Weapons.matches(MountKind::Engine));
-        assert!(RefitLayer::Engines.matches(MountKind::Engine));
+        assert!(!RefitLayer::Weapons.matches(MountKind::Thruster));
+        assert!(RefitLayer::Engines.matches(MountKind::Thruster));
         assert!(RefitLayer::Armour.matches(MountKind::Armor));
-        assert!(RefitLayer::Systems.matches(MountKind::Shield));
-        assert!(RefitLayer::Systems.matches(MountKind::Reactor));
-        assert!(RefitLayer::Systems.matches(MountKind::Battery));
+        assert!(RefitLayer::Systems.matches(MountKind::System));
         assert!(!RefitLayer::Systems.matches(MountKind::Weapon));
     }
 }

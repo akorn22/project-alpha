@@ -5,6 +5,7 @@
     description: "A heavy bomb dropped almost at rest: it keeps the bomber's own velocity, so the run decides where it lands. Large blast, few rounds; point defence can shoot it down.",
     damage: 160.0,
     damage_type: explosive,
+    class: missile,
     turn_rate: 1.0,
     cooldown: 3.0,
     firing: (burst: 1, interval: 0.0, cooldown: 3.0),

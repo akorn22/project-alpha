@@ -35,6 +35,7 @@ pub mod flight;
 pub mod math;
 pub mod rng;
 pub mod shield;
+pub mod thrust;
 
 /// Simulation ticks per second.
 pub const FIXED_HZ: u32 = 60;

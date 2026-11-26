@@ -36,24 +36,24 @@
     ),
     mounts: [
         // Main drive cluster: two symmetric engines. Losing one yaws the ship.
-        (id: "main_left", offset: (-24.0, 5.0), angle: 0.0, size: medium, kind: engine, accepts: ["main"]),
-        (id: "main_right", offset: (-24.0, -5.0), angle: 0.0, size: medium, kind: engine, accepts: ["main"]),
+        (id: "main_left", offset: (-24.0, 5.0), angle: 0.0, size: medium, kind: thruster),
+        (id: "main_right", offset: (-24.0, -5.0), angle: 0.0, size: medium, kind: thruster),
         // Attitude thrusters at the nose sides.
-        (id: "turn_left", offset: (22.0, -15.0), angle: 1.5708, size: small, kind: engine, accepts: ["turn_left"]),
-        (id: "turn_right", offset: (22.0, 15.0), angle: -1.5708, size: small, kind: engine, accepts: ["turn_right"]),
+        (id: "turn_left", offset: (22.0, -15.0), angle: 1.5708, size: small, kind: thruster),
+        (id: "turn_right", offset: (22.0, 15.0), angle: -1.5708, size: small, kind: thruster),
         // Lateral thrust on the centreline, so strafing does not yaw.
-        (id: "strafe_left", offset: (0.0, -19.0), angle: 1.5708, size: small, kind: engine, accepts: ["strafe_left"]),
-        (id: "strafe_right", offset: (0.0, 19.0), angle: -1.5708, size: small, kind: engine, accepts: ["strafe_right"]),
+        (id: "strafe_left", offset: (0.0, -19.0), angle: 1.5708, size: small, kind: thruster),
+        (id: "strafe_right", offset: (0.0, 19.0), angle: -1.5708, size: small, kind: thruster),
         // Retro thrusters ahead of the centre of mass, in a symmetric pair.
-        (id: "retro_left", offset: (26.0, 6.0), angle: 3.14159, size: small, kind: engine, accepts: ["retro"]),
-        (id: "retro_right", offset: (26.0, -6.0), angle: 3.14159, size: small, kind: engine, accepts: ["retro"]),
+        (id: "retro_left", offset: (26.0, 6.0), angle: 3.14159, size: small, kind: thruster),
+        (id: "retro_right", offset: (26.0, -6.0), angle: 3.14159, size: small, kind: thruster),
         // Weapons and armour.
-        (id: "nose", offset: (28.0, 0.0), size: small, kind: weapon, accepts: ["laser", "kinetic"]),
-        (id: "left_wing", offset: (8.0, 16.0), size: small, kind: weapon, accepts: ["laser"], mount_type: turret, arc: 2.1),
-        (id: "right_wing", offset: (8.0, -16.0), size: small, kind: weapon, accepts: ["laser"], mount_type: turret, arc: 2.1),
-        (id: "reactor", offset: (-12.0, 8.0), size: small, kind: reactor, accepts: ["reactor"]),
-        (id: "battery", offset: (-12.0, -8.0), size: small, kind: battery, accepts: ["battery"]),
-        (id: "shield", offset: (0.0, 0.0), size: small, kind: shield, accepts: ["shield"]),
+        (id: "nose", offset: (28.0, 0.0), size: small, kind: weapon),
+        (id: "left_wing", offset: (8.0, 16.0), size: small, kind: weapon, weapon_class: Some(energy), mount_type: turret, arc: 2.1),
+        (id: "right_wing", offset: (8.0, -16.0), size: small, kind: weapon, weapon_class: Some(energy), mount_type: turret, arc: 2.1),
+        (id: "reactor", offset: (-12.0, 8.0), size: small, kind: system),
+        (id: "battery", offset: (-12.0, -8.0), size: small, kind: system),
+        (id: "shield", offset: (0.0, 0.0), size: small, kind: system),
         (id: "plating", offset: (0.0, 0.0), size: small, kind: armor, armor_region: "core"),
         (id: "plating_nose", offset: (15.0, 0.0), size: small, kind: armor, armor_region: "nose"),
         (id: "plating_rear", offset: (-19.0, 0.0), size: small, kind: armor, armor_region: "rear"),

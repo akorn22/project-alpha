@@ -99,13 +99,15 @@ collisions are expected.
 * A weapon profile (`WeaponDef`) owns damage, cadence, projectile speed, spread,
   lifetime and projectile radius.
 * A module (`ModuleDef`) carries a weapon profile or modifies stats (armour,
-  engine, shield, reactor, battery). Modules also carry **fitting tags**.
+  thruster, shield, reactor, battery, support effect). Modules also carry free
+  **tags** (metadata, not used for fitting).
 * A hull (`ShipDef`) declares **separate mounts**: position, angle, size, kind
-  and an optional list of accepted tags. Engine mounts use the same structure as
-  weapon mounts; a thruster's force direction and moment arm come from its mount.
+  (weapon, thruster, system, armour) and, for weapons, an optional weapon class.
+  Thruster mounts use the same structure as weapon mounts; a thruster's force
+  direction and moment arm come from its mount.
 * A spawn (`ShipSpawn`) fits modules into mounts; the registry resolves this to
   a `ShipBuild` with effective hull, mass, handling and weapons, rejecting wrong
-  kinds, oversized modules and tag mismatches with a file-specific error.
+  kinds, oversized modules and weapon-class mismatches with a file-specific error.
 * Projectiles use **swept** collision against the hull shape, so fast shots
   cannot tunnel through hulls and shots past a hull's corner miss. Damage is team-based; friendly fire is off for now.
 * Hull points, shields and the energy budget are visible on the HUD, as is the
@@ -134,9 +136,9 @@ placeholders until the art pipeline lands (see [ART.md](ART.md)).
 The data model supports the important parts today:
 
 * **Hulls** have mass, hull points, handling and a list of **mounts**.
-* **Mounts** have a kind (weapon/armor/shield/engine/reactor/battery/utility),
-  a size (small/medium/large), a position, a facing, and optional `accepts` tags.
-  Engine mounts additionally define where thrust is applied and which way it
+* **Mounts** have a kind (weapon/thruster/system/armor), a size
+  (small/medium/large), a position, a facing, and for weapons an optional class
+  (ballistic/energy/missile; none takes any). Thruster mounts additionally define where thrust is applied and which way it
   pushes. Exhaust points opposite to thrust, so side/turn thrusters must be
   mirrored to fire their exhaust away from the hull; the base hulls do this.
 * **Modules** have a size, mass, tags and an effect. A module fits a mount when

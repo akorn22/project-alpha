@@ -1,0 +1,11 @@
+(
+    kind: "module",
+    id: "base.module.heavy_battery_bank",
+    name: "Heavy Battery Bank",
+    description: "A medium battery bank for sustained fire.",
+    size: medium,
+    tags: ["battery"],
+    mass: 4.5,
+    health: 50.0,
+    effect: (type: "battery", capacity: 360.0),
+)
