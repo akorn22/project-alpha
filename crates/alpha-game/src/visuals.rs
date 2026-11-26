@@ -1,93 +1,44 @@
-//! Things that make motion readable: a parallax starfield, the arena border,
-//! engine blocks and exhaust particles, short-lived debris, and the range and
-//! arc of the selected weapons. All vector art, no textures yet.
+//! Markers and overlays drawn over the fight: the reticle, the target and
+//! player markers, tactical contact rings, and the range and arc of the
+//! selected weapons.
 
-use bevy::math::Isometry2d;
 use bevy::prelude::*;
 
-use crate::arena::Arena;
 use crate::camera::CameraZoom;
 use crate::fleet::Tactical;
 use crate::flight::PilotInput;
-use crate::fx::FxRng;
-use crate::ship::{PlayerShip, SelectedTarget, ShipBody, ShipSystems, Team, group_color};
+use crate::fx::FxEvent;
+use crate::ship::{Health, PlayerShip, SelectedTarget, ShipBody, ShipSystems, Team, group_color};
 use crate::state::AppState;
-
-const STARFIELD_SIZE: f32 = 2800.0;
-const STAR_COUNT: usize = 220;
+use crate::style::{self, glow};
 
 pub struct VisualsPlugin;
 
 impl Plugin for VisualsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(OnEnter(AppState::Combat), spawn_starfield)
-            .add_systems(
-                Update,
-                (
-                    scroll_stars,
-                    draw_arena,
-                    draw_reticle,
-                    draw_player_marker,
-                    draw_selected_target,
-                    draw_tactical_contacts,
-                    draw_weapon_ranges,
-                )
-                    .run_if(in_state(AppState::Combat)),
-            );
+        app.init_resource::<DamageDirections>().add_systems(
+            Update,
+            (
+                track_damage_directions,
+                draw_damage_directions,
+                draw_reticle,
+                draw_player_marker,
+                draw_selected_target,
+                draw_tactical_contacts,
+                draw_weapon_ranges,
+            )
+                .run_if(in_state(AppState::Combat)),
+        );
     }
 }
 
-#[derive(Component, Debug)]
-struct Star {
-    /// Position in the repeating starfield tile.
-    base: Vec2,
-    /// 0 = infinitely far (moves with the camera), 1 = fixed in the world.
-    parallax: f32,
-}
-
-fn spawn_starfield(mut commands: Commands, mut rng: ResMut<FxRng>) {
-    for index in 0..STAR_COUNT {
-        let brightness = rng.0.range(0.25, 0.9);
-        let size = rng.0.range(0.8, 2.4);
-        let color = Color::srgba(brightness, brightness * 1.02, brightness * 1.15, 0.9);
-        commands.spawn((
-            Name::new(format!("star {index}")),
-            Star {
-                base: Vec2::new(
-                    rng.0.range(0.0, STARFIELD_SIZE),
-                    rng.0.range(0.0, STARFIELD_SIZE),
-                ),
-                parallax: rng.0.range(0.15, 0.85),
-            },
-            Transform::from_xyz(0.0, 0.0, crate::style::z::STARS),
-            Sprite::from_color(color, Vec2::splat(size)),
-            DespawnOnExit(AppState::Combat),
-        ));
-    }
-}
-
-/// Keep the repeating star tile centred on the camera. Stars with lower
-/// parallax move less, which reads as distance.
-fn scroll_stars(
-    camera: Query<&Transform, With<Camera2d>>,
-    mut stars: Query<(&Star, &mut Transform), Without<Camera2d>>,
-) {
-    let Ok(camera) = camera.single() else {
-        return;
-    };
-    let camera = camera.translation.truncate();
-    let size = Vec2::splat(STARFIELD_SIZE);
-    let half = size * 0.5;
-
-    for (star, mut transform) in &mut stars {
-        let relative = (star.base - camera * (1.0 - star.parallax)).rem_euclid(size) - half;
-        transform.translation = (camera + relative).extend(crate::style::z::STARS);
-    }
-}
-
+/// Lock brackets around the selected target, with its structure and shield as
+/// arcs inside them.
 fn draw_selected_target(
+    time: Res<Time<Real>>,
     selected: Query<&SelectedTarget, With<PlayerShip>>,
-    ships: Query<&ShipBody, Without<PlayerShip>>,
+    ships: Query<(&ShipBody, &Health), Without<PlayerShip>>,
+    camera: Query<&Projection, With<Camera2d>>,
     mut gizmos: Gizmos,
 ) {
     let Ok(selected) = selected.single() else {
@@ -96,19 +47,142 @@ fn draw_selected_target(
     let Some(entity) = selected.entity else {
         return;
     };
-    let Ok(body) = ships.get(entity) else {
+    let Ok((body, health)) = ships.get(entity) else {
         return;
     };
-    gizmos.circle_2d(
+    let scale = camera_scale(&camera);
+    // Never smaller than a readable lock on screen, however far out we are.
+    let pulse = 1.0 + 0.04 * (time.elapsed_secs() * 5.0).sin();
+    let half = (body.radius() * 1.5).max(16.0 * scale) * pulse;
+    let arm = half * 0.4;
+    let color = glow(style::DANGER, 1.4).with_alpha(0.9);
+    for (sx, sy) in [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)] {
+        let corner = body.state.pos + Vec2::new(sx * half, sy * half);
+        gizmos.line_2d(corner, corner - Vec2::new(sx * arm, 0.0), color);
+        gizmos.line_2d(corner, corner - Vec2::new(0.0, sy * arm), color);
+    }
+
+    let integrity = health.structure.fraction();
+    let structure_color = if integrity > 0.25 {
+        style::HULL_BAR
+    } else {
+        style::DANGER
+    };
+    draw_gauge(
+        &mut gizmos,
         body.state.pos,
-        body.radius() * 2.0,
-        Color::srgba(0.74, 0.79, 0.84, 0.5),
+        half * 1.12,
+        integrity,
+        structure_color,
     );
-    gizmos.cross_2d(
-        body.state.pos,
-        body.radius() * 0.8,
-        Color::srgba(0.74, 0.79, 0.84, 0.35),
-    );
+    if let Some(shield) = health.shield.as_ref().filter(|shield| shield.present()) {
+        draw_gauge(
+            &mut gizmos,
+            body.state.pos,
+            half * 1.24,
+            shield.fraction(),
+            style::SHIELD_BAR,
+        );
+    }
+}
+
+/// A ring with a lit arc that covers `fraction` of it, clockwise from the top.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
+fn draw_gauge(gizmos: &mut Gizmos, center: Vec2, radius: f32, fraction: f32, color: Color) {
+    gizmos.circle_2d(center, radius, color.with_alpha(0.12));
+    let fraction = fraction.clamp(0.0, 1.0);
+    if fraction <= 0.0 {
+        return;
+    }
+    let steps = ((fraction * 64.0).ceil() as usize).max(2);
+    let points = (0..=steps).map(|step| {
+        let t = step as f32 / steps as f32;
+        let angle = std::f32::consts::FRAC_PI_2 - t * fraction * std::f32::consts::TAU;
+        center + Vec2::from_angle(angle) * radius
+    });
+    gizmos.linestrip_2d(points, glow(color, 1.5).with_alpha(0.9));
+}
+
+/// Hits taken by the player's ship, kept for a moment so a red arc can point
+/// at where they came from.
+#[derive(Resource, Debug, Default)]
+struct DamageDirections(Vec<DamageArc>);
+
+#[derive(Debug, Clone, Copy)]
+struct DamageArc {
+    /// World direction from the ship to the point that was hit.
+    angle: f32,
+    age: f32,
+    shield: bool,
+}
+
+const DAMAGE_ARC_LIFE: f32 = 0.9;
+
+fn track_damage_directions(
+    time: Res<Time<Real>>,
+    mut events: MessageReader<FxEvent>,
+    player: Query<&ShipBody, With<PlayerShip>>,
+    mut arcs: ResMut<DamageDirections>,
+) {
+    let dt = time.delta_secs();
+    for arc in &mut arcs.0 {
+        arc.age += dt;
+    }
+    arcs.0.retain(|arc| arc.age < DAMAGE_ARC_LIFE);
+    let Ok(body) = player.single() else {
+        events.clear();
+        return;
+    };
+    for event in events.read() {
+        if let FxEvent::Hit {
+            point,
+            shield,
+            player: true,
+            ..
+        } = *event
+            && arcs.0.len() < 12
+        {
+            arcs.0.push(DamageArc {
+                angle: (point - body.state.pos).to_angle(),
+                age: 0.0,
+                shield,
+            });
+        }
+    }
+}
+
+/// A short arc around the player's ship towards each recent hit.
+#[allow(clippy::cast_precision_loss)]
+fn draw_damage_directions(
+    arcs: Res<DamageDirections>,
+    camera: Query<&Projection, With<Camera2d>>,
+    player: Query<&ShipBody, With<PlayerShip>>,
+    mut gizmos: Gizmos,
+) {
+    let Ok(body) = player.single() else {
+        return;
+    };
+    let radius = (body.radius() * 2.1).max(54.0 * camera_scale(&camera));
+    for arc in &arcs.0 {
+        let life = 1.0 - arc.age / DAMAGE_ARC_LIFE;
+        let base = if arc.shield {
+            style::SHIELD
+        } else {
+            style::DANGER
+        };
+        let color = glow(base, 2.0).with_alpha(life.clamp(0.0, 1.0));
+        for ring in [radius, radius * 1.05] {
+            let points = (0..=12_u8).map(|step| {
+                let t = f32::from(step) / 12.0 - 0.5;
+                body.state.pos + Vec2::from_angle(arc.angle + t * 0.8) * ring
+            });
+            gizmos.linestrip_2d(points, color);
+        }
+    }
 }
 
 /// Zoom level from which contacts get rings, because hulls are only a few
@@ -267,22 +341,4 @@ fn draw_reticle(
     let color = crate::style::ACCENT.with_alpha(0.75);
     gizmos.circle_2d(cursor, 9.0, color);
     gizmos.cross_2d(cursor, 6.0, color);
-}
-
-fn draw_arena(arena: Option<Res<Arena>>, mut gizmos: Gizmos) {
-    if let Some(arena) = arena {
-        let bounds = arena.0;
-        gizmos.rect_2d(
-            Isometry2d::IDENTITY,
-            bounds.half_extents * 2.0,
-            Color::srgba(0.25, 0.45, 0.7, 0.35),
-        );
-        // The soft border zone, so the push is visible before it happens.
-        let inner = (bounds.half_extents - Vec2::splat(bounds.margin)).max(Vec2::ZERO) * 2.0;
-        gizmos.rect_2d(
-            Isometry2d::IDENTITY,
-            inner,
-            Color::srgba(0.25, 0.45, 0.7, 0.14),
-        );
-    }
 }

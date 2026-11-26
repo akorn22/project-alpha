@@ -1012,6 +1012,7 @@ fn apply_impacts(
                 damage_type: impact.damage_type,
                 shield: result.shield_damage > 0.0,
                 stripped: result.newly_stripped,
+                player: player.is_some(),
             });
         }
         if destroyed {

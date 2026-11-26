@@ -20,6 +20,17 @@ pub const DANGER: Color = Color::srgb(1.0, 0.36, 0.28);
 /// Fire and sparks from a hull that is being torn open.
 pub const EMBER: Color = Color::srgb(1.0, 0.55, 0.2);
 
+/// HUD text and panels. Glass panels are dark and slightly blue with a thin
+/// accent border, text is cool grey in two strengths.
+pub const TEXT: Color = Color::srgba(0.78, 0.86, 0.94, 0.92);
+pub const TEXT_DIM: Color = Color::srgba(0.5, 0.6, 0.7, 0.75);
+pub const PANEL_FILL: Color = Color::srgba(0.015, 0.03, 0.055, 0.72);
+pub const PANEL_BORDER: Color = Color::srgba(0.3, 0.55, 0.8, 0.45);
+pub const BAR_BACK: Color = Color::srgba(0.25, 0.32, 0.4, 0.28);
+pub const HULL_BAR: Color = Color::srgb(0.82, 0.9, 0.96);
+pub const SHIELD_BAR: Color = Color::srgb(0.38, 0.65, 1.0);
+pub const ENERGY_BAR: Color = Color::srgb(0.55, 0.9, 0.5);
+
 /// Draw order along the camera's Z axis. Gizmos and UI are drawn separately.
 pub mod z {
     pub const STARS: f32 = -10.0;

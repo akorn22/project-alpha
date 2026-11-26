@@ -87,7 +87,11 @@ pub fn polygon_centroid(polygon: &[Vec2]) -> Vec2 {
     polygon.iter().copied().sum::<Vec2>() / count
 }
 
-fn mesh_from(positions: Vec<[f32; 3]>, colors: Option<Vec<[f32; 4]>>, indices: Vec<u32>) -> Mesh {
+pub(crate) fn mesh_from(
+    positions: Vec<[f32; 3]>,
+    colors: Option<Vec<[f32; 4]>>,
+    indices: Vec<u32>,
+) -> Mesh {
     let count = positions.len();
     let mut mesh = Mesh::new(
         PrimitiveTopology::TriangleList,

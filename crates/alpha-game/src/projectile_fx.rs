@@ -227,6 +227,8 @@ mod tests {
             ring: Handle::default(),
             streak: Handle::default(),
             beam: Handle::default(),
+            nebula: [Handle::default(), Handle::default()],
+            vignette: Handle::default(),
         });
         app.world_mut()
             .resource_mut::<NextState<AppState>>()

@@ -15,8 +15,10 @@ use bevy::window::PrimaryWindow;
 use super::{ACCENT, MUTED, MUTED_DIM, label};
 use crate::fleet::Tactical;
 use crate::ship::{
-    Health, PlayerShip, SelectedTarget, ShipBody, ShipInfo, ShipSystems, priority_label,
+    Health, PlayerShip, SelectedTarget, ShipBody, ShipInfo, ShipSystems, group_color,
+    priority_label,
 };
+use crate::style;
 
 const WEAPON_ROWS: usize = 16;
 const OWN_SCHEMATIC: f32 = 170.0;
@@ -62,7 +64,7 @@ fn schematic_slot(size: f32) -> (Node, BorderColor) {
             border: UiRect::all(px(1.0)),
             ..default()
         },
-        BorderColor::all(MUTED_DIM.with_alpha(0.2)),
+        BorderColor::all(style::PANEL_BORDER.with_alpha(0.35)),
     )
 }
 
@@ -82,9 +84,11 @@ pub(super) fn spawn_own_panel(parent: &mut ChildSpawnerCommands) {
                         flex_direction: FlexDirection::Column,
                         padding: UiRect::all(px(8.0)),
                         row_gap: px(1.0),
+                        border: UiRect::all(px(1.0)),
                         ..default()
                     },
-                    BackgroundColor(Color::srgba(0.02, 0.03, 0.05, 0.45)),
+                    BackgroundColor(style::PANEL_FILL),
+                    BorderColor::all(style::PANEL_BORDER),
                 ))
                 .with_children(|rows| {
                     for index in 0..WEAPON_ROWS {
@@ -118,9 +122,11 @@ pub(super) fn spawn_target_panel(parent: &mut ChildSpawnerCommands) {
                         flex_direction: FlexDirection::Column,
                         padding: UiRect::all(px(6.0)),
                         row_gap: px(2.0),
+                        border: UiRect::all(px(1.0)),
                         ..default()
                     },
-                    BackgroundColor(Color::srgba(0.02, 0.03, 0.05, 0.45)),
+                    BackgroundColor(style::PANEL_FILL),
+                    BorderColor::all(style::DANGER.with_alpha(0.5)),
                 ))
                 .with_children(|text| {
                     text.spawn((label("", 13.0, MUTED), TargetText::Name));
@@ -230,7 +236,11 @@ fn weapon_lines(systems: &ShipSystems) -> Vec<(String, Color)> {
                 systems.group_priorities[usize::from(group - 1)],
             ));
         }
-        let color = if selected { MUTED } else { MUTED_DIM };
+        let color = if selected {
+            group_color(group)
+        } else {
+            group_color(group).with_alpha(0.55)
+        };
         lines.push((header, color));
         for module in weapons {
             let (status, color) = weapon_status(module);

@@ -59,7 +59,7 @@ fn seed_from(id: &str) -> u64 {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn spawn_arena(
+pub(crate) fn spawn_arena(
     mut commands: Commands,
     content: Res<GameContent>,
     mut meshes: ResMut<Assets<Mesh>>,

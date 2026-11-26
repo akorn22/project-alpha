@@ -6,6 +6,7 @@ use bevy::window::PrimaryWindow;
 
 use crate::arena::Arena;
 use crate::ship::{PlayerShip, SelectedTarget, ShipBody, Team};
+use crate::style;
 
 /// Minimap width in logical pixels; the height follows the arena's shape.
 const WIDTH: f32 = 220.0;
@@ -33,8 +34,8 @@ pub(super) fn spawn_minimap(parent: &mut ChildSpawnerCommands) {
                 overflow: Overflow::clip(),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.02, 0.04, 0.08, 0.8)),
-            BorderColor::all(Color::srgba(0.25, 0.45, 0.7, 0.6)),
+            BackgroundColor(style::PANEL_FILL),
+            BorderColor::all(style::PANEL_BORDER),
             Minimap,
         ))
         .with_children(|map| {
@@ -44,7 +45,7 @@ pub(super) fn spawn_minimap(parent: &mut ChildSpawnerCommands) {
                     border: UiRect::all(px(1.0)),
                     ..default()
                 },
-                BorderColor::all(Color::srgba(0.7, 0.85, 1.0, 0.35)),
+                BorderColor::all(style::ACCENT.with_alpha(0.4)),
                 MinimapView,
             ));
         });
@@ -65,12 +66,12 @@ fn dot_style(team: Team, player: bool, selected: bool) -> (f32, Color, Color) {
         Color::srgb(0.9, 0.98, 1.0)
     } else {
         match team {
-            Team::Player => Color::srgb(0.4, 0.85, 1.0),
-            Team::Hostile => Color::srgb(1.0, 0.4, 0.3),
+            Team::Player => style::ACCENT,
+            Team::Hostile => style::DANGER,
         }
     };
     let ring = if selected {
-        Color::srgb(0.86, 0.72, 0.55)
+        style::WARNING
     } else {
         Color::NONE
     };

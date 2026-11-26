@@ -111,7 +111,7 @@ fn count_particles(
 pub enum FxEvent {
     /// A shot landed. `direction` is the way it was travelling (zero when
     /// unknown), `shield` when the shield took it, `stripped` when it stripped
-    /// an armour region.
+    /// an armour region, `player` when the ship hit is the one being flown.
     Hit {
         point: Vec2,
         direction: Vec2,
@@ -119,6 +119,7 @@ pub enum FxEvent {
         damage_type: DamageType,
         shield: bool,
         stripped: bool,
+        player: bool,
     },
     /// A weapon fired from `position` along `direction`.
     Muzzle {
@@ -162,6 +163,10 @@ pub struct FxAssets {
     /// A band that is brightest along the middle, the same all along its
     /// length: the cross-section of a beam.
     pub beam: Handle<Image>,
+    /// Soft clouds of gas for the backdrop, fading to nothing at the edge.
+    pub nebula: [Handle<Image>; 2],
+    /// Transparent in the middle and dark towards the corners.
+    pub vignette: Handle<Image>,
 }
 
 const DISC_SIZE: u32 = 64;
@@ -173,6 +178,11 @@ fn build_fx_assets(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         ring: images.add(ring_image(RING_SIZE, 0.82, 0.12)),
         streak: images.add(streak_image(64, 16)),
         beam: images.add(beam_image(8, 32)),
+        nebula: [
+            images.add(nebula_image(192, 3)),
+            images.add(nebula_image(192, 11)),
+        ],
+        vignette: images.add(vignette_image(128)),
     });
 }
 
@@ -249,6 +259,63 @@ pub fn streak_image(width: u32, height: u32) -> Image {
 #[must_use]
 pub fn beam_image(width: u32, height: u32) -> Image {
     alpha_image(width, height, |_, v| (1.0 - v.abs()).powi(2))
+}
+
+/// A deterministic pseudo-random value in `0.0..1.0` for a lattice point.
+fn lattice(x: i32, y: i32, seed: u32) -> f32 {
+    let mut hash = x.cast_unsigned().wrapping_mul(0x9E37_79B1)
+        ^ y.cast_unsigned().wrapping_mul(0x85EB_CA77)
+        ^ seed.wrapping_mul(0xC2B2_AE3D);
+    hash ^= hash >> 15;
+    hash = hash.wrapping_mul(0x2C1B_3C6D);
+    hash ^= hash >> 12;
+    hash = hash.wrapping_mul(0x297A_2D39);
+    hash ^= hash >> 15;
+    #[allow(clippy::cast_precision_loss)]
+    let value = (hash >> 8) as f32 / (1_u32 << 24) as f32;
+    value
+}
+
+/// Smooth value noise: lattice values blended with a smoothstep.
+#[allow(clippy::cast_possible_truncation)]
+fn value_noise(x: f32, y: f32, seed: u32) -> f32 {
+    let (x0, y0) = (x.floor(), y.floor());
+    let (fx, fy) = (x - x0, y - y0);
+    let smooth = |t: f32| t * t * (3.0 - 2.0 * t);
+    let (sx, sy) = (smooth(fx), smooth(fy));
+    let (ix, iy) = (x0 as i32, y0 as i32);
+    let top = lattice(ix, iy, seed) * (1.0 - sx) + lattice(ix + 1, iy, seed) * sx;
+    let bottom = lattice(ix, iy + 1, seed) * (1.0 - sx) + lattice(ix + 1, iy + 1, seed) * sx;
+    top * (1.0 - sy) + bottom * sy
+}
+
+/// A cloud of gas: four octaves of noise under a radial mask, so it fades to
+/// nothing before the edge of the image.
+#[must_use]
+pub fn nebula_image(size: u32, seed: u32) -> Image {
+    alpha_image(size, size, |u, v| {
+        let x = u * 2.0 - 1.0;
+        let mask = (1.0 - (x * x + v * v).sqrt()).clamp(0.0, 1.0).powf(1.3);
+        let (px, py) = (u * 4.0, (v * 0.5 + 0.5) * 4.0);
+        let mut total = 0.0;
+        let mut amplitude = 0.5;
+        let mut frequency = 1.0;
+        for octave in 0..4 {
+            total += amplitude * value_noise(px * frequency, py * frequency, seed + octave);
+            amplitude *= 0.5;
+            frequency *= 2.0;
+        }
+        ((total * 1.5 - 0.3).clamp(0.0, 1.0)) * mask
+    })
+}
+
+/// Clear in the middle, dark towards the corners.
+#[must_use]
+pub fn vignette_image(size: u32) -> Image {
+    radial_image(size, |distance| {
+        let t = ((distance - 0.55) / 0.8).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t) * 0.75
+    })
 }
 
 /// The alpha of the pixel at `(x, y)`.
@@ -580,6 +647,7 @@ fn render_fx_events(
                 damage_type,
                 shield,
                 stripped,
+                ..
             } => {
                 let size = (6.0 + damage * 0.12).clamp(6.0, 18.0);
                 // Sparks spray back the way the shot came from.
@@ -897,6 +965,30 @@ mod tests {
     }
 
     #[test]
+    fn a_nebula_fades_out_at_the_edge_and_has_structure_inside() {
+        let nebula = nebula_image(192, 3);
+        assert_eq!(alpha_at(&nebula, 0, 0), 0);
+        assert_eq!(alpha_at(&nebula, 191, 96), 0);
+        let inside: Vec<u8> = (60..130).map(|x| alpha_at(&nebula, x, 96)).collect();
+        assert!(inside.iter().any(|alpha| *alpha > 40));
+        assert!(
+            inside.iter().max() > inside.iter().min(),
+            "clouds are not flat"
+        );
+        let other = nebula_image(192, 11);
+        assert_ne!(nebula.data, other.data, "seeds make different clouds");
+        assert_eq!(nebula.data, nebula_image(192, 3).data, "and are repeatable");
+    }
+
+    #[test]
+    fn the_vignette_is_clear_in_the_middle_and_dark_in_the_corners() {
+        let vignette = vignette_image(128);
+        assert_eq!(alpha_at(&vignette, 64, 64), 0);
+        assert!(alpha_at(&vignette, 1, 1) > 120);
+        assert!(alpha_at(&vignette, 64, 4) > alpha_at(&vignette, 64, 40));
+    }
+
+    #[test]
     fn spark_counts_grow_with_the_hit_and_stay_bounded() {
         assert!(hit_sparks(120.0) > hit_sparks(5.0));
         assert_eq!(hit_sparks(10_000.0), 10);
@@ -954,6 +1046,7 @@ mod tests {
             damage_type: DamageType::Kinetic,
             shield: false,
             stripped: false,
+            player: false,
         });
         app.update();
         assert!(count::<Particle>(&mut app) >= 40);

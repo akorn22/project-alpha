@@ -11,6 +11,7 @@ mod feed;
 mod minimap;
 mod panels;
 
+use bevy::color::Mix;
 use bevy::prelude::*;
 use bevy::text::FontSize;
 use std::fmt::Write as _;
@@ -22,13 +23,14 @@ use alpha_sim::shield::{ShieldState, ShieldStatus};
 
 use crate::ship::{AiPilot, Health, PlayerShip, ShipBody, ShipEnergy, ShipInfo, ShipSystems, Team};
 use crate::state::{AppState, Paused};
+use crate::style;
 
-/// The combat HUD palette: one grey in two strengths and one muted accent for
-/// losses, so the HUD does not pull the eye away from the fight.
-const MUTED: Color = Color::srgba(0.74, 0.79, 0.84, 0.85);
-const MUTED_DIM: Color = Color::srgba(0.55, 0.6, 0.66, 0.65);
-const ACCENT: Color = Color::srgba(0.86, 0.64, 0.42, 0.85);
-const BAR_BACK: Color = Color::srgba(0.4, 0.44, 0.5, 0.2);
+/// The combat HUD palette: text in two strengths and a warm warning colour for
+/// losses (see `style`), so the HUD does not pull the eye away from the fight.
+const MUTED: Color = style::TEXT;
+const MUTED_DIM: Color = style::TEXT_DIM;
+const ACCENT: Color = style::WARNING;
+const BAR_BACK: Color = style::BAR_BACK;
 
 /// The controls, shown by the F1 help overlay.
 pub const HINTS: &str = "Mouse aim | W/S throttle | A/D strafe | Shift boost | LMB/Space fire\n\
@@ -50,6 +52,7 @@ impl Plugin for HudPlugin {
                 Update,
                 (
                     update_hud,
+                    update_bars,
                     toggle_pause_overlay,
                     toggle_help,
                     update_tactical,
@@ -80,10 +83,21 @@ struct ShieldText;
 struct EnergyText;
 #[derive(Component)]
 struct SystemsText;
+/// Which meter a segmented bar shows.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum BarKind {
+    Hull,
+    Shield,
+    Energy,
+}
 #[derive(Component)]
-struct HullFill;
-#[derive(Component)]
-struct ShieldFill;
+struct BarSegment {
+    kind: BarKind,
+    index: usize,
+}
+
+/// Segments in the HUD meters.
+const BAR_SEGMENTS: usize = 24;
 #[derive(Component)]
 struct PauseOverlay;
 #[derive(Component)]
@@ -108,6 +122,98 @@ fn font(size: f32) -> TextFont {
 
 fn label(text: impl Into<String>, size: f32, color: Color) -> (Text, TextFont, TextColor) {
     (Text::new(text), font(size), TextColor(color))
+}
+
+/// A meter made of segments that light up from the left.
+fn spawn_bar(parent: &mut ChildSpawnerCommands, kind: BarKind, height: f32) {
+    parent
+        .spawn(Node {
+            width: px(240.0),
+            height: px(height),
+            margin: UiRect::vertical(px(2.0)),
+            column_gap: px(2.0),
+            ..default()
+        })
+        .with_children(|bar| {
+            for index in 0..BAR_SEGMENTS {
+                bar.spawn((
+                    Node {
+                        flex_grow: 1.0,
+                        height: percent(100.0),
+                        ..default()
+                    },
+                    BackgroundColor(BAR_BACK),
+                    BarSegment { kind, index },
+                ));
+            }
+        });
+}
+
+/// How much of the segment `index` of `segments` a `fraction` of the whole
+/// fills: 0 before it, 1 once the fraction is past it, partial in between.
+#[allow(clippy::cast_precision_loss)]
+fn segment_fill(fraction: f32, index: usize, segments: usize) -> f32 {
+    (fraction.clamp(0.0, 1.0) * segments as f32 - index as f32).clamp(0.0, 1.0)
+}
+
+/// The meters: hull, shield (a draining countdown while it is breached) and
+/// energy, in the colours of their state.
+fn update_bars(
+    time: Res<Time<Real>>,
+    player: Query<(&Health, Option<&ShipEnergy>), With<PlayerShip>>,
+    mut segments: Query<(&BarSegment, &mut BackgroundColor)>,
+) {
+    let Ok((health, energy)) = player.single() else {
+        return;
+    };
+    let blink = (time.elapsed_secs() * 6.0).sin() > 0.0;
+    let hull = health.structure.fraction();
+    let hull_color = if hull > 0.25 || blink {
+        if hull > 0.25 {
+            style::HULL_BAR
+        } else {
+            style::DANGER
+        }
+    } else {
+        style::DANGER.with_alpha(0.4)
+    };
+    let (shield, shield_color) = match health.shield.as_ref().filter(|shield| shield.present()) {
+        Some(shield) => match shield.status {
+            ShieldStatus::Overloaded => (
+                shield.lockout_remaining / shield.overload_max.max(0.1),
+                style::WARNING,
+            ),
+            ShieldStatus::ManuallyDisabled | ShieldStatus::ChargingUp => {
+                (shield.fraction(), style::SHIELD_BAR.with_alpha(0.4))
+            }
+            ShieldStatus::Up => (shield.fraction(), style::SHIELD_BAR),
+        },
+        None => (0.0, style::SHIELD_BAR),
+    };
+    let (energy_fraction, energy_color) = match energy {
+        Some(energy) if energy.metered => (
+            energy.fraction(),
+            if energy.brownout {
+                style::WARNING
+            } else {
+                style::ENERGY_BAR
+            },
+        ),
+        Some(_) => (1.0, style::ENERGY_BAR.with_alpha(0.4)),
+        None => (0.0, style::ENERGY_BAR),
+    };
+    for (segment, mut color) in &mut segments {
+        let (fraction, lit) = match segment.kind {
+            BarKind::Hull => (hull, hull_color),
+            BarKind::Shield => (shield, shield_color),
+            BarKind::Energy => (energy_fraction, energy_color),
+        };
+        let fill = segment_fill(fraction, segment.index, BAR_SEGMENTS);
+        let target = BAR_BACK.mix(&lit, fill);
+        if color.0 != target {
+            color.0 = target;
+        }
+    }
 }
 
 #[allow(clippy::too_many_lines)]
@@ -135,56 +241,25 @@ fn setup_hud(mut commands: Commands) {
             })
             .with_children(|top_row| {
                 top_row
-                    .spawn(Node {
-                        flex_direction: FlexDirection::Column,
-                        row_gap: px(4.0),
-                        ..default()
-                    })
+                    .spawn((
+                        Node {
+                            flex_direction: FlexDirection::Column,
+                            row_gap: px(4.0),
+                            padding: UiRect::all(px(10.0)),
+                            border: UiRect::all(px(1.0)),
+                            ..default()
+                        },
+                        BackgroundColor(style::PANEL_FILL),
+                        BorderColor::all(style::PANEL_BORDER),
+                    ))
                     .with_children(|top| {
                         top.spawn((label("", 20.0, MUTED), HudTitle));
                         top.spawn((label("", 14.0, MUTED_DIM), SpeedText));
-                        top.spawn((
-                            Node {
-                                width: px(240.0),
-                                height: px(12.0),
-                                margin: UiRect::vertical(px(4.0)),
-                                ..default()
-                            },
-                            BackgroundColor(BAR_BACK),
-                        ))
-                        .with_children(|bar| {
-                            bar.spawn((
-                                Node {
-                                    width: percent(100.0),
-                                    height: percent(100.0),
-                                    ..default()
-                                },
-                                BackgroundColor(MUTED),
-                                HullFill,
-                            ));
-                        });
+                        spawn_bar(top, BarKind::Hull, 12.0);
                         top.spawn((label("", 14.0, MUTED), HullText));
-                        top.spawn((
-                            Node {
-                                width: px(240.0),
-                                height: px(8.0),
-                                margin: UiRect::vertical(px(2.0)),
-                                ..default()
-                            },
-                            BackgroundColor(BAR_BACK),
-                        ))
-                        .with_children(|bar| {
-                            bar.spawn((
-                                Node {
-                                    width: percent(100.0),
-                                    height: percent(100.0),
-                                    ..default()
-                                },
-                                BackgroundColor(MUTED_DIM),
-                                ShieldFill,
-                            ));
-                        });
+                        spawn_bar(top, BarKind::Shield, 8.0);
                         top.spawn((label("", 13.0, MUTED_DIM), ShieldText));
+                        spawn_bar(top, BarKind::Energy, 6.0);
                         top.spawn((label("", 12.0, MUTED_DIM), EnergyText));
                         top.spawn((label("", 13.0, MUTED_DIM), SystemsText));
                     });
@@ -346,10 +421,6 @@ fn update_hud(
         Option<&EnergyText>,
         Option<&SystemsText>,
     )>,
-    mut fills: ParamSet<(
-        Query<(&mut Node, &mut BackgroundColor), With<HullFill>>,
-        Query<(&mut Node, &mut BackgroundColor), With<ShieldFill>>,
-    )>,
 ) {
     let Ok((body, health, info, systems, energy)) = player.single() else {
         return;
@@ -445,36 +516,6 @@ fn update_hud(
             text.0 = line;
         }
         color.0 = tint;
-    }
-
-    let fraction = health.structure.fraction();
-    if let Ok((mut node, mut color)) = fills.p0().single_mut() {
-        node.width = percent(fraction * 100.0);
-        let tint = if fraction > 0.25 { MUTED } else { ACCENT };
-        if color.0 != tint {
-            color.0 = tint;
-        }
-    }
-
-    let shield_fraction = health.shield.as_ref().map_or(0.0, |shield| {
-        if shield.present() {
-            shield.fraction()
-        } else {
-            0.0
-        }
-    });
-    if let Ok((mut node, mut color)) = fills.p1().single_mut() {
-        node.width = percent(shield_fraction * 100.0);
-        let tint = match health.shield.as_ref().map(|shield| shield.status) {
-            Some(ShieldStatus::Overloaded) => ACCENT.with_alpha(0.6),
-            Some(ShieldStatus::ManuallyDisabled | ShieldStatus::ChargingUp) => {
-                MUTED_DIM.with_alpha(0.35)
-            }
-            _ => MUTED_DIM,
-        };
-        if color.0 != tint {
-            color.0 = tint;
-        }
     }
 }
 

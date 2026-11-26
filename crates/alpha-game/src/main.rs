@@ -22,6 +22,7 @@
 mod bridge;
 
 mod arena;
+mod backdrop;
 mod camera;
 mod collisions;
 mod combat;
@@ -82,6 +83,7 @@ fn main() -> AppExit {
         ui_scale::UiScalePlugin,
     ))
     .add_plugins((
+        backdrop::BackdropPlugin,
         fx::FxPlugin,
         hull_visuals::HullVisualsPlugin,
         projectile_fx::ProjectileFxPlugin,
