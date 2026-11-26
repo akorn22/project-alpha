@@ -198,6 +198,51 @@ impl FleetRefit {
         }
     }
 
+    /// Regroup the selected ship's weapons (see [`super::autogroup`]). Group
+    /// settings are rebuilt: point defence and sustained groups fire on their
+    /// own, special groups stay manual on the player's ship.
+    pub fn auto_groups(&mut self, db: &ContentDb) {
+        let Some(ship) = self.ships.get_mut(self.selected) else {
+            return;
+        };
+        let plan = super::autogroup::plan(db, ship);
+        for (mount, group) in &plan.groups {
+            if let Some(fitting) = ship
+                .spawn
+                .loadout
+                .iter_mut()
+                .find(|fitting| fitting.mount == *mount)
+            {
+                fitting.group = Some(*group);
+            }
+        }
+        let player = ship.role == RefitRole::Player;
+        ship.spawn.group_settings = plan
+            .point_defence_groups
+            .iter()
+            .map(|&group| (group, AutofirePriority::PointDefence, true))
+            .chain(
+                plan.sustained_groups
+                    .iter()
+                    .map(|&group| (group, AutofirePriority::Target, true)),
+            )
+            .chain(
+                plan.special_groups
+                    .iter()
+                    .filter(|_| player)
+                    .map(|&group| (group, AutofirePriority::Target, false)),
+            )
+            .map(|(group, priority, autofire)| GroupSettingDef {
+                group,
+                priority,
+                autofire: Some(autofire),
+            })
+            .collect();
+        ship.spawn
+            .group_settings
+            .sort_by_key(|setting| setting.group);
+    }
+
     #[must_use]
     pub fn group_priority(&self, group: u8) -> AutofirePriority {
         self.selected_ship()
@@ -580,6 +625,34 @@ mod tests {
         assert_eq!(fitting.module, coilgun);
         assert_eq!(fitting.group, Some(2));
         assert!(refit.group_autofire(&report.db, 2));
+    }
+
+    #[test]
+    fn auto_groups_assign_every_weapon_and_keep_point_defence_apart() {
+        let report = content();
+        let scenario = default_scenario(&report);
+        let mut refit = FleetRefit::from_scenario(&report.db, scenario);
+        refit.auto_groups(&report.db);
+        let ship = &refit.ships[0];
+        let hull = report.db.ship(&ship.spawn.ship).unwrap();
+        for mount in hull
+            .mounts
+            .iter()
+            .filter(|mount| loadout_module(&ship.spawn, &mount.id).is_some())
+        {
+            let module = loadout_module(&ship.spawn, &mount.id)
+                .and_then(|id| report.db.module(id))
+                .unwrap();
+            if matches!(module.effect, ModuleKind::Weapon { .. }) {
+                let fitting = ship.spawn.loadout.iter().find(|f| f.mount == mount.id);
+                assert!(fitting.and_then(|f| f.group).is_some(), "{}", mount.id);
+            }
+        }
+        // Idempotent: grouping again changes nothing.
+        let once = refit.ships[0].spawn.clone();
+        refit.auto_groups(&report.db);
+        assert_eq!(refit.ships[0].spawn.loadout, once.loadout);
+        assert_eq!(refit.ships[0].spawn.group_settings, once.group_settings);
     }
 
     #[test]

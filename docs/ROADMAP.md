@@ -92,7 +92,9 @@ Shipped:
   when it differs.
 * A fire groups panel docked on the right: weapon sockets take their group's
   colour, clicking one moves it to the next group (1-5), and each group card
-  sets its autofire and target priority.
+  sets its autofire and target priority. AUTO regroups the ship's weapons
+  (`hangar/autogroup.rs`): special weapons first and manual, sustained groups
+  on autofire, point defence last.
 * The whole UI scales with the window height (designed at 720 px).
 * A bottom action bar with BACK, the layer filter, per-ship and whole-fleet
   reset, FIRE GROUPS and FINISH. Reset asks for confirmation; retry keeps the
@@ -167,6 +169,16 @@ Goal: scenarios that ask different things of a fleet.
 * Role-based AI (interceptor/escort/gunship), target selection, retreat/morale,
   fleet-level orders; difficulty settings.
 * Scenario rewards placeholders that feed the meta layer later.
+* Weapon role tags (e.g. point defence, finisher, anti-shield, alpha strike) in
+  the weapon data, to describe functions that stats alone do not show, like a
+  torpedo that suits killing a disabled ship or stripping shields at short
+  range but can be shot down. Auto grouping currently guesses the role from
+  ammo, projectile kind and energy cost; it should read the tags instead, and
+  the AI can use them to pick what to fire.
+* Pirate and other procedural fleets get randomly generated loadouts, unlike
+  the authored loadouts of established factions. Auto grouping is what makes
+  those ships usable and dangerous, so it has to stay robust for any loadout
+  and keep working without a player to tune it.
 
 **Exit:** three scenarios feel different and require different fleet
 compositions without changing the flight model.

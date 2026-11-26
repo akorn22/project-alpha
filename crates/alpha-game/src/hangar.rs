@@ -23,6 +23,7 @@
 //! scenario's defaults. There is no preset save/load yet: named refits are a
 //! meta-layer feature (see docs/ROADMAP.md, M7).
 
+mod autogroup;
 mod refit;
 mod scene;
 mod ui;

@@ -229,6 +229,7 @@ enum HangarAction {
     ResetAll,
     OpenGroups,
     CloseGroups,
+    AutoGroups,
 }
 
 #[derive(Component)]
@@ -1369,10 +1370,19 @@ fn spawn_groups_overlay(
                                 DIM,
                             ));
                         });
-                    spawn_action(header, "CLOSE", HangarAction::CloseGroups, false);
+                    header
+                        .spawn(Node {
+                            column_gap: px(6.0),
+                            ..default()
+                        })
+                        .with_children(|buttons| {
+                            spawn_action(buttons, "AUTO", HangarAction::AutoGroups, false);
+                            spawn_action(buttons, "CLOSE", HangarAction::CloseGroups, false);
+                        });
                 });
             panel.spawn(label(
-                "Click a weapon to move it to the next group, right-click for the previous.\n\
+                "AUTO groups weapons by type, arc and range. Click a weapon to move it to\n\
+                 the next group, right-click for the previous.\n\
                  Or click a group below, then click weapons to add them to it.",
                 10.5,
                 Color::srgb(0.62, 0.74, 0.86),
@@ -2214,6 +2224,13 @@ fn on_hangar_click(
                 ui.groups_dirty = true;
             }
             HangarAction::CloseGroups => ui.groups_open = false,
+            HangarAction::AutoGroups => {
+                if let Some(content) = content.as_deref() {
+                    refit.auto_groups(content.db());
+                    ui.active_group = None;
+                    ui.groups_dirty = true;
+                }
+            }
         }
         return;
     }
