@@ -19,6 +19,20 @@ use crate::state::AppState;
 
 pub struct BackdropPlugin;
 
+/// The screens that show the starfield behind their panels.
+const MENU_STATES: [AppState; 6] = [
+    AppState::MainMenu,
+    AppState::ScenarioSelect,
+    AppState::Settings,
+    AppState::ModsInfo,
+    AppState::Dead,
+    AppState::Victory,
+];
+
+fn in_combat_or_menu(state: Res<State<AppState>>) -> bool {
+    *state.get() == AppState::Combat || MENU_STATES.contains(state.get())
+}
+
 impl Plugin for BackdropPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
@@ -29,10 +43,17 @@ impl Plugin for BackdropPlugin {
                 spawn_arena_frame.after(spawn_arena),
             ),
         )
-        .add_systems(
-            Update,
-            (update_sky, update_vignette).run_if(in_state(AppState::Combat)),
-        );
+        .add_systems(Update, update_vignette.run_if(in_state(AppState::Combat)))
+        .add_systems(Update, update_sky.run_if(in_combat_or_menu));
+        // The menus sit on the same sky.
+        for state in MENU_STATES {
+            app.add_systems(
+                OnEnter(state),
+                move |commands: Commands, assets: Option<Res<FxAssets>>, rng: ResMut<FxRng>| {
+                    spawn_sky_for(state, commands, assets, rng);
+                },
+            );
+        }
     }
 }
 
@@ -137,8 +158,18 @@ fn star_color(rng: &mut Rng) -> (f32, f32, f32) {
     STAR_COLORS[index]
 }
 
+fn spawn_sky(commands: Commands, assets: Option<Res<FxAssets>>, rng: ResMut<FxRng>) {
+    spawn_sky_for(AppState::Combat, commands, assets, rng);
+}
+
+/// Spawn the sky; it goes away when `state` is left.
 #[allow(clippy::cast_precision_loss)]
-fn spawn_sky(mut commands: Commands, assets: Option<Res<FxAssets>>, mut rng: ResMut<FxRng>) {
+fn spawn_sky_for(
+    state: AppState,
+    mut commands: Commands,
+    assets: Option<Res<FxAssets>>,
+    mut rng: ResMut<FxRng>,
+) {
     let Some(assets) = assets else {
         return;
     };
@@ -163,7 +194,7 @@ fn spawn_sky(mut commands: Commands, assets: Option<Res<FxAssets>>, mut rng: Res
                 color: Color::srgba(tint.0, tint.1, tint.2, alpha),
                 ..default()
             },
-            DespawnOnExit(AppState::Combat),
+            DespawnOnExit(state),
         ));
     }
     for layer in &STAR_LAYERS {
@@ -197,7 +228,7 @@ fn spawn_sky(mut commands: Commands, assets: Option<Res<FxAssets>>, mut rng: Res
                     color,
                     ..default()
                 },
-                DespawnOnExit(AppState::Combat),
+                DespawnOnExit(state),
             ));
         }
     }

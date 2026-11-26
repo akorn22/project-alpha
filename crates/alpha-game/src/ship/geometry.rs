@@ -35,6 +35,7 @@ pub fn hull_polygons(hull: &ShipDef) -> Vec<Vec<Vec2>> {
 }
 
 /// A filled mesh of [`hull_polygons`].
+#[cfg(test)]
 pub fn hull_mesh(hull: &ShipDef) -> Mesh {
     polygon_mesh(&hull_polygons(hull))
 }

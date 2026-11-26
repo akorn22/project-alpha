@@ -26,15 +26,12 @@ use alpha_content::defs::{
     MountKind, ProjectileKind, UtilityEffect, WeaponDef,
 };
 use alpha_content::id::ModuleId;
-use alpha_content::registry::BuildError;
 use alpha_content::{ContentDb, ShipBuild};
 use bevy::prelude::*;
-use bevy::text::FontSize;
 use bevy::ui_widgets::ScrollArea;
 
 use super::refit::{
-    FleetRefit, RefitShip, ShipStats, loadout_differs, loadout_module, slot_modules,
-    visible_modules,
+    FleetRefit, RefitShip, ShipStats, loadout_differs, loadout_module, visible_modules,
 };
 use super::scene::{CLICK_SLOP, HangarView, Slot};
 use crate::content::GameContent;

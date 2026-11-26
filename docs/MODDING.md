@@ -482,8 +482,8 @@ module fits a slot when:
 Examples: a medium `ballistic` slot takes a small or medium autocannon but not
 a pulse laser; a large system slot takes a shield projector, a heavy reactor or
 a small crew quarters. Armour plating also has to match its slot's region (see
-above). The refit screen lists every module of a slot's kind and says why a
-module does not fit.
+above). The refit picker only lists modules that fit the slot, and its header says
+what the slot takes.
 
 ### Faction
 

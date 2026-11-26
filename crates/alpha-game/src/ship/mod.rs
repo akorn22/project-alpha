@@ -42,7 +42,9 @@ pub(crate) mod tests;
 
 pub(crate) use build::group_defaults;
 pub use build::{thruster_preview, weapon_spec};
-pub use geometry::{hull_mesh, hull_polygons, polygon_mesh, shield_radius};
+#[cfg(test)]
+pub use geometry::hull_mesh;
+pub use geometry::{hull_polygons, polygon_mesh, shield_radius};
 pub use health::{Health, apply_internal_damage, set_module_online};
 pub use spawn::spawn_ship;
 pub use systems::ShipSystems;

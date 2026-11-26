@@ -8,7 +8,7 @@
 //! entities for every visual part, so the interpolated transform of the ship
 //! moves them all. The mesh builders live in [`geometry`].
 
-use alpha_content::defs::{ModuleKind, MountSize, ShipDef, WeaponClass};
+use alpha_content::defs::{ModuleDef, ModuleKind, MountDef, MountSize, ShipDef, WeaponClass};
 use alpha_content::registry::ShipBuild;
 use bevy::color::Mix;
 use bevy::prelude::*;
@@ -114,20 +114,78 @@ pub struct ModuleLook {
 /// `hull`, from the plates fitted to `build`.
 #[must_use]
 pub fn plating_tiers(hull: &ShipDef, build: &ShipBuild) -> Vec<u8> {
+    tiers_of(
+        hull,
+        build
+            .fitted
+            .iter()
+            .map(|fitted| (&fitted.mount, &fitted.module)),
+    )
+}
+
+/// The same from any list of fitted `(mount, module)` pairs.
+#[must_use]
+pub fn tiers_of<'a>(
+    hull: &ShipDef,
+    fitted: impl Iterator<Item = (&'a MountDef, &'a ModuleDef)> + Clone,
+) -> Vec<u8> {
     hull.armor_regions
         .iter()
         .map(|region| {
-            build
-                .fitted
-                .iter()
-                .filter(|fitted| {
-                    fitted.module.armor_region(&fitted.mount) == Some(region.id.as_str())
-                })
-                .map(|fitted| plating_tier(fitted.module.size))
+            fitted
+                .clone()
+                .filter(|(mount, module)| module.armor_region(mount) == Some(region.id.as_str()))
+                .map(|(_, module)| plating_tier(module.size))
                 .max()
                 .unwrap_or(0)
         })
         .collect()
+}
+
+/// The shaded hull of a ship as static child entities (region fills, seams
+/// and trim), for screens that show a hull without a combat ship.
+pub fn spawn_static_hull(
+    parent: &mut ChildSpawnerCommands,
+    hull: &ShipDef,
+    faction: Color,
+    plating: &[u8],
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<ColorMaterial>,
+) {
+    let colors = hull_colors(faction);
+    let polygons = hull_polygons(hull);
+    let splits = split_edges(&polygons);
+    let seam_material = materials.add(ColorMaterial::from_color(Color::srgba(
+        0.01, 0.012, 0.016, 1.0,
+    )));
+    let fill_material = materials.add(ColorMaterial::from_color(Color::WHITE));
+    let trim_material = materials.add(ColorMaterial::from_color(colors.trim));
+    for (index, polygon) in polygons.iter().enumerate() {
+        let tier = f32::from(plating.get(index).copied().unwrap_or(0));
+        parent.spawn((
+            Name::new("hull region"),
+            Mesh2d(meshes.add(fill_mesh(polygon, colors.center, colors.edge))),
+            MeshMaterial2d(fill_material.clone()),
+            Pickable::IGNORE,
+        ));
+        parent.spawn((
+            Name::new("hull seams"),
+            Mesh2d(meshes.add(strip_mesh(&splits[index].seams, SEAM_WIDTH))),
+            MeshMaterial2d(seam_material.clone()),
+            Transform::from_xyz(0.0, 0.0, 0.01),
+            Pickable::IGNORE,
+        ));
+        parent.spawn((
+            Name::new("hull trim"),
+            Mesh2d(meshes.add(strip_mesh(
+                &splits[index].outer,
+                TRIM_WIDTH * (0.6 + 0.3 * tier),
+            ))),
+            MeshMaterial2d(trim_material.clone()),
+            Transform::from_xyz(0.0, 0.0, 0.03),
+            Pickable::IGNORE,
+        ));
+    }
 }
 
 /// The visuals of the modules of a ship. Armour plating is not drawn: the

@@ -4,4 +4,5 @@
 //! a world-space display rather than a UI-over-combat layer.
 
 pub mod hud;
+pub mod kit;
 pub mod menu;

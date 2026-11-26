@@ -24,7 +24,7 @@ use super::refit::{FleetRefit, RefitShip, loadout_module};
 
 use crate::content::GameContent;
 use crate::render::glyphs::{self, glyph_color, glyph_of, slot_color};
-use crate::ship::{hull_mesh, polygon_mesh};
+use crate::ship::polygon_mesh;
 use crate::state::AppState;
 
 mod camera;
@@ -43,8 +43,10 @@ const MIN_SCALE: f32 = 0.025;
 const MAX_SCALE: f32 = 2.0;
 const PAN_LIMIT: f32 = 1800.0;
 const GRID_STEP: f32 = 20.0;
-/// Minor grid lines closer than this on screen are not drawn.
-const MIN_MINOR_LINE_PIXELS: f32 = 8.0;
+/// On-screen spacing in pixels at which grid lines are gone and fully visible:
+/// minor lines (every step) and major lines (every fifth).
+const MINOR_FADE: (f32, f32) = (16.0, 28.0);
+const MAJOR_FADE: (f32, f32) = (24.0, 40.0);
 
 pub(super) struct HangarScenePlugin;
 
@@ -301,13 +303,29 @@ fn spawn_ship_display(
                 Visibility::default(),
             ))
             .with_children(|display| {
-                display.spawn((
-                    Name::new("hull"),
-                    Mesh2d(meshes.add(hull_mesh(hull))),
-                    MeshMaterial2d(materials.add(rgb(color, 0.34))),
-                    Transform::from_xyz(0.0, 0.0, 1.0),
-                    Pickable::IGNORE,
-                ));
+                let fitted = hull.mounts.iter().filter_map(|mount| {
+                    let module =
+                        loadout_module(&ship.spawn, &mount.id).and_then(|id| db.module(id))?;
+                    Some((mount, &module.def))
+                });
+                let plating = crate::render::hull_visuals::tiers_of(hull, fitted);
+                display
+                    .spawn((
+                        Name::new("hull"),
+                        Transform::from_xyz(0.0, 0.0, 1.0),
+                        Visibility::default(),
+                        Pickable::IGNORE,
+                    ))
+                    .with_children(|hull_parts| {
+                        crate::render::hull_visuals::spawn_static_hull(
+                            hull_parts,
+                            hull,
+                            rgb(color, 1.0),
+                            &plating,
+                            meshes,
+                            materials,
+                        );
+                    });
                 for (mount_index, mount) in hull.mounts.iter().enumerate() {
                     let module = loadout_module(&ship.spawn, &mount.id)
                         .and_then(|id| db.module(id))

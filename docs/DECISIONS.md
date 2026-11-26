@@ -738,8 +738,8 @@ kind, and fitted modules looked alike.
   (`alpha-sim::thrust`) finds the thrusters that give pure motion, so any
   position and angle works, couples turn the ship, and losing a thruster is
   compensated where physically possible.
-* The refit picker lists every module of the slot's kind and states why one
-  does not fit. Modules draw a glyph by category (weapon class, thruster,
+* The refit picker lists only what fits the slot; its header states what the
+  slot takes. Modules draw a glyph by category (weapon class, thruster,
   shield, reactor, battery, support); armour trim shows the plating size.
 
 **Consequences:** content files changed everywhere (no compatibility with the old

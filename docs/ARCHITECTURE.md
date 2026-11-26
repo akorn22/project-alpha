@@ -143,9 +143,12 @@ weapon spread/AI decisions in the deterministic simulation.
 
 ## Menus, refit and the selected scenario
 
-`ui/menu.rs` owns the title screen, scenario picker, mods list, settings stub and
-result screens. They are keyboard-driven text screens for now: up/down/W/S to
-select, Enter to confirm, Esc to back. `SelectedScenario` is the bridge between
+`ui/menu/` owns the title screen, scenario picker, mods list, settings and result
+screens, one file each. They are glass panels over the combat starfield
+(`render/backdrop.rs`), built from the shared UI kit (`ui/kit.rs`: tokens, panels,
+labels, buttons, cards, rows), which the hangar's widgets use too. Rows are
+picking targets: hover moves the `MenuCursor`, a click confirms (`MenuClick`), and
+the keyboard (up/down/W/S, Enter, Esc) works the same way. `SelectedScenario` is the bridge between
 the picker/result screens and `ship::arena::spawn_arena`; without it the arena falls
 back to the lowest-ID scenario.
 
@@ -274,7 +277,7 @@ MODDING.md).
 |---|---|
 | tune a ship/weapon | `assets/mods/base/*.ron` |
 | add a new stat to hulls | `alpha-content::defs`, `registry::ShipBuild`, validation, MODDING.md |
-| add a fitting constraint | `ContentDb::check_fit` (kind, size, weapon class), `BuildError`, validation, the picker's `fit_reason` |
+| add a fitting constraint | `ContentDb::check_fit` (kind, size, weapon class), `BuildError`, validation |
 | change how thrusters are used | `alpha-sim::thrust` (allocation), `alpha-sim::flight::ThrusterControl` (pilot channels) |
 | add a module glyph | `render::glyphs` (shared by the hangar and combat) |
 | damage a new system type | content `ModuleKind`, `ship::ModuleRuntime`, `combat::projectiles::step_bullets` |

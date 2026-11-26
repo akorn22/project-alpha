@@ -1,7 +1,6 @@
 use super::{
-    AutofirePriority, BuildError, ContentDb, DamageProfileDef, DamageType, ModuleDef, ModuleKind,
-    MountDef, MountKind, ProjectileKind, RefitShip, String, ToOwned, UtilityEffect, WeaponDef,
-    format,
+    AutofirePriority, ContentDb, DamageProfileDef, DamageType, ModuleDef, ModuleKind, MountDef,
+    MountKind, ProjectileKind, RefitShip, String, ToOwned, UtilityEffect, WeaponDef, format,
 };
 
 pub(crate) fn weapon_of<'a>(
@@ -393,28 +392,6 @@ pub(super) fn slot_summary(mount: &MountDef) -> String {
                 .as_deref()
                 .map_or_else(String::new, |region| format!(" for the {region}"))
         ),
-    }
-}
-
-/// Why a module does not fit a slot, in the picker's words.
-pub(super) fn fit_reason(error: &BuildError) -> String {
-    match error {
-        BuildError::TooBig {
-            mount_size,
-            module_size,
-            ..
-        } => format!("too big: a {module_size} module in a {mount_size} slot"),
-        BuildError::WrongWeaponClass {
-            mount_class,
-            weapon_class,
-            ..
-        } => format!("this slot takes {mount_class} weapons, not {weapon_class}"),
-        BuildError::WrongKind {
-            mount_kind,
-            module_kind,
-            ..
-        } => format!("a {module_kind} module does not go in a {mount_kind} slot"),
-        other => other.to_string(),
     }
 }
 

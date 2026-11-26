@@ -507,15 +507,6 @@ impl ShipStats {
 
 // --------------------------------------------------------------------------
 
-/// Every module that belongs in this kind of slot, fitting or not, so the
-/// picker can say why an entry is unavailable instead of hiding it.
-pub(super) fn slot_modules(db: &ContentDb, mount: &MountDef) -> Vec<ModuleId> {
-    db.modules()
-        .filter(|module| module.effect.mount_kind() == mount.kind)
-        .map(|module| module.id.clone())
-        .collect()
-}
-
 pub(super) fn visible_modules(
     db: &ContentDb,
     ship: &ShipId,

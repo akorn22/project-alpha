@@ -7,7 +7,7 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
 use super::{
-    GRID_STEP, HangarView, MIN_MINOR_LINE_PIXELS, SHIP_ROTATION, armour_color, rgb, socket_group,
+    GRID_STEP, HangarView, MAJOR_FADE, MINOR_FADE, SHIP_ROTATION, armour_color, rgb, socket_group,
 };
 use crate::content::GameContent;
 use crate::hangar::refit::{FleetRefit, RefitShip, loadout_module};
@@ -257,30 +257,58 @@ pub(super) fn draw_grid(view: &HangarView, window: Option<&Window>, gizmos: &mut
         + GRID_STEP;
     let low = view.center - half;
     let high = view.center + half;
-    // Zoomed far out, the minor lines would be a dense haze: major lines only.
-    let minor = GRID_STEP / view.scale >= MIN_MINOR_LINE_PIXELS;
+    // Zoomed out the lines would be a dense haze: each kind fades out as its
+    // on-screen spacing shrinks.
+    let minor = grid_alpha(GRID_STEP / view.scale, MINOR_FADE);
+    let major = grid_alpha(5.0 * GRID_STEP / view.scale, MAJOR_FADE);
     let range =
         |from: f32, to: f32| (from / GRID_STEP).floor() as i64..=(to / GRID_STEP).ceil() as i64;
     for index in range(low.x, high.x) {
-        let major = index.rem_euclid(5) == 0;
-        if major || minor {
+        let is_major = index.rem_euclid(5) == 0;
+        let color = grid_color(is_major, if is_major { major } else { minor });
+        if color.alpha() > 0.0 {
             let x = index as f32 * GRID_STEP;
-            gizmos.line_2d(Vec2::new(x, low.y), Vec2::new(x, high.y), grid_color(major));
+            gizmos.line_2d(Vec2::new(x, low.y), Vec2::new(x, high.y), color);
         }
     }
     for index in range(low.y, high.y) {
-        let major = index.rem_euclid(5) == 0;
-        if major || minor {
+        let is_major = index.rem_euclid(5) == 0;
+        let color = grid_color(is_major, if is_major { major } else { minor });
+        if color.alpha() > 0.0 {
             let y = index as f32 * GRID_STEP;
-            gizmos.line_2d(Vec2::new(low.x, y), Vec2::new(high.x, y), grid_color(major));
+            gizmos.line_2d(Vec2::new(low.x, y), Vec2::new(high.x, y), color);
         }
     }
 }
 
-pub(super) fn grid_color(major: bool) -> Color {
-    if major {
+/// How visible grid lines are, from 0 (gone) to 1, for their on-screen spacing:
+/// gone at or below `fade.0` pixels, fully visible at `fade.1` and above.
+pub(super) fn grid_alpha(spacing_px: f32, fade: (f32, f32)) -> f32 {
+    ((spacing_px - fade.0) / (fade.1 - fade.0)).clamp(0.0, 1.0)
+}
+
+pub(super) fn grid_color(major: bool, visibility: f32) -> Color {
+    let base = if major {
         Color::srgba(0.16, 0.28, 0.42, 0.28)
     } else {
         Color::srgba(0.12, 0.2, 0.3, 0.12)
+    };
+    base.with_alpha(base.alpha() * visibility)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hangar::scene::{MAJOR_FADE, MINOR_FADE};
+
+    #[test]
+    fn grid_lines_fade_out_as_the_zoom_shrinks_their_spacing() {
+        assert_eq!(grid_alpha(8.0, MINOR_FADE), 0.0);
+        assert_eq!(grid_alpha(16.0, MINOR_FADE), 0.0);
+        assert!((grid_alpha(22.0, MINOR_FADE) - 0.5).abs() < 1e-6);
+        assert_eq!(grid_alpha(40.0, MINOR_FADE), 1.0);
+        // Major lines hold on longer than minor ones.
+        assert!(grid_alpha(20.0, MAJOR_FADE) == 0.0 && grid_alpha(20.0, MINOR_FADE) > 0.0);
+        assert_eq!(grid_color(false, 0.0).alpha(), 0.0);
     }
 }
