@@ -1,0 +1,12 @@
+(
+    kind: "module",
+    id: "base.module.crew_quarters",
+    name: "Crew Quarters",
+    description: "Extra damage-control crew: the crew repairs disabled modules 50% faster.",
+    size: small,
+    tags: ["support"],
+    mass: 3.0,
+    health: 40.0,
+    grid_dependence: 0.0,
+    effect: (type: "utility", effect: (type: "crew_quarters", repair_mult: 1.5)),
+)

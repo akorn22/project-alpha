@@ -493,7 +493,7 @@ fn spawn_module_shape(
         ModuleKind::Reactor { .. } | ModuleKind::Battery { .. } => {
             (Vec2::new(extents.x * 0.32, extents.y * 0.32), Vec2::ZERO)
         }
-        ModuleKind::Utility => (Vec2::new(extents.x * 0.22, extents.y * 0.22), Vec2::ZERO),
+        ModuleKind::Utility { .. } => (Vec2::new(extents.x * 0.22, extents.y * 0.22), Vec2::ZERO),
     };
     parent.spawn((
         Sprite::from_color(bright, size),

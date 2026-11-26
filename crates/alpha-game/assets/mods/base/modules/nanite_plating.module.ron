@@ -1,0 +1,12 @@
+(
+    kind: "module",
+    id: "base.module.nanite_plating",
+    name: "Nanite Plating",
+    description: "Slowly closes armour damage on every region that is not stripped. A stripped region stays stripped.",
+    size: small,
+    tags: ["support"],
+    mass: 4.0,
+    health: 40.0,
+    grid_dependence: 0.2,
+    effect: (type: "utility", effect: (type: "nanite_plating", armour_per_s: 1.5)),
+)

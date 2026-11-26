@@ -220,7 +220,7 @@ pub(super) fn build_systems(build: &ShipBuild, player: bool) -> (FlightParams, S
             | ModuleKind::Shield { .. }
             | ModuleKind::Reactor { .. }
             | ModuleKind::Battery { .. }
-            | ModuleKind::Utility => {}
+            | ModuleKind::Utility { .. } => {}
         }
 
         modules.push(ModuleRuntime {

@@ -126,7 +126,9 @@ pub fn module_looks(modules: &[ModuleRuntime]) -> Vec<ModuleLook> {
                 ModuleKind::Battery { .. } => {
                     (ModuleKindLook::Equipment, Color::srgb(0.45, 0.9, 0.55))
                 }
-                ModuleKind::Utility => (ModuleKindLook::Equipment, Color::srgb(0.7, 0.72, 0.78)),
+                ModuleKind::Utility { .. } => {
+                    (ModuleKindLook::Equipment, Color::srgb(0.7, 0.72, 0.78))
+                }
                 ModuleKind::Armor { .. } => return None,
             };
             let beam = module.weapon.as_ref().is_some_and(|weapon| {

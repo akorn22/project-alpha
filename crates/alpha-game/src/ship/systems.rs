@@ -1,7 +1,7 @@
 //! The fitted module list: who takes internal damage, what the crew repairs and
 //! how a shield breach disrupts the grid.
 
-use alpha_content::defs::{AutofirePriority, ModuleKind};
+use alpha_content::defs::{AutofirePriority, ModuleKind, UtilityEffect};
 use bevy::prelude::*;
 
 use super::ModuleRuntime;
@@ -112,6 +112,48 @@ impl ShipSystems {
             .or_else(|| (0..self.modules.len()).find(damaged))
     }
 
+    /// The effects of the utility modules that are working right now:
+    /// operational and not disrupted.
+    pub fn active_utilities(&self) -> impl Iterator<Item = UtilityEffect> + '_ {
+        self.modules
+            .iter()
+            .filter(|module| module.operational && module.disrupted <= 0.0)
+            .filter_map(|module| match module.module.effect {
+                ModuleKind::Utility { effect } => Some(effect),
+                _ => None,
+            })
+    }
+
+    /// Product of all working crew quarters' repair multipliers.
+    pub fn repair_mult(&self) -> f32 {
+        self.active_utilities()
+            .map(|effect| match effect {
+                UtilityEffect::CrewQuarters { repair_mult } => repair_mult,
+                _ => 1.0,
+            })
+            .product()
+    }
+
+    /// Product of all working surge protectors' timeout multipliers.
+    pub fn breach_timeout_mult(&self) -> f32 {
+        self.active_utilities()
+            .map(|effect| match effect {
+                UtilityEffect::SurgeProtector { timeout_mult } => timeout_mult,
+                _ => 1.0,
+            })
+            .product()
+    }
+
+    /// Armour health per second the working nanite plating restores per region.
+    pub fn armour_regeneration(&self) -> f32 {
+        self.active_utilities()
+            .map(|effect| match effect {
+                UtilityEffect::NanitePlating { armour_per_s } => armour_per_s,
+                _ => 0.0,
+            })
+            .sum()
+    }
+
     /// Let the crew repair one module for `dt`. `rate` is the share of max
     /// health repaired per second. Returns the module that came back online,
     /// so the caller can restore its effects.
@@ -144,7 +186,7 @@ impl ShipSystems {
     /// most of them for longer. No health is lost, and a longer timeout already
     /// running is kept. Returns the modules whose timeout grew.
     pub fn disrupt_by_grid(&mut self, severity: f32, max_timeout: f32) -> Vec<usize> {
-        let max_timeout = max_timeout.max(0.0);
+        let max_timeout = max_timeout.max(0.0) * self.breach_timeout_mult();
         let mut affected = Vec::new();
         for (index, module) in self.modules.iter_mut().enumerate() {
             if !module.operational || module.grid_dependence <= 0.0 {

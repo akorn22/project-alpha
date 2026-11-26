@@ -43,7 +43,9 @@ pub(crate) fn module(name: &str, offset: Vec2, health: f32) -> ModuleRuntime {
             health,
             tags: Vec::new(),
             grid_dependence: None,
-            effect: ModuleKind::Utility,
+            effect: ModuleKind::Utility {
+                effect: alpha_content::defs::UtilityEffect::SurgeProtector { timeout_mult: 1.0 },
+            },
         },
         health,
         max_health: health,
@@ -617,4 +619,82 @@ fn damage_disables_a_module_and_hits_skip_it() {
     let shares = systems.spread_damage(Vec2::new(25.0, 0.0), 1.0, 40.0);
     assert_eq!(shares.len(), 1, "an offline module takes no more damage");
     assert_eq!(shares[0].0, 1);
+}
+
+fn utility(name: &str, effect: alpha_content::defs::UtilityEffect) -> ModuleRuntime {
+    let mut utility = module(name, Vec2::ZERO, 20.0);
+    utility.module.effect = ModuleKind::Utility { effect };
+    utility
+}
+
+#[test]
+fn working_utilities_scale_repair_and_breach_timeouts() {
+    use alpha_content::defs::UtilityEffect::{CrewQuarters, SurgeProtector};
+    let mut systems = ShipSystems {
+        modules: vec![
+            utility("crew", CrewQuarters { repair_mult: 1.5 }),
+            utility("surge", SurgeProtector { timeout_mult: 0.5 }),
+            module("beam", Vec2::new(10.0, 0.0), 20.0),
+        ],
+        ..ShipSystems::default()
+    };
+    systems.modules[2].grid_dependence = 1.0;
+    assert!((systems.repair_mult() - 1.5).abs() < 1e-6);
+    systems.disrupt_by_grid(1.0, 6.0);
+    assert!((systems.modules[2].disrupted - 3.0).abs() < 1e-5);
+
+    // An offline or disrupted utility does nothing.
+    systems.modules[0].operational = false;
+    systems.modules[1].disrupted = 1.0;
+    assert_eq!(systems.repair_mult(), 1.0);
+    assert_eq!(systems.breach_timeout_mult(), 1.0);
+}
+
+#[test]
+fn nanites_restore_armour_but_not_a_stripped_region() {
+    let mut health = Health(alpha_sim::damage::ShipHealth::new(
+        alpha_sim::damage::Structure::new(100.0),
+        vec![
+            alpha_sim::damage::ArmorRegion::new("a", unit_square(), 5.0, 50.0),
+            alpha_sim::damage::ArmorRegion::new("b", unit_square(), 5.0, 50.0),
+        ],
+    ));
+    health.armor[0].health = 10.0;
+    health.armor[1].health = 0.0;
+    health.armor[1].stripped = true;
+    health.regenerate_armour(5.0);
+    assert_eq!(health.armor[0].health, 15.0);
+    assert_eq!(health.armor[1].health, 0.0);
+    health.regenerate_armour(100.0);
+    assert_eq!(health.armor[0].health, 50.0, "capped at the maximum");
+}
+
+#[test]
+fn a_shield_booster_adds_and_loses_capacity_with_its_module() {
+    use alpha_content::defs::UtilityEffect::ShieldBooster;
+    let mut health = Health(alpha_sim::damage::ShipHealth::with_shield(
+        alpha_sim::damage::Structure::new(100.0),
+        Vec::new(),
+        Some(alpha_sim::shield::ShieldState::new(40.0, 5.0, 4.0)),
+    ));
+    let booster = utility(
+        "booster",
+        ShieldBooster {
+            capacity: 60.0,
+            regen: 3.0,
+        },
+    );
+    set_module_online(&mut health, None, &booster, true);
+    assert_eq!(health.shield.as_ref().unwrap().max, 100.0);
+    set_module_online(&mut health, None, &booster, false);
+    assert_eq!(health.shield.as_ref().unwrap().max, 40.0);
+}
+
+fn unit_square() -> Vec<Vec2> {
+    vec![
+        Vec2::new(-1.0, -1.0),
+        Vec2::new(1.0, -1.0),
+        Vec2::new(1.0, 1.0),
+        Vec2::new(-1.0, 1.0),
+    ]
 }

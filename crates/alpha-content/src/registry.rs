@@ -12,7 +12,7 @@
 use crate::defs::{
     ArmorRegionDef, CombatDef, Definition, DefinitionKey, FactionDef, GroupSettingDef, HandlingDef,
     ModManifest, ModuleDef, ModuleKind, MountDef, MountFitting, MountKind, MountSize, ScenarioDef,
-    ShipClass, ShipDef, ShipSpawn, WeaponDef,
+    ShipClass, ShipDef, ShipSpawn, UtilityEffect, WeaponDef,
 };
 use crate::id::{CombatId, FactionId, ModId, ModuleId, ScenarioId, ShipId, WeaponId};
 use std::collections::BTreeMap;
@@ -167,6 +167,8 @@ impl ContentDb {
             shield_regen: 0.0,
             shield_upkeep: 0.0,
             shield_regen_cost: 0.0,
+            shield_boost: 0.0,
+            shield_boost_regen: 0.0,
             shield_recharge_delay: 0.0,
             reactor_output: 0.0,
             battery_capacity: 0.0,
@@ -325,7 +327,13 @@ impl ContentDb {
             ModuleKind::Battery { capacity } => {
                 build.battery_capacity += capacity;
             }
-            ModuleKind::Engine { .. } | ModuleKind::Utility => {}
+            ModuleKind::Utility {
+                effect: UtilityEffect::ShieldBooster { capacity, regen },
+            } => {
+                build.shield_boost += capacity;
+                build.shield_boost_regen += regen;
+            }
+            ModuleKind::Engine { .. } | ModuleKind::Utility { .. } => {}
         }
 
         let is_point_defence = fitted_weapon
@@ -410,6 +418,10 @@ pub struct ShipBuild {
     pub shield_regen: f32,
     pub shield_upkeep: f32,
     pub shield_regen_cost: f32,
+    /// Capacity and regeneration added by shield boosters. They only count on
+    /// a ship that has a shield module.
+    pub shield_boost: f32,
+    pub shield_boost_regen: f32,
     /// Longest recharge delay of any fitted shield module.
     pub shield_recharge_delay: f32,
     pub reactor_output: f32,

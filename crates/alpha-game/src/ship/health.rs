@@ -1,7 +1,7 @@
 //! Hull, armour and shield damage, and the module bonuses that feed it.
 
 use alpha_content::ShipBuild;
-use alpha_content::defs::ModuleKind;
+use alpha_content::defs::{ModuleKind, UtilityEffect};
 use alpha_sim::damage::{ArmorRegion, ShipHealth, Structure};
 use alpha_sim::energy::EnergyState;
 use alpha_sim::shield::ShieldState;
@@ -43,9 +43,9 @@ impl Health {
             })
             .collect();
         let shield = (build.shield > 0.0).then(|| ShieldState {
-            current: build.shield,
-            max: build.shield,
-            regen: build.shield_regen,
+            current: build.shield + build.shield_boost,
+            max: build.shield + build.shield_boost,
+            regen: build.shield_regen + build.shield_boost_regen,
             recharge_delay: build.shield_recharge_delay,
             upkeep: build.shield_upkeep,
             regen_cost: build.shield_regen_cost,
@@ -90,7 +90,26 @@ impl Health {
                     }
                 }
             }
+            ModuleKind::Utility {
+                effect: UtilityEffect::ShieldBooster { capacity, regen },
+            } => {
+                if let Some(shield) = &mut self.shield {
+                    if online {
+                        shield.restore_module(*capacity, *regen, 0.0, 0.0);
+                    } else {
+                        shield.disable_module(*capacity, *regen, 0.0, 0.0);
+                    }
+                }
+            }
             _ => {}
+        }
+    }
+
+    /// Nanites close armour damage: every region that is not stripped gains
+    /// `amount` health, up to its maximum. Stripped regions stay stripped.
+    pub fn regenerate_armour(&mut self, amount: f32) {
+        for region in self.armor.iter_mut().filter(|region| !region.stripped) {
+            region.health = (region.health + amount).min(region.max_health);
         }
     }
 

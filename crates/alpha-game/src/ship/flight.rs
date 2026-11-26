@@ -523,9 +523,12 @@ pub(crate) fn tick_power(
             shield.tick(dt, grants.shields);
         }
         systems.update_disruption(dt);
-        if let Some(index) =
-            systems.repair(dt, rules.module_repair_rate, rules.module_online_fraction)
-        {
+        let nanites = systems.armour_regeneration();
+        if nanites > 0.0 {
+            health.regenerate_armour(nanites * dt);
+        }
+        let repair_rate = rules.module_repair_rate * systems.repair_mult();
+        if let Some(index) = systems.repair(dt, repair_rate, rules.module_online_fraction) {
             let module = systems.modules[index].clone();
             crate::ship::set_module_online(
                 &mut health,

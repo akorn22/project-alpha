@@ -609,7 +609,7 @@ impl ModuleDef {
                 }
             }
             ModuleKind::Shield { .. } => 0.2,
-            ModuleKind::Utility => 0.5,
+            ModuleKind::Utility { .. } => 0.5,
             ModuleKind::Armor { .. } | ModuleKind::Reactor { .. } | ModuleKind::Battery { .. } => {
                 0.0
             }
@@ -685,7 +685,45 @@ pub enum ModuleKind {
     Battery {
         capacity: f32,
     },
-    Utility,
+    /// A support system with its own effect, active while the module works.
+    Utility {
+        effect: UtilityEffect,
+    },
+}
+
+/// What a utility module does, picked with a `type` field inside the module's
+/// `effect`:
+///
+/// ```ron
+/// effect: ( type: "utility", effect: ( type: "crew_quarters", repair_mult: 1.5 ) )
+/// ```
+///
+/// Effects only count while the module is operational and not disrupted.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum UtilityEffect {
+    /// Multiplies the crew's module repair rate.
+    CrewQuarters { repair_mult: f32 },
+    /// Regenerates the health of armour regions that are not stripped, in
+    /// points per second per region. A stripped region stays stripped.
+    NanitePlating { armour_per_s: f32 },
+    /// Multiplies how long a shield breach disrupts grid-bound modules
+    /// (below 1 shortens it).
+    SurgeProtector { timeout_mult: f32 },
+    /// Adds shield capacity and regeneration to a ship that has a shield.
+    ShieldBooster { capacity: f32, regen: f32 },
+}
+
+impl UtilityEffect {
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            UtilityEffect::CrewQuarters { .. } => "crew quarters",
+            UtilityEffect::NanitePlating { .. } => "nanite plating",
+            UtilityEffect::SurgeProtector { .. } => "surge protector",
+            UtilityEffect::ShieldBooster { .. } => "shield booster",
+        }
+    }
 }
 
 fn default_shield_recharge_delay() -> f32 {
@@ -721,7 +759,7 @@ impl ModuleKind {
             ModuleKind::Engine { .. } => MountKind::Engine,
             ModuleKind::Reactor { .. } => MountKind::Reactor,
             ModuleKind::Battery { .. } => MountKind::Battery,
-            ModuleKind::Utility => MountKind::Utility,
+            ModuleKind::Utility { .. } => MountKind::Utility,
         }
     }
 

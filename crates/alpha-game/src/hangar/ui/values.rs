@@ -1,6 +1,7 @@
 use super::{
     AutofirePriority, ContentDb, DamageProfileDef, DamageType, EngineControl, ModuleDef,
-    ModuleKind, MountDef, ProjectileKind, RefitShip, String, ToOwned, WeaponDef, format,
+    ModuleKind, MountDef, ProjectileKind, RefitShip, String, ToOwned, UtilityEffect, WeaponDef,
+    format,
 };
 
 pub(crate) fn weapon_of<'a>(
@@ -380,7 +381,20 @@ pub(super) fn module_summary(db: &ContentDb, module: &ModuleDef) -> String {
         } => format!("+{capacity:.0} shield, {regen:.1}/s, {upkeep:.1}+{regen_cost:.1} energy/s"),
         ModuleKind::Reactor { power } => format!("{power:.0} power"),
         ModuleKind::Battery { capacity } => format!("{capacity:.0} battery"),
-        ModuleKind::Utility => "utility".to_owned(),
+        ModuleKind::Utility { effect } => match effect {
+            UtilityEffect::CrewQuarters { repair_mult } => {
+                format!("repairs x{repair_mult:.2} faster")
+            }
+            UtilityEffect::NanitePlating { armour_per_s } => {
+                format!("{armour_per_s:.1}/s armour regeneration")
+            }
+            UtilityEffect::SurgeProtector { timeout_mult } => {
+                format!("breach timeouts x{timeout_mult:.2}")
+            }
+            UtilityEffect::ShieldBooster { capacity, regen } => {
+                format!("+{capacity:.0} shield, +{regen:.1}/s")
+            }
+        },
     }
 }
 

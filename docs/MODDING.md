@@ -423,7 +423,19 @@ and duplicates.
 | `shield` | `capacity`, `regen`, `upkeep`, `regen_cost`, `recharge_delay` | yes, a global shield pool with overload and manual disable |
 | `reactor` | `power` | yes, continuous energy output |
 | `battery` | `capacity` | yes, energy storage |
-| `utility` | — | parsed, reserved |
+| `utility` | `effect` (a tagged effect, see below) | yes, while the module works |
+
+**Utility effects.** `effect: (type: "utility", effect: (type: "<name>", …))`.
+They count only while the module is operational and not disrupted.
+
+| Effect | Fields | What it does |
+|---|---|---|
+| `crew_quarters` | `repair_mult` | Multiplies the crew's module repair rate. |
+| `nanite_plating` | `armour_per_s` | Regenerates every armour region that is not stripped; a stripped region stays stripped. |
+| `surge_protector` | `timeout_mult` | Multiplies shield-breach disruption times (below 1 shortens them). |
+| `shield_booster` | `capacity`, `regen` | Adds shield capacity and regeneration; needs a ship with a shield module. |
+
+Several modules of one kind multiply (or add, for `nanite_plating`).
 
 **Armour plating.** An armour mount names the region it covers with
 `armor_region`. A plating module without a `region` reinforces whichever region
@@ -590,8 +602,9 @@ Run `alpha-validate` before shipping. Warnings do not fail the command; errors d
 * **Single player, one directly flown ship.** Scenarios can add AI allies and
   the Tab tactical view issues fleet orders today. Per-ship/per-flight selection,
   formations and multiple player-flown ships are the next fleet milestone.
-* **Utility modules still have no gameplay effect.** Armour, shield, reactor and
-  battery effects are removed when their module dies.
+* **Utility effects are a first set** (damage control and shield support).
+  Fire-control and flight effects are still to come. Armour, shield, reactor,
+  battery and booster effects are removed when their module dies.
 * **The refit screen changes modules, not hulls.** Hull choice comes from the
   scenario. Named per-hull refit presets, the utility effect pass and the final
   balance pass are deferred (see `docs/DECISIONS.md`).

@@ -23,7 +23,7 @@
 
 use alpha_content::defs::{
     AutofirePriority, DamageProfileDef, DamageType, EngineControl, ModuleDef, ModuleKind, MountDef,
-    MountFitting, ProjectileKind, WeaponDef,
+    MountFitting, ProjectileKind, UtilityEffect, WeaponDef,
 };
 use alpha_content::id::ModuleId;
 use alpha_content::{ContentDb, ShipBuild};

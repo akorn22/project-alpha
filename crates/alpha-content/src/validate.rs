@@ -9,7 +9,8 @@
 //! the log points at a file a modder can open.
 
 use crate::defs::{
-    CombatDef, DefinitionKey, FactionDef, ModuleDef, ModuleKind, ScenarioDef, ShipDef, WeaponDef,
+    CombatDef, DefinitionKey, FactionDef, ModuleDef, ModuleKind, ScenarioDef, ShipDef,
+    UtilityEffect, WeaponDef,
 };
 use crate::error::ContentError;
 use crate::registry::{ContentDb, Sourced};
@@ -679,7 +680,35 @@ fn check_module(problems: &mut Vec<ContentError>, db: &ContentDb, module: &Sourc
                 ));
             }
         }
-        ModuleKind::Utility => {}
+        ModuleKind::Utility { effect } => {
+            let (field, value, ok) = match *effect {
+                UtilityEffect::CrewQuarters { repair_mult } => (
+                    "repair_mult",
+                    repair_mult,
+                    repair_mult.is_finite() && repair_mult > 0.0,
+                ),
+                UtilityEffect::NanitePlating { armour_per_s } => {
+                    ("armour_per_s", armour_per_s, non_negative(armour_per_s))
+                }
+                UtilityEffect::SurgeProtector { timeout_mult } => (
+                    "timeout_mult",
+                    timeout_mult,
+                    timeout_mult.is_finite() && timeout_mult > 0.0,
+                ),
+                UtilityEffect::ShieldBooster { capacity, regen } => (
+                    "capacity and regen",
+                    capacity.min(regen),
+                    non_negative(capacity) && non_negative(regen),
+                ),
+            };
+            if !ok {
+                problems.push(invalid(
+                    module,
+                    key.clone(),
+                    format!("{} {field} is out of range, got {value}", effect.label()),
+                ));
+            }
+        }
     }
     if let Some(problem) = prefix_problem(module, key, module.id.as_str()) {
         problems.push(problem);

@@ -84,6 +84,10 @@
         (id: "battery_starboard", offset: (-20.0, -15.0), size: small, kind: battery, accepts: ["battery"]),
         (id: "shield_fore", offset: (20.0, 0.0), size: small, kind: shield, accepts: ["shield"]),
         (id: "shield_aft", offset: (-30.0, 0.0), size: small, kind: shield, accepts: ["shield"]),
+        // Support systems, empty by default.
+        (id: "support_port", offset: (-5.0, 22.0), size: small, kind: utility, accepts: ["support"]),
+        (id: "support_starboard", offset: (-5.0, -22.0), size: small, kind: utility, accepts: ["support"]),
+        (id: "support_aft", offset: (-50.0, 0.0), size: small, kind: utility, accepts: ["support"]),
         (id: "plating_core", offset: (-50.0, 0.0), size: medium, kind: armor, armor_region: "core"),
         (id: "plating_bow", offset: (75.0, 0.0), size: medium, kind: armor, armor_region: "bow"),
         (id: "plating_fore", offset: (40.0, 0.0), size: medium, kind: armor, armor_region: "fore"),
