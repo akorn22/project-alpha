@@ -11,6 +11,7 @@
 use alpha_content::defs::{ModuleKind, MountSize, ShipDef};
 use alpha_sim::damage::polygon_contains;
 use alpha_sim::rng::Rng;
+use alpha_sim::shield::ShieldStatus;
 use bevy::asset::RenderAssetUsages;
 use bevy::color::Mix;
 use bevy::mesh::{Indices, PrimitiveTopology};
@@ -30,6 +31,8 @@ impl Plugin for HullVisualsPlugin {
             (
                 update_region_visuals,
                 update_module_visuals,
+                update_engine_plumes,
+                update_shield_bubbles,
                 rotate_barrels,
                 damage_smoke,
             )
@@ -277,23 +280,103 @@ fn unit_barrel() -> Mesh {
     )
 }
 
-/// A unit nozzle: `x` from -1 to 0, wide at the mouth (`x = 0`).
+/// A unit nozzle: `x` from -1 to 0, narrow at the front and flared at the
+/// exit (`x = -1`).
 fn unit_nozzle() -> Mesh {
     mesh_from(
         vec![
-            [-1.0, -0.3, 0.0],
-            [0.0, -0.5, 0.0],
-            [0.0, 0.5, 0.0],
-            [-1.0, 0.3, 0.0],
+            [-1.0, -0.5, 0.0],
+            [0.0, -0.3, 0.0],
+            [0.0, 0.3, 0.0],
+            [-1.0, 0.5, 0.0],
         ],
         None,
         vec![0, 1, 2, 0, 2, 3],
     )
 }
 
+/// A unit exhaust plume: `x` from 0 at the nozzle to 1 at the tip, tapering,
+/// opaque white at the nozzle and fading to nothing at the tip.
+fn unit_plume() -> Mesh {
+    mesh_from(
+        vec![
+            [0.0, -0.5, 0.0],
+            [1.0, -0.12, 0.0],
+            [1.0, 0.12, 0.0],
+            [0.0, 0.5, 0.0],
+        ],
+        Some(vec![
+            [1.0, 1.0, 1.0, 1.0],
+            [1.0, 1.0, 1.0, 0.0],
+            [1.0, 1.0, 1.0, 0.0],
+            [1.0, 1.0, 1.0, 1.0],
+        ]),
+        vec![0, 1, 2, 0, 2, 3],
+    )
+}
+
+/// A unit shield bubble: clear in the middle, a faint haze towards the edge
+/// and a bright thin rim, all in vertex alpha.
+fn unit_bubble() -> Mesh {
+    let sides = 48_u32;
+    // (radius, alpha), from the middle outwards.
+    let rings = [(0.0_f32, 0.0_f32), (0.78, 0.06), (0.94, 0.9), (1.0, 0.0)];
+    let mut positions = Vec::new();
+    let mut colors = Vec::new();
+    let mut indices = Vec::new();
+    for (ring, (radius, alpha)) in rings.iter().enumerate() {
+        let count = if ring == 0 { 1 } else { sides };
+        for corner in 0..count {
+            #[allow(clippy::cast_precision_loss)]
+            let angle = corner as f32 / sides as f32 * std::f32::consts::TAU;
+            positions.push([angle.cos() * radius, angle.sin() * radius, 0.0]);
+            colors.push([1.0, 1.0, 1.0, *alpha]);
+        }
+    }
+    for corner in 0..sides {
+        let next = (corner + 1) % sides;
+        indices.extend([0, 1 + corner, 1 + next]);
+    }
+    for ring in 1..rings.len() - 1 {
+        let inner = 1 + u32::try_from(ring - 1).unwrap_or(0) * sides;
+        let outer = inner + sides;
+        for corner in 0..sides {
+            let next = (corner + 1) % sides;
+            indices.extend([
+                inner + corner,
+                outer + corner,
+                outer + next,
+                inner + corner,
+                outer + next,
+                inner + next,
+            ]);
+        }
+    }
+    mesh_from(positions, Some(colors), indices)
+}
+
 // --------------------------------------------------------------------------
 // Components
 // --------------------------------------------------------------------------
+
+/// The exhaust of one engine, along the nozzle's exit direction. Its length
+/// follows the thrust.
+#[derive(Component, Debug)]
+struct EnginePlume {
+    /// Index of the engine module in `ShipSystems`.
+    index: usize,
+    length: f32,
+    width: f32,
+    /// The inner, white-hot layer: shorter and narrower.
+    core: bool,
+}
+
+/// The shield around a ship.
+#[derive(Component, Debug)]
+struct ShieldBubble {
+    material: Handle<ColorMaterial>,
+    radius: f32,
+}
 
 /// What a module looks like.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -415,13 +498,14 @@ struct ModuleMaterials {
 // --------------------------------------------------------------------------
 
 /// Add the visual children and the [`HullStyle`] to a freshly spawned ship.
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 pub fn spawn_hull_visuals(
     ship: &mut EntityCommands,
     hull: &ShipDef,
     looks: &[ModuleLook],
     faction: Color,
     team: Team,
+    has_shield: bool,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<ColorMaterial>,
 ) {
@@ -451,6 +535,21 @@ pub fn spawn_hull_visuals(
     let disc = meshes.add(unit_disc());
     let barrel = meshes.add(unit_barrel());
     let nozzle = meshes.add(unit_nozzle());
+    let plume = meshes.add(unit_plume());
+    let plume_materials = PlumeMaterials {
+        glow: materials.add(ColorMaterial::from_color(
+            glow(team.bullet_color(), 2.2).with_alpha(0.85),
+        )),
+        core: materials.add(ColorMaterial::from_color(
+            glow(team.bullet_color().mix(&Color::WHITE, 0.7), 3.0).with_alpha(0.95),
+        )),
+    };
+    let bubble_radius = polygons
+        .iter()
+        .flatten()
+        .map(|point| point.length())
+        .fold(0.0_f32, f32::max)
+        * 1.12;
 
     let style_regions: Vec<RegionStyle> = polygons
         .iter()
@@ -564,6 +663,29 @@ pub fn spawn_hull_visuals(
                             last: ModuleLight::Online,
                         },
                     ));
+                    // The plume starts at the flared exit of the nozzle and
+                    // points away from the thrust.
+                    let exhaust = look.angle + std::f32::consts::PI;
+                    let exit = look.offset + Vec2::from_angle(exhaust) * look.radius * 1.8;
+                    for (core, material) in [
+                        (false, plume_materials.glow.clone()),
+                        (true, plume_materials.core.clone()),
+                    ] {
+                        parent.spawn((
+                            Name::new("engine plume"),
+                            Mesh2d(plume.clone()),
+                            MeshMaterial2d(material),
+                            Transform::from_xyz(exit.x, exit.y, if core { 0.09 } else { 0.08 })
+                                .with_rotation(Quat::from_rotation_z(exhaust))
+                                .with_scale(Vec3::ZERO),
+                            EnginePlume {
+                                index: look.index,
+                                length: look.radius * 3.8,
+                                width: look.radius * 1.7,
+                                core,
+                            },
+                        ));
+                    }
                 }
                 ModuleKindLook::Equipment => {
                     parent.spawn((
@@ -606,6 +728,28 @@ pub fn spawn_hull_visuals(
         online: module_materials.metal,
         offline: module_materials.metal_off,
     });
+    if has_shield {
+        let material = materials.add(ColorMaterial::from_color(
+            glow(style::SHIELD, 1.0).with_alpha(0.0),
+        ));
+        ship.with_children(|parent| {
+            parent.spawn((
+                Name::new("shield bubble"),
+                Mesh2d(meshes.add(unit_bubble())),
+                MeshMaterial2d(material.clone()),
+                Transform::from_xyz(0.0, 0.0, 0.5).with_scale(Vec3::ZERO),
+                ShieldBubble {
+                    material,
+                    radius: bubble_radius,
+                },
+            ));
+        });
+    }
+}
+
+struct PlumeMaterials {
+    glow: Handle<ColorMaterial>,
+    core: Handle<ColorMaterial>,
 }
 
 #[derive(Component, Debug)]
@@ -754,6 +898,94 @@ fn update_module_visuals(
                 ModuleLight::Disrupted(true) => light.blink.clone(),
                 ModuleLight::Disrupted(false) | ModuleLight::Offline => light.off.clone(),
             };
+        }
+    }
+}
+
+/// The plumes follow the thrust the engines are producing.
+fn update_engine_plumes(
+    time: Res<Time<Real>>,
+    ships: Query<(&ShipBody, &ShipSystems)>,
+    mut plumes: Query<(&EnginePlume, &mut Transform, &ChildOf)>,
+) {
+    let seconds = time.elapsed_secs();
+    for (plume, mut transform, parent) in &mut plumes {
+        let Ok((body, systems)) = ships.get(parent.parent()) else {
+            continue;
+        };
+        let amount = systems
+            .modules
+            .get(plume.index)
+            .filter(|module| module.operational)
+            .and_then(|module| module.thruster)
+            .and_then(|index| body.params.thrusters.get(index))
+            .filter(|thruster| thruster.enabled)
+            .map_or(0.0, |thruster| {
+                let mut amount = thruster.control.amount(body.control);
+                if body.control.boost && thruster.control.fires_on_boost() {
+                    amount *= body.params.boost_multiplier;
+                }
+                amount.clamp(0.0, 1.5)
+            });
+        if amount <= 0.02 {
+            transform.scale = Vec3::ZERO;
+            continue;
+        }
+        #[allow(clippy::cast_precision_loss)]
+        let phase = plume.index as f32 * 2.1;
+        let flicker = 1.0
+            + 0.12 * (seconds * 43.0 + phase).sin()
+            + 0.06 * (seconds * 71.0 + phase * 1.7).sin();
+        let (length, width) = if plume.core { (0.6, 0.45) } else { (1.0, 1.0) };
+        transform.scale = Vec3::new(
+            plume.length * (0.3 + 0.9 * amount) * length * flicker,
+            plume.width * (0.65 + 0.35 * amount.min(1.0)) * width,
+            1.0,
+        );
+    }
+}
+
+/// The shield bubble: a faint haze with a bright rim, flaring where hits land,
+/// blinking amber while the shield is locked out.
+fn update_shield_bubbles(
+    time: Res<Time<Real>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+    ships: Query<&Health>,
+    mut bubbles: Query<(&ShieldBubble, &mut Transform, &ChildOf)>,
+) {
+    let seconds = time.elapsed_secs();
+    for (bubble, mut transform, parent) in &mut bubbles {
+        let shield = ships
+            .get(parent.parent())
+            .ok()
+            .and_then(|health| health.shield.as_ref())
+            .filter(|shield| shield.present());
+        let Some(shield) = shield else {
+            transform.scale = Vec3::ZERO;
+            continue;
+        };
+        let color = match shield.status {
+            ShieldStatus::Up => {
+                let flash = (1.0 - shield.since_last_damage / 0.45)
+                    .clamp(0.0, 1.0)
+                    .powi(2);
+                let base = 0.3 + 0.35 * shield.fraction();
+                glow(style::SHIELD, 1.0 + 2.2 * flash)
+                    .with_alpha((base * 0.6 + 0.4 * flash).clamp(0.0, 1.0))
+            }
+            ShieldStatus::ChargingUp => {
+                glow(style::SHIELD, 1.4).with_alpha(0.3 + 0.2 * (seconds * 20.0).sin())
+            }
+            ShieldStatus::ManuallyDisabled => glow(style::SHIELD, 1.0).with_alpha(0.04),
+            ShieldStatus::Overloaded => {
+                let remaining = (shield.lockout_remaining / shield.overload_base.max(0.1)).min(1.0);
+                glow(style::WARNING, 1.6)
+                    .with_alpha(0.04 + 0.16 * (seconds * 17.0).sin().max(0.0) * remaining)
+            }
+        };
+        transform.scale = Vec3::splat(bubble.radius);
+        if let Some(mut material) = materials.get_mut(&bubble.material) {
+            material.color = color;
         }
     }
 }

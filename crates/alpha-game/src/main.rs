@@ -33,6 +33,7 @@ mod hangar;
 mod hud;
 mod hull_visuals;
 mod menu;
+mod projectile_fx;
 mod ship;
 mod state;
 mod style;
@@ -77,10 +78,13 @@ fn main() -> AppExit {
         hud::HudPlugin,
         menu::MenuPlugin,
         visuals::VisualsPlugin,
-        fx::FxPlugin,
-        hull_visuals::HullVisualsPlugin,
         state::StatePlugin,
         ui_scale::UiScalePlugin,
+    ))
+    .add_plugins((
+        fx::FxPlugin,
+        hull_visuals::HullVisualsPlugin,
+        projectile_fx::ProjectileFxPlugin,
     ));
 
     #[cfg(feature = "dev-bridge")]

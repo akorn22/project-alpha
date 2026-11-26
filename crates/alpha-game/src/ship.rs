@@ -928,6 +928,7 @@ fn ai_params_for_build(build: &ShipBuild) -> AiParams {
 /// Returns `None` (and logs) if the content cannot be resolved; the rest of the
 /// scenario still spawns, which is friendlier while iterating on data.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_lines)]
 pub fn spawn_ship(
     commands: &mut Commands,
     db: &ContentDb,
@@ -994,6 +995,7 @@ pub fn spawn_ship(
     );
 
     let looks = crate::hull_visuals::module_looks(&systems.modules);
+    let has_shield = health.shield.as_ref().is_some_and(ShieldState::present);
     let mut entity = commands.spawn((
         Name::new(build.name.clone()),
         ShipBody {
@@ -1024,6 +1026,7 @@ pub fn spawn_ship(
         &looks,
         tint,
         team,
+        has_shield,
         meshes,
         materials,
     );

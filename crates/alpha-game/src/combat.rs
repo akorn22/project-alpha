@@ -47,10 +47,6 @@ impl Plugin for CombatPlugin {
             .add_systems(
                 RunFixedMainLoop,
                 interpolate_bullets.in_set(RunFixedMainLoopSystems::AfterFixedMainLoop),
-            )
-            .add_systems(
-                Update,
-                update_beam_flashes.run_if(in_state(AppState::Combat)),
             );
     }
 }
@@ -99,11 +95,6 @@ struct Hitscan {
     damage_type: DamageType,
     projectile: ProjectileSpec,
     order: u64,
-}
-
-#[derive(Component, Debug)]
-struct BeamFlash {
-    ttl: f32,
 }
 
 #[derive(Message, Debug, Clone)]
@@ -358,6 +349,7 @@ fn fire_weapons(
     mut rng: ResMut<SimRng>,
     mut ids: ResMut<ProjectileIds>,
     rules: Option<Res<CombatRules>>,
+    mut fx: MessageWriter<FxEvent>,
     mut ships: Query<(
         Entity,
         &mut ShipBody,
@@ -497,6 +489,12 @@ fn fire_weapons(
                 energy.as_deref_mut().map(|energy| &mut energy.0),
             ) {
                 shots += 1;
+                fx.write(FxEvent::Muzzle {
+                    position: muzzle,
+                    direction: Vec2::from_angle(fire_angle),
+                    team: *team,
+                    heavy: shot.damage >= 40.0,
+                });
                 if shot.projectile.is_hitscan() {
                     let direction = shot.velocity.normalize_or_zero();
                     if direction.length_squared() <= f32::EPSILON {
@@ -574,6 +572,7 @@ fn fire_weapons(
 fn resolve_hitscans(
     mut commands: Commands,
     mut impacts: MessageWriter<ProjectileImpact>,
+    mut fx: MessageWriter<FxEvent>,
     rules: Option<Res<CombatRules>>,
     hitscans: Query<(Entity, &Hitscan)>,
     ships: ShipQuery,
@@ -651,29 +650,16 @@ fn resolve_hitscans(
                 penetration: hitscan.projectile.penetration,
             });
         }
-        spawn_beam_flash(&mut commands, hitscan.from, end);
+        fx.write(FxEvent::Beam {
+            from: hitscan.from,
+            to: end,
+            team: hitscan.team,
+            thick: hitscan.projectile.kind == ProjectileKind::Beam,
+            ion: hitscan.damage_type == DamageType::Ion,
+            hit: best_ship.is_some() || best_rocket.is_some(),
+        });
         commands.entity(entity).despawn();
     }
-}
-
-fn spawn_beam_flash(commands: &mut Commands, from: Vec2, to: Vec2) {
-    let delta = to - from;
-    let length = delta.length();
-    if length <= 0.1 {
-        return;
-    }
-    commands.spawn((
-        Name::new("beam flash"),
-        BeamFlash { ttl: 0.08 },
-        Sprite::from_color(Color::srgba(0.45, 0.95, 1.0, 0.8), Vec2::new(length, 1.5)),
-        Transform::from_xyz(
-            f32::midpoint(from.x, to.x),
-            f32::midpoint(from.y, to.y),
-            3.0,
-        )
-        .with_rotation(Quat::from_rotation_z(delta.to_angle())),
-        DespawnOnExit(AppState::Combat),
-    ));
 }
 
 /// Entity, position, velocity, team and whether it is destroyed.
@@ -761,6 +747,7 @@ fn step_bullets(
         Query<(Entity, &mut Bullet, &mut Transform)>,
     )>,
     mut impacts: MessageWriter<ProjectileImpact>,
+    mut fx: MessageWriter<FxEvent>,
     ships: ShipQuery,
 ) {
     let rules = rules
@@ -878,6 +865,10 @@ fn step_bullets(
         if let Some(blast_radius) = bullet.projectile.projectile.blast_radius
             && blast_radius > 0.0
         {
+            fx.write(FxEvent::Blast {
+                point,
+                radius: blast_radius,
+            });
             for (ship, body, _, health) in &ships {
                 if health.is_some_and(|health| health.is_destroyed()) {
                     continue;
@@ -1016,6 +1007,7 @@ fn apply_impacts(
         } else if !result.ignored {
             fx.write(FxEvent::Hit {
                 point: impact.point,
+                direction: impact.direction.normalize_or_zero(),
                 damage: impact.damage,
                 damage_type: impact.damage_type,
                 shield: result.shield_damage > 0.0,
@@ -1031,22 +1023,6 @@ fn apply_impacts(
             if player.is_some() {
                 next.set(AppState::Dead);
             }
-        }
-    }
-}
-
-fn update_beam_flashes(
-    mut commands: Commands,
-    time: Res<Time<Real>>,
-    mut flashes: Query<(Entity, &mut BeamFlash, &mut Sprite)>,
-) {
-    let dt = time.delta_secs();
-    for (entity, mut flash, mut sprite) in &mut flashes {
-        flash.ttl -= dt;
-        if flash.ttl <= 0.0 {
-            commands.entity(entity).despawn();
-        } else {
-            sprite.color = Color::srgba(0.45, 0.95, 1.0, (flash.ttl / 0.08) * 0.8);
         }
     }
 }
@@ -1340,6 +1316,7 @@ mod outcome_tests {
         app.add_plugins(MinimalPlugins)
             .init_resource::<SimRng>()
             .init_resource::<ProjectileIds>()
+            .add_message::<FxEvent>()
             .add_systems(Update, (crate::flight::tick_power, fire_weapons).chain());
 
         let spec = WeaponSpec {
@@ -1491,6 +1468,7 @@ mod outcome_tests {
             .init_resource::<SimRng>()
             .init_resource::<ProjectileIds>()
             .add_message::<ProjectileImpact>()
+            .add_message::<FxEvent>()
             .add_systems(
                 Update,
                 (
