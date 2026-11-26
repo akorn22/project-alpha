@@ -355,6 +355,7 @@ mod tests {
             linear_drag: 0.3,
             angular_drag: 0.5,
             boost_multiplier: 1.0,
+            bonus: crate::flight::FlightBonus::default(),
             thrusters: vec![
                 Thruster::new(Vec2::ZERO, Vec2::X, 200.0, ThrusterControl::Main),
                 Thruster::new(Vec2::ZERO, -Vec2::X, 160.0, ThrusterControl::Retro),

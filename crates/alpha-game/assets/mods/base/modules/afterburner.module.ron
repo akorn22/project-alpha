@@ -1,0 +1,12 @@
+(
+    kind: "module",
+    id: "base.module.afterburner",
+    name: "Afterburner Pack",
+    description: "Boost adds 0.6 more to the main drive multiplier. The extra thrust costs energy on engines that draw it.",
+    size: small,
+    tags: ["support"],
+    mass: 3.0,
+    health: 35.0,
+    grid_dependence: 0.3,
+    effect: (type: "utility", effect: (type: "afterburner", boost_bonus: 0.6)),
+)

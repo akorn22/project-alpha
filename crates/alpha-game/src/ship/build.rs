@@ -242,6 +242,7 @@ pub(super) fn build_systems(build: &ShipBuild, player: bool) -> (FlightParams, S
         linear_drag: build.handling.linear_drag,
         angular_drag: build.handling.angular_drag,
         boost_multiplier: build.handling.boost_multiplier,
+        bonus: alpha_sim::flight::FlightBonus::default(),
         thrusters,
     };
 

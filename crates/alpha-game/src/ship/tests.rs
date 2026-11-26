@@ -739,3 +739,36 @@ fn fire_control_modules_stack_and_need_to_be_working() {
     assert_eq!(systems.jamming(), None);
     assert_eq!(systems.fire_control().tracking, 1.0);
 }
+
+#[test]
+fn flight_modules_add_up_while_they_work() {
+    use alpha_content::defs::UtilityEffect::{Afterburner, GyroStabiliser, InertialDampers};
+    let mut systems = ShipSystems {
+        modules: vec![
+            utility("burner", Afterburner { boost_bonus: 0.5 }),
+            utility(
+                "dampers",
+                InertialDampers {
+                    angular_drag_add: 0.4,
+                },
+            ),
+            utility(
+                "gyro",
+                GyroStabiliser {
+                    hit_spin_mult: 0.5,
+                    turn_mult: 1.2,
+                },
+            ),
+        ],
+        ..ShipSystems::default()
+    };
+    let bonus = systems.flight_bonus();
+    assert_eq!(
+        (bonus.boost, bonus.angular_drag, bonus.turn_thrust),
+        (0.5, 0.4, 1.2)
+    );
+    assert_eq!(systems.hit_spin_mult(), 0.5);
+    systems.modules[2].operational = false;
+    assert_eq!(systems.hit_spin_mult(), 1.0);
+    assert_eq!(systems.flight_bonus().turn_thrust, 1.0);
+}

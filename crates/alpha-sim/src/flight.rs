@@ -82,6 +82,11 @@ impl ThrusterControl {
     }
 
     #[must_use]
+    pub fn is_turn(self) -> bool {
+        matches!(self, ThrusterControl::TurnLeft | ThrusterControl::TurnRight)
+    }
+
+    #[must_use]
     pub fn fires_on_boost(self) -> bool {
         matches!(self, ThrusterControl::Main)
     }
@@ -127,7 +132,7 @@ impl Thruster {
 pub fn thruster_energy_demand(params: &FlightParams, input: ControlInput, dt: f32) -> f32 {
     let input = input.clamped();
     let boost = if input.boost {
-        params.boost_multiplier.max(1.0)
+        params.boost_factor()
     } else {
         1.0
     };
@@ -158,7 +163,40 @@ pub struct FlightParams {
     pub linear_drag: f32,
     pub angular_drag: f32,
     pub boost_multiplier: f32,
+    /// Live additions from support modules, set by the game each tick.
+    pub bonus: FlightBonus,
     pub thrusters: Vec<Thruster>,
+}
+
+/// Flight changes from working support modules.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct FlightBonus {
+    /// Added to the boost multiplier.
+    pub boost: f32,
+    /// Added to the angular drag.
+    pub angular_drag: f32,
+    /// Multiplies the thrust of turn thrusters.
+    pub turn_thrust: f32,
+}
+
+impl Default for FlightBonus {
+    fn default() -> Self {
+        Self {
+            boost: 0.0,
+            angular_drag: 0.0,
+            turn_thrust: 1.0,
+        }
+    }
+}
+
+impl FlightParams {
+    fn boost_factor(&self) -> f32 {
+        (self.boost_multiplier + self.bonus.boost).max(1.0)
+    }
+
+    fn angular_drag_total(&self) -> f32 {
+        (self.angular_drag + self.bonus.angular_drag).max(0.0)
+    }
 }
 
 impl Default for FlightParams {
@@ -169,6 +207,7 @@ impl Default for FlightParams {
             linear_drag: 0.3,
             angular_drag: 0.5,
             boost_multiplier: 1.5,
+            bonus: FlightBonus::default(),
             thrusters: Vec::new(),
         }
     }
@@ -194,7 +233,7 @@ impl FlightParams {
                 }
             }
         }
-        let resistance = self.inertia * self.angular_drag;
+        let resistance = self.inertia * self.angular_drag_total();
         if resistance > f32::EPSILON {
             left.max(right) / resistance
         } else {
@@ -428,7 +467,7 @@ pub fn step_with_power(
     let rotation = Vec2::from_angle(state.heading);
     let power = power_factor.clamp(0.0, 1.0);
     let boost = if input.boost {
-        params.boost_multiplier.max(1.0)
+        params.boost_factor()
     } else {
         1.0
     };
@@ -446,6 +485,9 @@ pub fn step_with_power(
         if input.boost && thruster.control.fires_on_boost() {
             amount *= boost;
         }
+        if thruster.control.is_turn() {
+            amount *= params.bonus.turn_thrust;
+        }
 
         let direction = thruster.direction.rotate(rotation);
         let force_at_thruster = direction * thruster.thrust * amount * power;
@@ -461,7 +503,7 @@ pub fn step_with_power(
 
     let inverse_inertia = 1.0 / params.inertia.max(f32::EPSILON);
     state.angular_vel += torque * inverse_inertia * dt;
-    state.angular_vel /= 1.0 + params.angular_drag.max(0.0) * dt;
+    state.angular_vel /= 1.0 + params.angular_drag_total() * dt;
 
     state.heading = wrap_angle(state.heading + state.angular_vel * dt);
     state.pos += state.vel * dt;
@@ -489,6 +531,7 @@ mod tests {
             inertia: 990.0,
             linear_drag: 0.3,
             angular_drag: 0.5,
+            bonus: FlightBonus::default(),
             boost_multiplier: 1.55,
             thrusters: vec![
                 Thruster::new(
@@ -881,5 +924,57 @@ mod tests {
         state.vel = Vec2::X * 5.0;
         step(&mut state, ControlInput::default(), &params, 1.0);
         assert!(state.vel.x >= 0.0, "velocity flipped: {:?}", state.vel);
+    }
+
+    #[test]
+    fn flight_bonuses_boost_dampen_and_turn() {
+        let run = |bonus: FlightBonus, input: ControlInput| {
+            let mut params = heavy_params();
+            params.bonus = bonus;
+            let mut state = ShipState::default();
+            for _ in 0..120 {
+                step(&mut state, input, &params, 1.0 / 60.0);
+            }
+            state
+        };
+        let boost = ControlInput {
+            throttle: 1.0,
+            boost: true,
+            ..Default::default()
+        };
+        let plain = run(FlightBonus::default(), boost);
+        let burner = run(
+            FlightBonus {
+                boost: 1.0,
+                ..Default::default()
+            },
+            boost,
+        );
+        assert!(burner.vel.length() > plain.vel.length());
+
+        let turn = ControlInput {
+            turn: 1.0,
+            ..Default::default()
+        };
+        let plain = run(FlightBonus::default(), turn);
+        let damped = run(
+            FlightBonus {
+                angular_drag: 1.0,
+                ..Default::default()
+            },
+            turn,
+        );
+        assert!(
+            damped.angular_vel < plain.angular_vel,
+            "more drag, lower top turn rate"
+        );
+        let strong = run(
+            FlightBonus {
+                turn_thrust: 1.5,
+                ..Default::default()
+            },
+            turn,
+        );
+        assert!(strong.angular_vel > plain.angular_vel);
     }
 }

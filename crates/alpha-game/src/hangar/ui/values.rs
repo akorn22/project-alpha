@@ -405,6 +405,16 @@ pub(super) fn module_summary(db: &ContentDb, module: &ModuleDef) -> String {
                 "jams missiles within {radius:.0}: turn rate -{:.0}%",
                 turn_penalty * 100.0
             ),
+            UtilityEffect::GyroStabiliser {
+                hit_spin_mult,
+                turn_mult,
+            } => format!("hit spin x{hit_spin_mult:.2}, turn thrust x{turn_mult:.2}"),
+            UtilityEffect::Afterburner { boost_bonus } => {
+                format!("boost +{boost_bonus:.2}")
+            }
+            UtilityEffect::InertialDampers { angular_drag_add } => {
+                format!("angular drag +{angular_drag_add:.2}")
+            }
             UtilityEffect::ShieldBooster { capacity, regen } => {
                 format!("+{capacity:.0} shield, +{regen:.1}/s")
             }

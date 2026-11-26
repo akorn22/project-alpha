@@ -716,6 +716,22 @@ fn check_module(problems: &mut Vec<ContentError>, db: &ContentDb, module: &Sourc
                     radius.min(turn_penalty),
                     non_negative(radius) && (0.0..=1.0).contains(&turn_penalty),
                 ),
+                UtilityEffect::GyroStabiliser {
+                    hit_spin_mult,
+                    turn_mult,
+                } => (
+                    "hit_spin_mult and turn_mult",
+                    hit_spin_mult.min(turn_mult),
+                    non_negative(hit_spin_mult) && turn_mult.is_finite() && turn_mult > 0.0,
+                ),
+                UtilityEffect::Afterburner { boost_bonus } => {
+                    ("boost_bonus", boost_bonus, non_negative(boost_bonus))
+                }
+                UtilityEffect::InertialDampers { angular_drag_add } => (
+                    "angular_drag_add",
+                    angular_drag_add,
+                    non_negative(angular_drag_add),
+                ),
                 UtilityEffect::ShieldBooster { capacity, regen } => (
                     "capacity and regen",
                     capacity.min(regen),

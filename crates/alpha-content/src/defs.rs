@@ -723,6 +723,13 @@ pub enum UtilityEffect {
     /// Jams hostile guided missiles within `radius`: their steering turn rate
     /// is cut by `turn_penalty` (0 none, 1 blind).
     EcmSuite { radius: f32, turn_penalty: f32 },
+    /// Multiplies the spin enemy fire adds to the ship (below 1 steadies it)
+    /// and the thrust of its turn thrusters.
+    GyroStabiliser { hit_spin_mult: f32, turn_mult: f32 },
+    /// Adds to the boost multiplier of the main drive.
+    Afterburner { boost_bonus: f32 },
+    /// Adds to the angular drag, so the ship stops spinning sooner.
+    InertialDampers { angular_drag_add: f32 },
 }
 
 impl UtilityEffect {
@@ -736,6 +743,9 @@ impl UtilityEffect {
             UtilityEffect::TargetingComputer { .. } => "targeting computer",
             UtilityEffect::SensorArray { .. } => "sensor array",
             UtilityEffect::EcmSuite { .. } => "ecm suite",
+            UtilityEffect::GyroStabiliser { .. } => "gyro stabiliser",
+            UtilityEffect::Afterburner { .. } => "afterburner",
+            UtilityEffect::InertialDampers { .. } => "inertial dampers",
         }
     }
 }

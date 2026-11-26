@@ -348,7 +348,8 @@ pub(super) fn apply_impacts(
             &rules.damage,
         );
         if impact.impulse.length_squared() > f32::EPSILON {
-            let spin_cap = body.hit_spin_cap(rules.max_hit_spin, rules.max_hit_spin_share);
+            let spin_cap = body.hit_spin_cap(rules.max_hit_spin, rules.max_hit_spin_share)
+                * systems.hit_spin_mult();
             body.apply_impulse(
                 local_impact,
                 impact.impulse,

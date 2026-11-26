@@ -2,6 +2,7 @@
 //! how a shield breach disrupts the grid.
 
 use alpha_content::defs::{AutofirePriority, ModuleKind, UtilityEffect};
+use alpha_sim::flight::FlightBonus;
 use bevy::prelude::*;
 
 use super::ModuleRuntime;
@@ -181,6 +182,32 @@ impl ShipSystems {
             }
         }
         control
+    }
+
+    /// Flight changes from the working afterburners, dampers and gyros.
+    pub fn flight_bonus(&self) -> FlightBonus {
+        let mut bonus = FlightBonus::default();
+        for effect in self.active_utilities() {
+            match effect {
+                UtilityEffect::Afterburner { boost_bonus } => bonus.boost += boost_bonus,
+                UtilityEffect::InertialDampers { angular_drag_add } => {
+                    bonus.angular_drag += angular_drag_add;
+                }
+                UtilityEffect::GyroStabiliser { turn_mult, .. } => bonus.turn_thrust *= turn_mult,
+                _ => {}
+            }
+        }
+        bonus
+    }
+
+    /// Product of the working gyro stabilisers' hit-spin multipliers.
+    pub fn hit_spin_mult(&self) -> f32 {
+        self.active_utilities()
+            .map(|effect| match effect {
+                UtilityEffect::GyroStabiliser { hit_spin_mult, .. } => hit_spin_mult,
+                _ => 1.0,
+            })
+            .product()
     }
 
     /// Radius and turn-rate cut of the strongest working ECM suite, if any.

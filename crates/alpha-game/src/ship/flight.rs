@@ -568,6 +568,7 @@ pub(crate) fn step_ships(
             }
         }
 
+        body.params.bonus = systems.flight_bonus();
         let ShipBody {
             state,
             prev,
