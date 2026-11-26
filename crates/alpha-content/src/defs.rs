@@ -156,6 +156,7 @@ pub enum ShipClass {
     Corvette,
     Frigate,
     Cruiser,
+    Battleship,
 }
 
 impl ShipClass {
@@ -167,6 +168,7 @@ impl ShipClass {
             ShipClass::Corvette => "Corvette",
             ShipClass::Frigate => "Frigate",
             ShipClass::Cruiser => "Cruiser",
+            ShipClass::Battleship => "Battleship",
         }
     }
 }
