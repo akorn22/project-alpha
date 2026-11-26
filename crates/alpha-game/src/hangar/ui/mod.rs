@@ -45,6 +45,7 @@ mod drawer;
 mod fleet;
 mod groups;
 mod input;
+mod legend;
 mod stats;
 mod values;
 mod widgets;
@@ -57,6 +58,7 @@ use input::{
     apply_selection_action, on_hangar_click, on_hangar_out, on_hangar_over, update_buttons,
     update_socket_tooltip,
 };
+use legend::{spawn_legend, update_legend};
 use stats::{StatsKey, spawn_side_panel, sync_stats, update_panels};
 use widgets::{DIM, VALUE, button_background, button_outline, label, spawn_action};
 
@@ -81,6 +83,7 @@ impl Plugin for HangarUiPlugin {
                     update_panels,
                     sync_stats,
                     update_socket_tooltip,
+                    update_legend,
                 )
                     .chain()
                     .run_if(in_state(AppState::Hangar)),
@@ -163,6 +166,7 @@ impl RefitLayer {
 }
 
 #[derive(Resource, Default)]
+#[allow(clippy::struct_excessive_bools)]
 pub(super) struct HangarUi {
     pub(super) layer: RefitLayer,
     hovered_fleet: Option<usize>,
@@ -183,6 +187,8 @@ pub(super) struct HangarUi {
     stats_key: Option<StatsKey>,
     /// The drawer's full comparison table is expanded.
     details_open: bool,
+    /// The legend card is showing.
+    legend_open: bool,
     /// Last module clicked in the drawer and when, for double-click equip.
     last_option_click: Option<(ModuleId, f64)>,
 }
@@ -260,6 +266,7 @@ enum HangarAction {
     OpenGroups,
     CloseGroups,
     AutoGroups,
+    Legend,
 }
 
 #[derive(Component)]
@@ -319,6 +326,7 @@ fn setup_hangar(
     mut paused: ResMut<Paused>,
     mut virtual_time: ResMut<Time<Virtual>>,
     mut next: ResMut<NextState<AppState>>,
+    mut images: ResMut<Assets<Image>>,
 ) {
     paused.0 = false;
     virtual_time.unpause();
@@ -340,10 +348,23 @@ fn setup_hangar(
 
     refit.ensure_for(db, scenario);
     *ui = HangarUi::default();
-    spawn_hangar_ui(&mut commands, &refit);
+    // One small hull icon per ship of the fleet.
+    let icons: Vec<Handle<Image>> = refit
+        .ships
+        .iter()
+        .map(|ship| {
+            let icon = db.ship(&ship.spawn.ship).map(|hull| {
+                let faction = db.faction_color(ship.spawn.faction.as_ref());
+                let color = Color::srgb_u8(faction[0], faction[1], faction[2]);
+                crate::render::hull_icon::hull_icon(hull, color, 48)
+            });
+            images.add(icon.unwrap_or_default())
+        })
+        .collect();
+    spawn_hangar_ui(&mut commands, &refit, &icons);
 }
 
-fn spawn_hangar_ui(commands: &mut Commands, refit: &FleetRefit) {
+fn spawn_hangar_ui(commands: &mut Commands, refit: &FleetRefit, icons: &[Handle<Image>]) {
     commands
         .spawn((
             Name::new("hangar ui"),
@@ -369,9 +390,10 @@ fn spawn_hangar_ui(commands: &mut Commands, refit: &FleetRefit) {
             DespawnOnExit(AppState::Hangar),
         ))
         .with_children(|root| {
-            spawn_fleet_panel(root, refit);
+            spawn_fleet_panel(root, refit, icons);
             spawn_side_panel(root);
             spawn_action_bar(root);
+            spawn_legend(root, ACTION_BAR_HEIGHT + 28.0);
             root.spawn((
                 Node {
                     position_type: PositionType::Absolute,
@@ -455,6 +477,7 @@ fn spawn_action_bar(parent: &mut ChildSpawnerCommands) {
             });
             spawn_action(bar, "RESET SHIP", HangarAction::ResetShip, false);
             spawn_action(bar, "RESET ALL", HangarAction::ResetAll, false);
+            spawn_action(bar, "LEGEND", HangarAction::Legend, false);
             spawn_action(bar, "FIRE GROUPS", HangarAction::OpenGroups, false);
             spawn_action(bar, "FINISH", HangarAction::Finish, true);
         });
@@ -491,6 +514,9 @@ fn hangar_keys(
             next.set(AppState::ScenarioSelect);
         }
         return;
+    }
+    if keys.just_pressed(KeyCode::KeyI) {
+        ui.legend_open = !ui.legend_open;
     }
     if keys.just_pressed(KeyCode::KeyL)
         && ui.selection.is_none()

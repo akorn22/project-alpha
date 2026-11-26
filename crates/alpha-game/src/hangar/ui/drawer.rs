@@ -374,6 +374,14 @@ pub(super) fn spawn_module_option(
             ModuleOption { id: id.clone() },
         ))
         .with_children(|row| {
+            let class = module
+                .effect
+                .weapon()
+                .and_then(|weapon| db.weapon(weapon))
+                .map(|weapon| weapon.class);
+            if let Some(glyph) = crate::render::glyphs::glyph_of(module, class) {
+                crate::ui::kit::glyph_icon(row, glyph, 26.0);
+            }
             row.spawn((
                 Node {
                     flex_grow: 1.0,

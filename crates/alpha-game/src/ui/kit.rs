@@ -5,6 +5,8 @@
 use bevy::prelude::*;
 use bevy::text::FontSize;
 
+use crate::render::glyphs::{self, Glyph, glyph_color};
+
 // --------------------------------------------------------------------------
 // Tokens
 // --------------------------------------------------------------------------
@@ -85,6 +87,45 @@ pub fn divider() -> impl Bundle {
         BackgroundColor(Color::srgba(0.18, 0.3, 0.42, 0.7)),
         Pickable::IGNORE,
     )
+}
+
+/// A module glyph (see [`glyphs`]) drawn from rotated UI nodes, `size` px
+/// square, pointing right.
+pub fn glyph_icon(parent: &mut ChildSpawnerCommands, glyph: Glyph, size: f32) {
+    let color = glyph_color(glyph).to_srgba();
+    parent
+        .spawn((
+            Node {
+                width: px(size),
+                height: px(size),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            Pickable::IGNORE,
+        ))
+        .with_children(|icon| {
+            for part in glyphs::parts(glyph) {
+                let (width, height) = (part.size.x * size, part.size.y * size);
+                let shade = 0.3 + 0.65 * part.shade;
+                icon.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        width: px(width),
+                        height: px(height),
+                        left: px((0.5 + part.offset.x) * size - width * 0.5),
+                        top: px((0.5 - part.offset.y) * size - height * 0.5),
+                        ..default()
+                    },
+                    UiTransform::from_rotation(Rot2::radians(-part.rotation)),
+                    BackgroundColor(Color::srgb(
+                        color.red * shade,
+                        color.green * shade,
+                        color.blue * shade,
+                    )),
+                    Pickable::IGNORE,
+                ));
+            }
+        });
 }
 
 /// A small coloured tag, for example a difficulty.

@@ -1,11 +1,16 @@
 use super::widgets::{divider, label, panel, title};
 use super::{
     AlignItems, BackgroundColor, ChildSpawnerCommands, Color, FleetRefit, FleetRow, FleetRowText,
-    FlexDirection, GameContent, HangarUi, JustifyContent, Node, Outline, Query, Res, String, Text,
-    TextColor, ToOwned, UiRect, default, format, loadout_differs, percent, px,
+    FlexDirection, GameContent, Handle, HangarUi, Image, ImageNode, JustifyContent, Node, Outline,
+    Pickable, Query, Res, String, Text, TextColor, ToOwned, UiRect, default, format,
+    loadout_differs, percent, px,
 };
 
-pub(super) fn spawn_fleet_panel(parent: &mut ChildSpawnerCommands, refit: &FleetRefit) {
+pub(super) fn spawn_fleet_panel(
+    parent: &mut ChildSpawnerCommands,
+    refit: &FleetRefit,
+    icons: &[Handle<Image>],
+) {
     parent
         .spawn((
             Node {
@@ -23,21 +28,25 @@ pub(super) fn spawn_fleet_panel(parent: &mut ChildSpawnerCommands, refit: &Fleet
             panel.spawn(divider());
 
             for index in 0..refit.ships.len() {
-                spawn_fleet_row(panel, index);
+                spawn_fleet_row(panel, index, icons.get(index));
             }
         });
 }
 
-pub(super) fn spawn_fleet_row(parent: &mut ChildSpawnerCommands, index: usize) {
+pub(super) fn spawn_fleet_row(
+    parent: &mut ChildSpawnerCommands,
+    index: usize,
+    icon: Option<&Handle<Image>>,
+) {
     parent
         .spawn((
             Node {
                 width: percent(100.0),
-                min_height: px(50.0),
+                min_height: px(56.0),
                 padding: UiRect::axes(px(9.0), px(7.0)),
-                flex_direction: FlexDirection::Column,
-                justify_content: JustifyContent::Center,
-                row_gap: px(3.0),
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Center,
+                column_gap: px(10.0),
                 ..default()
             },
             BackgroundColor(Color::srgba(0.04, 0.07, 0.11, 0.7)),
@@ -45,35 +54,56 @@ pub(super) fn spawn_fleet_row(parent: &mut ChildSpawnerCommands, index: usize) {
             FleetRow { index },
         ))
         .with_children(|row| {
-            row.spawn((
-                label("", 14.0, Color::srgb(0.85, 0.91, 0.98)),
-                FleetRowText::Name(index),
-            ));
-            row.spawn(Node {
-                width: percent(100.0),
-                flex_direction: FlexDirection::Row,
-                align_items: AlignItems::Center,
-                column_gap: px(6.0),
-                ..default()
-            })
-            .with_children(|bottom| {
-                bottom.spawn((
-                    label("", 10.5, Color::srgb(0.55, 0.66, 0.76)),
-                    FleetRowText::Hull(index),
-                ));
-                bottom.spawn(Node {
-                    flex_grow: 1.0,
-                    ..default()
-                });
-                bottom.spawn((
+            if let Some(icon) = icon {
+                row.spawn((
                     Node {
-                        min_width: px(46.0),
-                        justify_content: JustifyContent::FlexEnd,
+                        width: px(44.0),
+                        height: px(44.0),
+                        flex_shrink: 0.0,
                         ..default()
                     },
-                    label("", 9.5, Color::srgb(0.95, 0.78, 0.42)),
-                    FleetRowText::Indicator(index),
+                    ImageNode::new(icon.clone()),
+                    Pickable::IGNORE,
                 ));
+            }
+            row.spawn(Node {
+                flex_grow: 1.0,
+                flex_direction: FlexDirection::Column,
+                justify_content: JustifyContent::Center,
+                row_gap: px(3.0),
+                ..default()
+            })
+            .with_children(|text| {
+                text.spawn((
+                    label("", 14.0, Color::srgb(0.85, 0.91, 0.98)),
+                    FleetRowText::Name(index),
+                ));
+                text.spawn(Node {
+                    width: percent(100.0),
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
+                    column_gap: px(6.0),
+                    ..default()
+                })
+                .with_children(|bottom| {
+                    bottom.spawn((
+                        label("", 10.5, Color::srgb(0.55, 0.66, 0.76)),
+                        FleetRowText::Hull(index),
+                    ));
+                    bottom.spawn(Node {
+                        flex_grow: 1.0,
+                        ..default()
+                    });
+                    bottom.spawn((
+                        Node {
+                            min_width: px(46.0),
+                            justify_content: JustifyContent::FlexEnd,
+                            ..default()
+                        },
+                        label("", 9.5, Color::srgb(0.95, 0.78, 0.42)),
+                        FleetRowText::Indicator(index),
+                    ));
+                });
             });
         });
 }

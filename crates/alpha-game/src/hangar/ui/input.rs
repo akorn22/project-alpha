@@ -1,4 +1,5 @@
 use super::drawer::DOUBLE_CLICK_SECONDS;
+use super::values::slot_summary;
 use super::values::{effective_group, module_summary};
 use super::widgets::{button_background, button_outline, capitalise};
 use super::{
@@ -61,6 +62,7 @@ pub(super) fn update_socket_tooltip(
             || format!("Empty  |  {} {}", mount.size.label(), mount.kind.label()),
             |module| format!("{}  |  {}", module.name, module_summary(db, module)),
         );
+    let detail = format!("{detail}\n{}", slot_summary(mount));
     for (kind, mut text) in &mut texts {
         let value = match kind {
             SocketTooltipText::Title => &title,
@@ -169,6 +171,7 @@ pub(super) fn on_hangar_click(
                 ui.groups_dirty = true;
             }
             HangarAction::CloseGroups => ui.groups_open = false,
+            HangarAction::Legend => ui.legend_open = !ui.legend_open,
             HangarAction::AutoGroups => {
                 if let Some(content) = content.as_deref() {
                     refit.auto_groups(content.db());
