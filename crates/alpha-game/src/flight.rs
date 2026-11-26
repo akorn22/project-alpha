@@ -231,7 +231,7 @@ fn apply_player_input(
     for (mut body, mut fire, systems) in &mut player {
         body.control = pilot.control;
         if assist.0 && !translating {
-            // Cancel drift, but never touch turn: mouse aiming stays manual.
+            // Cancel drift; a steered turn (mouse or keys) is never overridden.
             let correction = alpha_sim::flight::stabilize_linear(
                 &body.state,
                 &body.params,
@@ -239,6 +239,11 @@ fn apply_player_input(
             );
             body.control.throttle = correction.throttle;
             body.control.strafe = correction.strafe;
+        }
+        // Aiming, when the cursor asks for a turn, damps spin on its own; the
+        // assist takes over when the pilot is not steering.
+        if assist.0 && body.control.turn == 0.0 {
+            body.control.turn = alpha_sim::flight::stabilize_angular(&body.state, AIM_TURN_DAMPING);
         }
         fire.trigger = pilot.fire;
         fire.aim = pilot.cursor;

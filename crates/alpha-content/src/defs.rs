@@ -767,6 +767,10 @@ pub struct CombatDef {
     /// may cause.
     #[serde(default = "default_max_hit_spin")]
     pub max_hit_spin: f32,
+    /// Largest change in angular speed one hit or shot's recoil may cause, as
+    /// a share of the target's own turn rate (and never above `max_hit_spin`).
+    #[serde(default = "default_max_hit_spin_share")]
+    pub max_hit_spin_share: f32,
     /// Collision damage per unit of impulse above `collision_min_impulse`.
     #[serde(default = "default_collision_damage_scale")]
     pub collision_damage_scale: f32,
@@ -801,6 +805,9 @@ fn default_max_hit_delta_v() -> f32 {
 }
 fn default_max_hit_spin() -> f32 {
     2.0
+}
+fn default_max_hit_spin_share() -> f32 {
+    0.3
 }
 // Two Kestrels meeting head on start taking damage at about 40 u/s closing
 // speed and take about 0.5 per u/s above that; heavier ships hit harder.

@@ -174,6 +174,35 @@ impl Default for FlightParams {
     }
 }
 
+impl FlightParams {
+    /// Turn rate in rad/s the enabled turn thrusters hold against angular drag.
+    #[must_use]
+    pub fn turn_rate(&self) -> f32 {
+        let (mut left, mut right) = (0.0_f32, 0.0_f32);
+        for thruster in self.thrusters.iter().filter(|thruster| thruster.enabled) {
+            if matches!(
+                thruster.control,
+                ThrusterControl::TurnLeft | ThrusterControl::TurnRight
+            ) {
+                let torque = thruster
+                    .offset
+                    .perp_dot(thruster.direction * thruster.thrust);
+                if torque >= 0.0 {
+                    left += torque;
+                } else {
+                    right -= torque;
+                }
+            }
+        }
+        let resistance = self.inertia * self.angular_drag;
+        if resistance > f32::EPSILON {
+            left.max(right) / resistance
+        } else {
+            0.0
+        }
+    }
+}
+
 /// The part of a ship the flight model owns. Rendering interpolates between
 /// the previous and current value, so keep both.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -204,6 +233,12 @@ impl ShipState {
     }
 }
 
+/// Share of the available counter-torque the linear assist may use up with
+/// lopsided thrust, leaving the rest for aiming.
+pub const STABILIZE_TORQUE_SHARE: f32 = 0.5;
+/// Spin in rad/s below which the angular assist leaves the ship alone.
+const ANGULAR_DEADZONE: f32 = 0.02;
+
 /// Settings for the optional linear flight assist.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StabilizeConfig {
@@ -228,6 +263,12 @@ impl Default for StabilizeConfig {
 /// This deliberately ignores angular motion: the mouse/turn channel stays
 /// fully manual. It only fires main/retro/strafe channels; turn thrusters are
 /// not used, so aiming does not get overridden.
+///
+/// With thrusters knocked out, the surviving ones of a channel may no longer
+/// balance each other. The braking is then scaled down so the torque it adds
+/// stays within [`STABILIZE_TORQUE_SHARE`] of what the turn thrusters can
+/// counter; otherwise the assist would spin the ship faster than it can turn
+/// back.
 #[must_use]
 pub fn stabilize_linear(
     state: &ShipState,
@@ -247,17 +288,43 @@ pub fn stabilize_linear(
     let mut retro = Vec2::ZERO;
     let mut strafe_left = Vec2::ZERO;
     let mut strafe_right = Vec2::ZERO;
+    // Torque each channel adds at full input, and the torque the turn
+    // thrusters can add counter-clockwise and clockwise.
+    let mut main_torque = 0.0;
+    let mut retro_torque = 0.0;
+    let mut strafe_left_torque = 0.0;
+    let mut strafe_right_torque = 0.0;
+    let (mut authority_left, mut authority_right) = (0.0_f32, 0.0_f32);
     for thruster in &params.thrusters {
         if !thruster.enabled {
             continue;
         }
         let force = thruster.direction * thruster.thrust;
+        let torque = thruster.offset.perp_dot(force);
         match thruster.control {
-            ThrusterControl::Main => main += force,
-            ThrusterControl::Retro => retro += force,
-            ThrusterControl::StrafeLeft => strafe_left += force,
-            ThrusterControl::StrafeRight => strafe_right += force,
-            ThrusterControl::TurnLeft | ThrusterControl::TurnRight => {}
+            ThrusterControl::Main => {
+                main += force;
+                main_torque += torque;
+            }
+            ThrusterControl::Retro => {
+                retro += force;
+                retro_torque += torque;
+            }
+            ThrusterControl::StrafeLeft => {
+                strafe_left += force;
+                strafe_left_torque += torque;
+            }
+            ThrusterControl::StrafeRight => {
+                strafe_right += force;
+                strafe_right_torque += torque;
+            }
+            ThrusterControl::TurnLeft | ThrusterControl::TurnRight => {
+                if torque >= 0.0 {
+                    authority_left += torque;
+                } else {
+                    authority_right -= torque;
+                }
+            }
         }
     }
 
@@ -287,7 +354,41 @@ pub fn stabilize_linear(
         input.strafe = right_amount;
     }
 
+    let drive_torque = if input.throttle >= 0.0 {
+        input.throttle * main_torque
+    } else {
+        -input.throttle * retro_torque
+    } + if input.strafe <= 0.0 {
+        -input.strafe * strafe_left_torque
+    } else {
+        input.strafe * strafe_right_torque
+    };
+    // A counter-clockwise disturbance is cancelled by clockwise turn thrust.
+    let counter = if drive_torque > 0.0 {
+        authority_right
+    } else {
+        authority_left
+    };
+    let allowed = counter * STABILIZE_TORQUE_SHARE;
+    if drive_torque.abs() > allowed {
+        let scale = allowed / drive_torque.abs();
+        input.throttle *= scale;
+        input.strafe *= scale;
+    }
+
     input
+}
+
+/// Turn input that cancels the ship's rotation, for use when the pilot is not
+/// steering. Proportional to the spin with the given `damping`, like the
+/// damping term of [`aim_turn`].
+#[must_use]
+pub fn stabilize_angular(state: &ShipState, damping: f32) -> f32 {
+    if state.angular_vel.abs() < ANGULAR_DEADZONE {
+        0.0
+    } else {
+        (-state.angular_vel * damping).clamp(-1.0, 1.0)
+    }
 }
 
 /// Turn input that aims a ship at a world point.
@@ -682,6 +783,82 @@ mod tests {
             "rotation changed: {}",
             state.angular_vel
         );
+    }
+
+    fn net_torque(params: &FlightParams, input: ControlInput) -> f32 {
+        let mut state = ship(0.0);
+        let mut still = params.clone();
+        still.angular_drag = 0.0;
+        step(&mut state, input, &still, 1.0);
+        state.angular_vel * params.inertia
+    }
+
+    #[test]
+    fn the_stabilizer_does_not_spin_a_ship_with_lost_strafe_thrusters() {
+        // The left channel has thrusters at the middle and both ends, so it
+        // balances; losing one end leaves a lopsided push.
+        let mut params = heavy_params();
+        params.thrusters.push(Thruster::new(
+            Vec2::new(30.0, 19.0),
+            Vec2::Y,
+            450.0,
+            ThrusterControl::StrafeLeft,
+        ));
+        params.thrusters.push(Thruster::new(
+            Vec2::new(-30.0, 19.0),
+            Vec2::Y,
+            450.0,
+            ThrusterControl::StrafeLeft,
+        ));
+        params.thrusters.push(Thruster::new(
+            Vec2::new(30.0, -19.0),
+            -Vec2::Y,
+            450.0,
+            ThrusterControl::StrafeRight,
+        ));
+        let config = StabilizeConfig::default();
+        // Moving right (-Y), so the left strafe channel brakes.
+        let mut state = ship(0.0);
+        state.vel = Vec2::new(0.0, -80.0);
+
+        let balanced = stabilize_linear(&state, &params, &config);
+        assert!(balanced.strafe.abs() > 0.9, "full braking when balanced");
+
+        // Lose the rear one: the remaining left thrusters push one-sided.
+        let lost = params
+            .thrusters
+            .iter()
+            .position(|thruster| thruster.offset == Vec2::new(-30.0, 19.0))
+            .unwrap();
+        params.thrusters[lost].enabled = false;
+        let lopsided = stabilize_linear(&state, &params, &config);
+        assert!(lopsided.strafe.abs() < balanced.strafe.abs());
+        let torque = net_torque(&params, lopsided);
+        let turn_cw: f32 = params
+            .thrusters
+            .iter()
+            .filter(|thruster| thruster.control == ThrusterControl::TurnRight)
+            .map(|thruster| {
+                -thruster
+                    .offset
+                    .perp_dot(thruster.direction * thruster.thrust)
+            })
+            .sum();
+        assert!(
+            torque.abs() <= turn_cw * STABILIZE_TORQUE_SHARE + 1e-3,
+            "torque {torque} exceeds the turn authority {turn_cw}"
+        );
+    }
+
+    #[test]
+    fn angular_stabilizer_opposes_spin_and_ignores_slow_drift() {
+        let mut state = ship(0.0);
+        state.angular_vel = 0.8;
+        assert!(stabilize_angular(&state, 2.5) < 0.0);
+        state.angular_vel = -0.8;
+        assert!(stabilize_angular(&state, 2.5) > 0.0);
+        state.angular_vel = 0.01;
+        assert_eq!(stabilize_angular(&state, 2.5), 0.0);
     }
 
     #[test]

@@ -31,6 +31,9 @@ pub struct CombatRules {
     pub max_hit_delta_v: f32,
     /// Largest change in angular speed one hit or collision may cause, in rad/s.
     pub max_hit_spin: f32,
+    /// Largest change in angular speed one hit or recoil may cause, as a share
+    /// of the ship's own turn rate.
+    pub max_hit_spin_share: f32,
     /// Collision damage per unit of impulse above `collision_min_impulse`.
     pub collision_damage_scale: f32,
     /// Collision impulse below which ships only bump.
@@ -49,6 +52,7 @@ impl Default for CombatRules {
             impulse_gain: 1.0,
             max_hit_delta_v: 60.0,
             max_hit_spin: 2.0,
+            max_hit_spin_share: 0.3,
             collision_damage_scale: 0.013,
             collision_min_impulse: 1550.0,
             beam_pulse_interval: 0.1,
@@ -102,6 +106,7 @@ fn combat_rules(db: &ContentDb) -> CombatRules {
             impulse_gain: combat.impulse_gain,
             max_hit_delta_v: combat.max_hit_delta_v,
             max_hit_spin: combat.max_hit_spin,
+            max_hit_spin_share: combat.max_hit_spin_share,
             collision_damage_scale: combat.collision_damage_scale,
             collision_min_impulse: combat.collision_min_impulse,
             beam_pulse_interval: combat.beam_pulse_interval,

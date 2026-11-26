@@ -355,7 +355,7 @@ fn fire_weapons(
     rules: Option<Res<CombatRules>>,
     mut ships: Query<(
         Entity,
-        &ShipBody,
+        &mut ShipBody,
         &mut ShipSystems,
         &Team,
         &SelectedTarget,
@@ -366,7 +366,12 @@ fn fire_weapons(
     let beam_interval = rules.as_ref().map_or(0.1, |rules| {
         rules.beam_pulse_interval.max(alpha_sim::FIXED_DT)
     });
-    for (owner, body, mut systems, team, selected, mut request, mut energy) in &mut ships {
+    let rules = rules
+        .as_ref()
+        .map_or_else(CombatRules::default, |rules| **rules);
+    for (owner, mut body, mut systems, team, selected, mut request, mut energy) in &mut ships {
+        // Recoil of this tick's shots: hull-local mount and world impulse.
+        let mut recoil: Vec<(Vec2, Vec2)> = Vec::new();
         for module in &mut systems.modules {
             if !module.operational || module.disrupted > 0.0 {
                 if let Some(weapon) = &mut module.weapon {
@@ -508,6 +513,13 @@ fn fire_weapons(
                         DespawnOnExit(AppState::Combat),
                     ));
                 } else {
+                    recoil.push((
+                        mount.offset,
+                        -shot.velocity
+                            * shot.projectile.mass
+                            * rules.damage.profile(shot.damage_type).impulse
+                            * rules.impulse_gain,
+                    ));
                     let mut projectile = Projectile::from_shot(muzzle, &shot);
                     projectile.vel += body.state.vel;
                     commands.spawn((
@@ -543,6 +555,10 @@ fn fire_weapons(
             if shots > 0 {
                 debug!(?owner, weapon = %module.module.name, shots, "fired");
             }
+        }
+        let spin_cap = body.hit_spin_cap(rules.max_hit_spin, rules.max_hit_spin_share);
+        for (point, impulse) in recoil {
+            body.apply_impulse(point, impulse, rules.max_hit_delta_v, spin_cap);
         }
         request.trigger = false;
         request.alpha_strike = false;
@@ -939,11 +955,12 @@ fn apply_impacts(
             &rules.damage,
         );
         if impact.impulse.length_squared() > f32::EPSILON {
+            let spin_cap = body.hit_spin_cap(rules.max_hit_spin, rules.max_hit_spin_share);
             body.apply_impulse(
                 local_impact,
                 impact.impulse,
                 rules.max_hit_delta_v,
-                rules.max_hit_spin,
+                spin_cap,
             );
         }
 

@@ -111,6 +111,16 @@ impl ShipBody {
         self.hull.bound()
     }
 
+    /// Largest spin one hit or recoil may add: a share of this ship's own turn
+    /// rate, so a hit twists every hull in proportion to how well it can turn,
+    /// and never more than `ceiling`. Ships that cannot turn are measured
+    /// against a small reference rate instead of being immune.
+    #[must_use]
+    pub fn hit_spin_cap(&self, ceiling: f32, share: f32) -> f32 {
+        const MIN_REFERENCE_TURN_RATE: f32 = 0.5;
+        ceiling.min(share * self.params.turn_rate().max(MIN_REFERENCE_TURN_RATE))
+    }
+
     /// Apply a world-space impulse at a hull-local point. Uses the ship's mass
     /// and inertia, so off-centre hits spin as well as push. The change in
     /// speed is capped at `max_delta_v` and the change in angular speed at
@@ -1192,6 +1202,36 @@ pub(crate) mod tests {
         assert!((body.state.vel.length() - 60.0).abs() < 1e-3);
         assert!(body.state.vel.x > 0.0, "the shove keeps its direction");
         assert!((body.state.angular_vel + 2.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn hit_spin_is_a_share_of_the_ships_own_turn_rate() {
+        use alpha_sim::flight::{Thruster, ThrusterControl};
+        let mut params = FlightParams {
+            inertia: 100.0,
+            angular_drag: 0.5,
+            thrusters: vec![Thruster::new(
+                Vec2::new(0.0, 10.0),
+                Vec2::new(-1.0, 0.0),
+                50.0,
+                ThrusterControl::TurnLeft,
+            )],
+            ..Default::default()
+        };
+        // Torque 500 over inertia x drag 50: it holds 10 rad/s.
+        assert!((params.turn_rate() - 10.0).abs() < 1e-4);
+        let body = |params| ShipBody {
+            state: ShipState::default(),
+            prev: ShipState::default(),
+            params,
+            hull: crate::ship::tests::square_hull(10.0),
+            control: ControlInput::default(),
+        };
+        assert!((body(params.clone()).hit_spin_cap(100.0, 0.3) - 3.0).abs() < 1e-4);
+        assert!((body(params.clone()).hit_spin_cap(2.0, 0.3) - 2.0).abs() < 1e-4);
+        // Without working turn thrusters a hit still spins the ship a little.
+        params.thrusters[0].enabled = false;
+        assert!((body(params).hit_spin_cap(2.0, 0.3) - 0.15).abs() < 1e-4);
     }
 
     #[test]

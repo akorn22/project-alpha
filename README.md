@@ -63,7 +63,8 @@ FIRE GROUPS and FINISH.
 |---|---|
 | drag the background | pan the ship display |
 | mouse wheel | zoom the ship display |
-| hover mount socket | show the mount and what is fitted (empty mounts are dashed) |
+| `Home` | frame the selected ship again |
+| hover mount socket | show the mount and what is fitted (empty mounts are dashed); a weapon's firing arc and range show too |
 | click fleet row | select that ship |
 | click mount socket | open its component drawer |
 | click armour region (ARMOUR layer) | open the plating drawer for that region |
@@ -71,7 +72,7 @@ FIRE GROUPS and FINISH.
 | double-click, `Enter` or `EQUIP` | equip the chosen component |
 | `REMOVE` | empty the socket |
 | `ALL DETAILS` | show the full comparison table |
-| `FIRE GROUPS` | open the fire groups panel: click a weapon socket to move it to the next group (1-5), set each group's autofire and priority |
+| `FIRE GROUPS` | open the fire groups panel: click a weapon socket to move it to the next group (1-5), right-click for the previous, or select a group card and click weapons to add them to it; `AUTO` regroups by weapon type, arc and range; set each group's autofire and priority |
 | `Esc` | close the dialog or drawer, or return to scenario select |
 | `L` or `FINISH` | finish refit |
 
@@ -79,8 +80,9 @@ In the tactical view: **left-click** an enemy to focus it, **right-click** to
 set a rally point, `H` hold, `G` engage nearest, `Y` retreat, `Tab`/`Esc` close.
 
 `Z` toggles linear stabilization (default on): when you are not pressing a
-translation control, the thrusters cancel your drift. Rotation stays manual —
-mouse aiming and momentum-based turning are unaffected.
+translation control, the thrusters cancel your drift, and when you are not
+steering they also cancel spin. Mouse aiming and `Q/E` turning are never
+overridden.
 
 Ships collide violently: overlapping hulls are separated, bounce with
 restitution and take damage (plus damage to a nearby module) above a closing

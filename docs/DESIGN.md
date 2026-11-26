@@ -185,9 +185,11 @@ fleets *before* an overworld. The intended control scheme:
   turn override.
 * **Linear stabilization (`Z`, default on).** When no translation control is
   pressed, the ship's main/retro/strafe thrusters automatically cancel its
-  velocity. Rotation is never auto-corrected: mouse aim and angular momentum
-  stay manual. Disabling it restores pure drift; losing engines weakens the
-  assist like any other thruster.
+  velocity, and when you are not steering the turn thrusters cancel any spin.
+  A steered turn (mouse aim or `Q/E`) is never overridden. Disabling it
+  restores pure drift; losing engines weakens the assist like any other
+  thruster, and lopsided surviving thrusters brake less so they cannot add
+  more spin than the turn thrusters can counter.
 * **Primitive engine readout.** Each fitted thruster draws a small engine block
   and a plume, with exhaust particles scaled by the current thrust input. Idle
   engines stay dim; destroyed engines disappear.

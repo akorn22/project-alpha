@@ -306,9 +306,10 @@ Omitted fields keep the code defaults. The other fields, with their defaults:
 
 | Field | Default | Effect |
 |---|---|---|
-| `impulse_gain` | 1.0 | scales the shove projectiles give |
+| `impulse_gain` | 1.0 | scales the shove projectiles give, and the recoil the firing ship feels |
 | `max_hit_delta_v` | 60 | largest change in speed one hit may cause (u/s) |
-| `max_hit_spin` | 2.0 | largest change in angular speed one hit or ship collision may cause (rad/s) |
+| `max_hit_spin` | 2.0 | largest change in angular speed one hit, recoil or ship collision may cause (rad/s) |
+| `max_hit_spin_share` | 0.3 | largest change in angular speed one hit or recoil may cause, as a share of the ship's own turn rate; the lower of this and `max_hit_spin` applies |
 | `beam_pulse_interval` | 0.1 | seconds between beam damage pulses |
 | `shield_chargeup_time` | 0.5 | seconds from switching a shield on until it absorbs |
 | `shield_disruption_count` / `shield_disruption_time` | 2 / 3.0 | systems disrupted by a shield collapse, and for how long |

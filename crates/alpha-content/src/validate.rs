@@ -197,6 +197,7 @@ fn check_combat(problems: &mut Vec<ContentError>, combat: &Sourced<CombatDef>) {
         ("impulse_gain", combat.impulse_gain),
         ("max_hit_delta_v", combat.max_hit_delta_v),
         ("max_hit_spin", combat.max_hit_spin),
+        ("max_hit_spin_share", combat.max_hit_spin_share),
         ("collision_damage_scale", combat.collision_damage_scale),
         ("collision_min_impulse", combat.collision_min_impulse),
         ("shield_chargeup_time", combat.shield_chargeup_time),

@@ -8,6 +8,7 @@
     impulse_gain: 1.0,
     max_hit_delta_v: 60.0,
     max_hit_spin: 2.0,
+    max_hit_spin_share: 0.3,
     collision_damage_scale: 0.013,
     collision_min_impulse: 1550.0,
     beam_pulse_interval: 0.1,
