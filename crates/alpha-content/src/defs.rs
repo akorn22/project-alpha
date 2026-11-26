@@ -432,8 +432,23 @@ pub struct ProjectileDef {
     pub health: Option<f32>,
     #[serde(default)]
     pub anti_projectile: bool,
+    /// Armour penetration of a direct hit, as a multiplier on its damage when
+    /// it meets armour. Above 1 for armour-piercing slugs.
+    #[serde(default = "default_penetration")]
+    pub penetration: f32,
+    /// The same for the blast: fragments penetrate poorly but still tear
+    /// plating open.
+    #[serde(default = "default_blast_penetration")]
+    pub blast_penetration: f32,
     #[serde(default)]
     pub guidance: Option<GuidanceDef>,
+}
+
+fn default_penetration() -> f32 {
+    1.0
+}
+fn default_blast_penetration() -> f32 {
+    0.5
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

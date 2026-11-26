@@ -681,6 +681,8 @@ pub fn weapon_spec(def: &alpha_content::defs::WeaponDef) -> WeaponSpec {
             blast_radius: projectile.blast_radius,
             health: projectile.health,
             anti_projectile: projectile.anti_projectile,
+            penetration: projectile.penetration,
+            blast_penetration: projectile.blast_penetration,
             guidance: projectile.guidance.as_ref().map(|guidance| GuidanceSpec {
                 blind_fire: guidance
                     .blind_fire
@@ -1122,7 +1124,7 @@ pub(crate) mod tests {
             hits += 1;
             // The shot travels towards the centre of the hull.
             let result =
-                health.resolve_hit_along(point, -point, damage, DamageType::Kinetic, &rules);
+                health.resolve_hit_along(point, -point, damage, DamageType::Kinetic, 1.0, &rules);
             let outcome = apply_internal_damage(
                 &mut systems,
                 &mut health,
@@ -1158,7 +1160,7 @@ pub(crate) mod tests {
         let before: Vec<f32> = health.armor.iter().map(|region| region.health).collect();
         // A spinal slug straight down the keel, nose first.
         let nose = Vec2::new(105.0, 0.0);
-        health.resolve_hit_along(nose, -Vec2::X, 95.0, DamageType::Kinetic, &rules);
+        health.resolve_hit_along(nose, -Vec2::X, 95.0, DamageType::Kinetic, 1.0, &rules);
         let hurt = |id: &str| {
             let index = health
                 .armor
@@ -1178,7 +1180,7 @@ pub(crate) mod tests {
         // A small round from the same spot only scratches the bow plating.
         let mut health = Health::from_build(&build);
         health.shield = None;
-        health.resolve_hit_along(nose, -Vec2::X, 8.0, DamageType::Kinetic, &rules);
+        health.resolve_hit_along(nose, -Vec2::X, 8.0, DamageType::Kinetic, 1.0, &rules);
         let index = health
             .armor
             .iter()

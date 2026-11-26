@@ -20,5 +20,6 @@
         radius: 8.0,
         lifetime: 4.0,
         drag: 0.02,
+        penetration: 1.5,
     ),
 )

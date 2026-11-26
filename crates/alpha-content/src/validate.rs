@@ -482,6 +482,18 @@ fn check_weapon(problems: &mut Vec<ContentError>, weapon: &Sourced<WeaponDef>) {
                 format!("projectile.blast_radius must be > 0, got {blast}"),
             ));
         }
+        for (field, value) in [
+            ("penetration", projectile.penetration),
+            ("blast_penetration", projectile.blast_penetration),
+        ] {
+            if !positive(value) {
+                problems.push(invalid(
+                    weapon,
+                    key.clone(),
+                    format!("projectile.{field} must be > 0, got {value}"),
+                ));
+            }
+        }
         if projectile.anti_projectile
             && !matches!(
                 projectile.kind,

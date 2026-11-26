@@ -272,7 +272,11 @@ Beam weapons use `beam_dps` and apply damage in pulses at the combat ruleset's
 falloff. Rockets can carry `health` (for point defence), `blast_radius` and
 optional `guidance`; guided rockets need `thrust` and acquire their target after
 `blind_fire.time`. `anti_projectile: true` marks a point-defence projectile that
-can intercept hostile rockets.
+can intercept hostile rockets. `penetration` (default 1.0) multiplies a direct
+hit's damage when it meets armour, so an armour-piercing slug uses more than 1;
+`blast_penetration` (default 0.5) does the same for the blast, since fragments
+tear plating open but penetrate poorly. Neither changes the damage dealt to the
+plating itself.
 `firing.burst` shots fire at `interval` spacing; `cooldown` starts after the
 last shot. `ammo` adds a magazine and automatic reloads. `reload_amount` defaults
 to `capacity`; omit `max_reloads` for unlimited reloads. A weapon with no ammo

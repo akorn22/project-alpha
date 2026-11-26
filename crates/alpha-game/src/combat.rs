@@ -118,6 +118,8 @@ pub struct ProjectileImpact {
     /// World-space direction the hit travels in, for crossing the armour
     /// regions behind the struck one. Zero for a hit with no path.
     pub direction: Vec2,
+    /// Armour penetration multiplier of this hit.
+    pub penetration: f32,
 }
 
 type ShipQuery<'w, 's> = Query<
@@ -646,6 +648,7 @@ fn resolve_hitscans(
                 damage_type: hitscan.damage_type,
                 impulse: Vec2::ZERO,
                 direction: hitscan.direction,
+                penetration: hitscan.projectile.penetration,
             });
         }
         spawn_beam_flash(&mut commands, hitscan.from, end);
@@ -869,6 +872,7 @@ fn step_bullets(
             damage_type: bullet.projectile.damage_type,
             impulse,
             direction: bullet.projectile.vel - target_velocity,
+            penetration: bullet.projectile.projectile.penetration,
         });
 
         if let Some(blast_radius) = bullet.projectile.projectile.blast_radius
@@ -906,6 +910,7 @@ fn step_bullets(
                     damage_type: bullet.projectile.damage_type,
                     impulse: blast_impulse,
                     direction: radial,
+                    penetration: bullet.projectile.projectile.blast_penetration,
                 });
             }
         }
@@ -960,6 +965,7 @@ fn apply_impacts(
             local_direction,
             impact.damage,
             impact.damage_type,
+            impact.penetration,
             &rules.damage,
         );
         if impact.impulse.length_squared() > f32::EPSILON {

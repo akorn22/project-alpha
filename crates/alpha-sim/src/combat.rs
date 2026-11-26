@@ -68,6 +68,10 @@ pub struct ProjectileSpec {
     /// Hit points for point-defence-targetable rockets.
     pub health: Option<f32>,
     pub anti_projectile: bool,
+    /// Armour penetration multiplier of a direct hit.
+    pub penetration: f32,
+    /// Armour penetration multiplier of the blast.
+    pub blast_penetration: f32,
     pub guidance: Option<GuidanceSpec>,
 }
 
@@ -86,6 +90,8 @@ impl Default for ProjectileSpec {
             blast_radius: None,
             health: None,
             anti_projectile: false,
+            penetration: 1.0,
+            blast_penetration: 0.5,
             guidance: None,
         }
     }

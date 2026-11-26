@@ -127,6 +127,25 @@ fn base_content_has_a_combat_ruleset() {
 }
 
 #[test]
+fn slugs_pierce_armour_better_than_rounds_and_blasts_worse() {
+    let report = load_mods(&mods_root());
+    let penetration = |id: &str| {
+        let weapon = report
+            .db
+            .weapon(&id.parse().unwrap())
+            .expect("weapon exists");
+        // A weapon without a projectile block is a plain round.
+        weapon.projectile.as_ref().map_or((1.0, 0.5), |projectile| {
+            (projectile.penetration, projectile.blast_penetration)
+        })
+    };
+    assert!(penetration("base.weapon.spinal_mass_driver").0 > penetration("base.weapon.coilgun").0);
+    assert!(penetration("base.weapon.coilgun").0 > penetration("base.weapon.autocannon").0);
+    let (direct, blast) = penetration("base.weapon.torpedo_tube");
+    assert!(blast < direct, "fragments penetrate worse than the warhead");
+}
+
+#[test]
 fn shipped_weapons_declare_their_damage_type() {
     use alpha_content::defs::DamageType;
 

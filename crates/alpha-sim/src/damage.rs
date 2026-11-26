@@ -330,19 +330,23 @@ impl ShipHealth {
         damage_type: DamageType,
         rules: &DamageRules,
     ) -> HitResult {
-        self.resolve_hit_along(local_point, Vec2::ZERO, damage, damage_type, rules)
+        self.resolve_hit_along(local_point, Vec2::ZERO, damage, damage_type, 1.0, rules)
     }
 
     /// Resolve one hit entering the hull at `local_point` and travelling along
     /// `direction` (hull-local, need not be normalised; zero means it only
     /// meets the region it strikes). Damage that gets through a region goes on
     /// to the next region along the path, up to `rules.max_layers`.
+    /// `penetration` multiplies the damage when it meets armour (above 1 for
+    /// armour-piercing shots, below 1 for fragments); it does not change the
+    /// damage dealt to plating or what the shield absorbs.
     pub fn resolve_hit_along(
         &mut self,
         local_point: Vec2,
         direction: Vec2,
         damage: f32,
         damage_type: DamageType,
+        penetration: f32,
         rules: &DamageRules,
     ) -> HitResult {
         if damage <= 0.0 || self.is_destroyed() {
@@ -397,8 +401,8 @@ impl ShipHealth {
                 1.0
             };
             let effective_armor = region.armor.max(0.0) * profile.armor_resistance * floor;
-            let penetration =
-                (incoming / (incoming + effective_armor).max(f32::EPSILON)).clamp(0.0, 1.0);
+            let power = incoming * penetration.max(0.0);
+            let share = (power / (power + effective_armor).max(f32::EPSILON)).clamp(0.0, 1.0);
             if !region.stripped {
                 let dealt = incoming * profile.armor_damage * rules.size_factor(incoming);
                 armor_damage += dealt;
@@ -408,7 +412,7 @@ impl ShipHealth {
                     newly_stripped = true;
                 }
             }
-            through = incoming * penetration;
+            through = incoming * share;
             incoming = through * (1.0 - rules.depth_loss.clamp(0.0, 1.0));
             internal_point = entry;
             exposure = if region.stripped {
@@ -812,6 +816,31 @@ mod tests {
     }
 
     #[test]
+    fn penetration_multiplies_what_gets_through_armour_but_not_the_plating_damage() {
+        let rules = DamageRules::default();
+        let hit = |penetration: f32| {
+            let mut health =
+                ShipHealth::new(Structure::new(10_000.0), vec![region("core", 30.0, 1000.0)]);
+            health.resolve_hit_along(
+                Vec2::ZERO,
+                Vec2::ZERO,
+                40.0,
+                DamageType::Kinetic,
+                penetration,
+                &rules,
+            )
+        };
+        let plain = hit(1.0);
+        let piercing = hit(1.5);
+        let fragments = hit(0.5);
+        let through = |hit: &HitResult| hit.structure_damage + hit.internal_damage;
+        assert!(through(&piercing) > through(&plain));
+        assert!(through(&plain) > through(&fragments));
+        assert!((piercing.armor_damage - plain.armor_damage).abs() < 1e-4);
+        assert!((fragments.armor_damage - plain.armor_damage).abs() < 1e-4);
+    }
+
+    #[test]
     fn a_stripped_region_still_turns_a_little() {
         let rules = DamageRules::default();
         let through = |armor: f32| {
@@ -865,6 +894,7 @@ mod tests {
             Vec2::X,
             400.0,
             DamageType::Kinetic,
+            1.0,
             &rules,
         );
         assert_eq!(hit.layers, 3);
@@ -880,6 +910,7 @@ mod tests {
             Vec2::X,
             8.0,
             DamageType::Kinetic,
+            1.0,
             &rules,
         );
         assert!(hit.layers >= 1);
@@ -907,8 +938,14 @@ mod tests {
             ..DamageRules::default()
         };
         let mut health = bulkheads(10.0, 1000.0);
-        let hit =
-            health.resolve_hit_along(Vec2::ZERO, Vec2::X, 400.0, DamageType::Kinetic, &limited);
+        let hit = health.resolve_hit_along(
+            Vec2::ZERO,
+            Vec2::X,
+            400.0,
+            DamageType::Kinetic,
+            1.0,
+            &limited,
+        );
         assert_eq!(hit.layers, 2);
         assert!((health.armor[2].health - 1000.0).abs() < 1e-3);
 
@@ -917,7 +954,8 @@ mod tests {
             ..DamageRules::default()
         };
         let mut health = bulkheads(10.0, 1000.0);
-        let hit = health.resolve_hit_along(Vec2::ZERO, Vec2::X, 400.0, DamageType::Kinetic, &lossy);
+        let hit =
+            health.resolve_hit_along(Vec2::ZERO, Vec2::X, 400.0, DamageType::Kinetic, 1.0, &lossy);
         assert!(hit.layers >= 1);
         assert!(
             (health.armor[1].health - 1000.0).abs() < 1e-3,
@@ -935,6 +973,7 @@ mod tests {
             Vec2::new(1.0, 1.0),
             400.0,
             DamageType::Kinetic,
+            1.0,
             &rules,
         );
         assert_eq!(hit.layers, 1);

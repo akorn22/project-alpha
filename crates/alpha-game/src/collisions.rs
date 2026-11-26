@@ -143,6 +143,7 @@ pub fn ship_collisions(
             -local_impact,
             amount,
             DamageType::Kinetic,
+            1.0,
             &rules.damage,
         );
         let internal = apply_internal_damage(
