@@ -6,7 +6,6 @@
 //! Both use the muted HUD palette: grey, and one accent for losses.
 
 use alpha_sim::damage::ArmorRegion;
-use alpha_sim::shield::{ShieldState, ShieldStatus};
 use bevy::math::Isometry2d;
 use bevy::prelude::*;
 use bevy::ui::UiGlobalTransform;
@@ -21,9 +20,11 @@ use crate::ship::{
 };
 
 const WEAPON_ROWS: usize = 16;
-const OWN_SCHEMATIC: f32 = 170.0;
-const TARGET_SCHEMATIC: f32 = 84.0;
-const TARGET_TEXT_WIDTH: f32 = 176.0;
+const WEAPON_NAME_WIDTH: f32 = 96.0;
+const WEAPON_BAR_WIDTH: f32 = 56.0;
+const OWN_SCHEMATIC: f32 = 132.0;
+const TARGET_SCHEMATIC: f32 = 68.0;
+const TARGET_TEXT_WIDTH: f32 = 132.0;
 const TARGET_PAD: f32 = 6.0;
 const TARGET_GAP: f32 = 8.0;
 /// Space between the targeted hull and its panel, in pixels.
@@ -31,8 +32,18 @@ const TARGET_OFFSET: f32 = 22.0;
 /// Keeps the panel this far from the window edges.
 const SCREEN_MARGIN: f32 = 8.0;
 
+/// One line of the weapon panel: a group header or a weapon with its bar.
 #[derive(Component)]
 pub(super) struct WeaponRow(usize);
+#[derive(Component)]
+pub(super) struct WeaponName(usize);
+/// The track of a weapon's bar; hidden on header lines.
+#[derive(Component)]
+pub(super) struct WeaponBar(usize);
+#[derive(Component)]
+pub(super) struct WeaponFill(usize);
+#[derive(Component)]
+pub(super) struct WeaponInfo(usize);
 #[derive(Component)]
 pub(super) struct OwnSchematic;
 #[derive(Component)]
@@ -42,13 +53,11 @@ pub(super) struct TargetPanel;
 #[derive(Component)]
 pub(super) enum TargetText {
     Name,
-    Status,
-    Integrity,
-    Shield,
-    Systems,
 }
 #[derive(Component)]
 pub(super) struct TargetHullFill;
+#[derive(Component)]
+pub(super) struct TargetShieldFill;
 
 /// Where the target panel's schematic is centred this frame, in UI units
 /// (window pixels divided by [`UiScale`]). Set when the panel is placed, read when drawing, so the
@@ -92,7 +101,45 @@ pub(super) fn spawn_own_panel(parent: &mut ChildSpawnerCommands) {
                 ))
                 .with_children(|rows| {
                     for index in 0..WEAPON_ROWS {
-                        rows.spawn((label("", 12.0, MUTED_DIM), WeaponRow(index)));
+                        rows.spawn((
+                            Node {
+                                align_items: AlignItems::Center,
+                                column_gap: px(6.0),
+                                ..default()
+                            },
+                            WeaponRow(index),
+                        ))
+                        .with_children(|row| {
+                            row.spawn((
+                                label("", 10.5, MUTED_DIM),
+                                Node {
+                                    min_width: px(WEAPON_NAME_WIDTH),
+                                    ..default()
+                                },
+                                WeaponName(index),
+                            ));
+                            row.spawn((
+                                Node {
+                                    width: px(WEAPON_BAR_WIDTH),
+                                    height: px(4.0),
+                                    ..default()
+                                },
+                                BackgroundColor(style::BAR_BACK),
+                                WeaponBar(index),
+                            ))
+                            .with_children(|track| {
+                                track.spawn((
+                                    Node {
+                                        width: percent(0.0),
+                                        height: percent(100.0),
+                                        ..default()
+                                    },
+                                    BackgroundColor(MUTED),
+                                    WeaponFill(index),
+                                ));
+                            });
+                            row.spawn((label("", 9.5, MUTED_DIM), WeaponInfo(index)));
+                        });
                     }
                 });
         });
@@ -129,49 +176,80 @@ pub(super) fn spawn_target_panel(parent: &mut ChildSpawnerCommands) {
                     BorderColor::all(style::DANGER.with_alpha(0.5)),
                 ))
                 .with_children(|text| {
-                    text.spawn((label("", 13.0, MUTED), TargetText::Name));
-                    text.spawn((
-                        Node {
-                            width: percent(100.0),
-                            height: px(3.0),
-                            margin: UiRect::vertical(px(2.0)),
-                            ..default()
-                        },
-                        BackgroundColor(style::BAR_BACK),
-                    ))
-                    .with_children(|bar| {
-                        bar.spawn((
+                    text.spawn((label("", 11.0, MUTED), TargetText::Name));
+                    for (fill, color, height) in
+                        [(true, MUTED, 4.0), (false, style::SHIELD_BAR, 3.0)]
+                    {
+                        text.spawn((
                             Node {
+                                width: percent(100.0),
+                                height: px(height),
+                                ..default()
+                            },
+                            BackgroundColor(style::BAR_BACK),
+                        ))
+                        .with_children(|bar| {
+                            let node = Node {
                                 width: percent(100.0),
                                 height: percent(100.0),
                                 ..default()
-                            },
-                            BackgroundColor(MUTED),
-                            TargetHullFill,
-                        ));
-                    });
-                    for kind in [
-                        TargetText::Status,
-                        TargetText::Integrity,
-                        TargetText::Shield,
-                        TargetText::Systems,
-                    ] {
-                        text.spawn((label("", 11.0, MUTED_DIM), kind));
+                            };
+                            if fill {
+                                bar.spawn((node, BackgroundColor(color), TargetHullFill));
+                            } else {
+                                bar.spawn((node, BackgroundColor(color), TargetShieldFill));
+                            }
+                        });
                     }
                 });
         });
 }
 
-/// Status text and colour of one weapon.
-fn weapon_status(module: &crate::ship::ModuleRuntime) -> (String, Color) {
+/// One line of the weapon panel.
+#[derive(Debug, Clone, PartialEq)]
+struct WeaponLine {
+    /// A group header has no bar and no info.
+    header: bool,
+    name: String,
+    /// Bar fill, 1 when the weapon is ready.
+    fill: f32,
+    /// Ammo (`30/30 +2`) or a one-word state.
+    info: String,
+    color: Color,
+}
+
+fn header_line(name: String, color: Color) -> WeaponLine {
+    WeaponLine {
+        header: true,
+        name,
+        fill: 0.0,
+        info: String::new(),
+        color,
+    }
+}
+
+/// Bar fill, text and colour of one weapon: the bar fills as it cools down or
+/// reloads and is full when it can fire.
+fn weapon_line(module: &crate::ship::ModuleRuntime) -> WeaponLine {
+    let line = |fill: f32, info: String, color: Color| WeaponLine {
+        header: false,
+        name: module.module.name.clone(),
+        fill: fill.clamp(0.0, 1.0),
+        info,
+        color,
+    };
     let Some(weapon) = &module.weapon else {
-        return (String::new(), MUTED_DIM);
+        return line(0.0, String::new(), MUTED_DIM);
     };
     if !module.operational {
-        return ("OFFLINE".to_owned(), ACCENT);
+        return line(0.0, "OFFLINE".to_owned(), ACCENT);
     }
     if module.disrupted > 0.0 {
-        return (format!("DISRUPTED {:.0}s", module.disrupted.ceil()), MUTED);
+        return line(
+            0.0,
+            format!("DISRUPTED {:.0}s", module.disrupted.ceil()),
+            MUTED,
+        );
     }
     let ammo = weapon.spec.ammo.map(|ammo| {
         let reloads = weapon.state.reloads_left();
@@ -181,33 +259,27 @@ fn weapon_status(module: &crate::ship::ModuleRuntime) -> (String, Color) {
             format!("{}/{} +{reloads}", weapon.state.rounds(), ammo.capacity)
         }
     });
-    if weapon.state.reloading() {
-        return (
-            format!(
-                "RELOAD {:.1}s  {}",
-                weapon.state.reload_remaining(),
-                ammo.unwrap_or_default()
-            ),
-            MUTED,
-        );
+    if let Some(ammo_spec) = weapon.spec.ammo {
+        if weapon.state.reloading() {
+            let fill = 1.0 - weapon.state.reload_remaining() / ammo_spec.reload_time.max(0.01);
+            return line(fill, ammo.unwrap_or_default(), style::WARNING);
+        }
+        if weapon.state.rounds() == 0 {
+            return line(0.0, "EMPTY".to_owned(), ACCENT);
+        }
     }
-    if weapon.spec.ammo.is_some() && weapon.state.rounds() == 0 {
-        return ("EMPTY".to_owned(), ACCENT);
-    }
-    let cadence = if weapon.state.ready() {
-        "READY".to_owned()
+    let info = ammo.unwrap_or_default();
+    if weapon.state.ready() {
+        line(1.0, info, MUTED)
     } else {
-        format!("{:.1}s", weapon.state.cooldown())
-    };
-    match ammo {
-        Some(ammo) => (format!("{cadence}  {ammo}"), MUTED_DIM),
-        None => (cadence, MUTED_DIM),
+        let total = weapon.spec.firing.cooldown.max(0.01);
+        line(1.0 - weapon.state.cooldown() / total, info, MUTED_DIM)
     }
 }
 
-/// The weapon panel as lines: a header per fire group with weapons, then one
-/// line per weapon.
-fn weapon_lines(systems: &ShipSystems) -> Vec<(String, Color)> {
+/// The weapon panel as lines: a short header per fire group with weapons, then
+/// one line per weapon.
+fn weapon_rows(systems: &ShipSystems) -> Vec<WeaponLine> {
     let mut lines = Vec::new();
     for group in 1..=5_u8 {
         let weapons: Vec<_> = systems
@@ -226,9 +298,9 @@ fn weapon_lines(systems: &ShipSystems) -> Vec<(String, Color)> {
         let bit = 1_u8 << (group - 1);
         let selected = systems.selected_groups & bit != 0;
         let auto = systems.autofire_groups & bit != 0;
-        let mut header = format!("GROUP {group}");
+        let mut header = format!("{group}");
         if selected {
-            header.push_str("  SELECTED");
+            header.push_str("  SEL");
         }
         if auto {
             header.push_str("  AUTO ");
@@ -241,38 +313,80 @@ fn weapon_lines(systems: &ShipSystems) -> Vec<(String, Color)> {
         } else {
             group_color(group).with_alpha(0.55)
         };
-        lines.push((header, color));
-        for module in weapons {
-            let (status, color) = weapon_status(module);
-            lines.push((format!("  {}  {status}", module.module.name), color));
-        }
+        lines.push(header_line(header, color));
+        lines.extend(weapons.into_iter().map(weapon_line));
     }
     if lines.is_empty() {
-        lines.push(("NO WEAPONS".to_owned(), MUTED_DIM));
+        lines.push(header_line("NO WEAPONS".to_owned(), MUTED_DIM));
     }
     lines
 }
 
+#[allow(clippy::type_complexity)]
 pub(super) fn update_weapon_rows(
     player: Query<&ShipSystems, With<PlayerShip>>,
-    mut rows: Query<(&WeaponRow, &mut Text, &mut TextColor, &mut Node)>,
+    mut rows: Query<(&WeaponRow, &mut Node), (Without<WeaponBar>, Without<WeaponFill>)>,
+    mut names: Query<(&WeaponName, &mut Text, &mut TextColor)>,
+    mut infos: Query<(&WeaponInfo, &mut Text, &mut TextColor), Without<WeaponName>>,
+    mut bars: Query<(&WeaponBar, &mut Node), (Without<WeaponRow>, Without<WeaponFill>)>,
+    mut fills: Query<
+        (&WeaponFill, &mut Node, &mut BackgroundColor),
+        (Without<WeaponRow>, Without<WeaponBar>),
+    >,
 ) {
     let Ok(systems) = player.single() else {
         return;
     };
-    let lines = weapon_lines(systems);
-    for (row, mut text, mut color, mut node) in &mut rows {
-        let display = if let Some((line, line_color)) = lines.get(row.0) {
-            if text.0 != *line {
-                text.0.clone_from(line);
-            }
-            color.0 = *line_color;
+    let lines = weapon_rows(systems);
+    let set_display = |node: &mut Node, display: Display| {
+        if node.display != display {
+            node.display = display;
+        }
+    };
+    for (row, mut node) in &mut rows {
+        let display = if row.0 < lines.len() {
             Display::Flex
         } else {
             Display::None
         };
-        if node.display != display {
-            node.display = display;
+        set_display(&mut node, display);
+    }
+    for (name, mut text, mut color) in &mut names {
+        if let Some(line) = lines.get(name.0) {
+            let shown = if line.header {
+                line.name.clone()
+            } else {
+                format!("  {}", line.name)
+            };
+            if text.0 != shown {
+                text.0 = shown;
+            }
+            color.0 = if line.header { line.color } else { MUTED_DIM };
+        }
+    }
+    for (info, mut text, mut color) in &mut infos {
+        if let Some(line) = lines.get(info.0) {
+            if text.0 != line.info {
+                text.0.clone_from(&line.info);
+            }
+            color.0 = line.color;
+        }
+    }
+    for (bar, mut node) in &mut bars {
+        let visible = lines.get(bar.0).is_some_and(|line| !line.header);
+        set_display(
+            &mut node,
+            if visible {
+                Display::Flex
+            } else {
+                Display::None
+            },
+        );
+    }
+    for (fill, mut node, mut color) in &mut fills {
+        if let Some(line) = lines.get(fill.0) {
+            node.width = percent(line.fill * 100.0);
+            color.0 = line.color;
         }
     }
 }
@@ -325,10 +439,25 @@ pub(super) fn update_target_panel(
     window: Query<&Window, With<PrimaryWindow>>,
     camera: Query<(&Transform, &Projection), With<Camera2d>>,
     player: Query<(&ShipBody, &SelectedTarget), With<PlayerShip>>,
-    targets: Query<(&ShipBody, &Transform, &ShipInfo, &Health, &ShipSystems), Without<PlayerShip>>,
+    targets: Query<(&ShipBody, &Transform, &ShipInfo, &Health), Without<PlayerShip>>,
     ui_scale: Res<UiScale>,
     mut panel: Query<(&mut Node, &ComputedNode), (With<TargetPanel>, Without<TargetHullFill>)>,
-    mut fill: Query<&mut Node, (With<TargetHullFill>, Without<TargetPanel>)>,
+    mut fill: Query<
+        (&mut Node, &mut BackgroundColor),
+        (
+            With<TargetHullFill>,
+            Without<TargetPanel>,
+            Without<TargetShieldFill>,
+        ),
+    >,
+    mut shield_fill: Query<
+        (&mut Node, &mut BackgroundColor),
+        (
+            With<TargetShieldFill>,
+            Without<TargetPanel>,
+            Without<TargetHullFill>,
+        ),
+    >,
     mut texts: Query<(&TargetText, &mut Text, &mut TextColor)>,
 ) {
     anchor.0 = None;
@@ -341,8 +470,7 @@ pub(super) fn update_target_panel(
     else {
         return;
     };
-    let Some((own, (body, transform, info, health, systems))) = target.filter(|_| !tactical.active)
-    else {
+    let Some((own, (body, transform, info, health))) = target.filter(|_| !tactical.active) else {
         if panel.display != Display::None {
             panel.display = Display::None;
         }
@@ -376,86 +504,35 @@ pub(super) fn update_target_panel(
     anchor.0 = Some(top_left + Vec2::splat(TARGET_PAD + TARGET_SCHEMATIC * 0.5));
 
     let structure = health.structure.fraction();
-    if let Ok(mut fill) = fill.single_mut() {
+    if let Ok((mut fill, mut color)) = fill.single_mut() {
         fill.width = percent(structure * 100.0);
+        color.0 = if structure > 0.25 { MUTED } else { ACCENT };
     }
-    let armour = armour_fraction(&health.armor);
-    let shield_down = health
-        .shield
-        .as_ref()
-        .is_some_and(|shield| shield.present() && shield.status.is_breached());
+    if let Ok((mut fill, mut color)) = shield_fill.single_mut() {
+        let (fraction, tint) = match health.shield.as_ref().filter(|shield| shield.present()) {
+            Some(shield) if shield.status.is_breached() => (0.0, ACCENT),
+            Some(shield) => (shield.fraction(), style::SHIELD_BAR),
+            None => (0.0, style::SHIELD_BAR),
+        };
+        fill.width = percent(fraction * 100.0);
+        color.0 = tint;
+    }
     for (kind, mut text, mut color) in &mut texts {
         let (line, tint) = match kind {
-            TargetText::Name => (format!("{}  {}", info.name, info.class), MUTED),
-            TargetText::Status => (
+            TargetText::Name => (
                 format!(
-                    "{:.0} u  |  {:.0} u/s",
-                    own.state.pos.distance(body.state.pos),
-                    body.state.speed(),
+                    "{}  {:.0} u",
+                    info.name,
+                    own.state.pos.distance(body.state.pos)
                 ),
-                MUTED_DIM,
+                MUTED,
             ),
-            TargetText::Integrity => (
-                format!(
-                    "STR {:.0}%  |  ARM {:.0}%",
-                    structure * 100.0,
-                    armour * 100.0
-                ),
-                MUTED_DIM,
-            ),
-            TargetText::Shield => (
-                target_shield_label(health.shield.as_ref()),
-                if shield_down { ACCENT } else { MUTED_DIM },
-            ),
-            TargetText::Systems => {
-                let offline = systems.total() - systems.operational();
-                if offline == 0 {
-                    (
-                        format!("SYS {}/{}", systems.total(), systems.total()),
-                        MUTED_DIM,
-                    )
-                } else {
-                    (
-                        format!(
-                            "SYS {}/{}  {offline} OFFLINE",
-                            systems.operational(),
-                            systems.total()
-                        ),
-                        ACCENT,
-                    )
-                }
-            }
         };
         if text.0 != line {
             text.0 = line;
         }
         color.0 = tint;
     }
-}
-
-/// Short shield state for the target panel.
-fn target_shield_label(shield: Option<&ShieldState>) -> String {
-    match shield {
-        Some(shield) if shield.present() => {
-            let state = match shield.status {
-                ShieldStatus::Up => "",
-                ShieldStatus::Overloaded | ShieldStatus::Recharging => " DOWN",
-                ShieldStatus::ChargingUp => " CHARGING",
-                ShieldStatus::ManuallyDisabled => " OFF",
-            };
-            format!("SHD{state} {:.0}/{:.0}", shield.current, shield.max)
-        }
-        _ => "SHD --".to_owned(),
-    }
-}
-
-/// Remaining armour health over all regions, 0 when the hull has none.
-fn armour_fraction(regions: &[ArmorRegion]) -> f32 {
-    let max: f32 = regions.iter().map(|region| region.max_health).sum();
-    if max <= 0.0 {
-        return 0.0;
-    }
-    regions.iter().map(|region| region.health).sum::<f32>() / max
 }
 
 /// Centre and size of a UI slot in world space, or `None` when it is hidden.
@@ -665,7 +742,7 @@ mod tests {
     }
 
     #[test]
-    fn weapon_lines_group_weapons_and_show_their_state() {
+    fn weapon_rows_group_weapons_and_show_their_state() {
         let ammo = AmmoSpec {
             capacity: 30,
             reload_time: 3.0,
@@ -684,19 +761,66 @@ mod tests {
         };
         systems.damage_module(2, 10.0);
 
-        let lines: Vec<String> = weapon_lines(&systems)
-            .into_iter()
-            .map(|(line, _)| line)
+        let lines = weapon_rows(&systems);
+        let text: Vec<(&str, &str, bool)> = lines
+            .iter()
+            .map(|line| (line.name.as_str(), line.info.as_str(), line.header))
             .collect();
         assert_eq!(
-            lines,
+            text,
             vec![
-                "GROUP 1  SELECTED",
-                "  coilgun  READY  30/30 +2",
-                "  laser  OFFLINE",
-                "GROUP 2  AUTO TARGET",
-                "  pulse  READY",
+                ("1  SEL", "", true),
+                ("coilgun", "30/30 +2", false),
+                ("laser", "OFFLINE", false),
+                ("2  AUTO TARGET", "", true),
+                ("pulse", "", false),
             ]
+        );
+        // A ready weapon has a full bar, an offline one an empty bar.
+        assert_eq!(lines[1].fill, 1.0);
+        assert_eq!(lines[2].fill, 0.0);
+    }
+
+    #[test]
+    fn the_bar_fills_while_a_weapon_cools_down_and_reloads() {
+        let ammo = AmmoSpec {
+            capacity: 4,
+            reload_time: 4.0,
+            reload_amount: 4,
+            max_reloads: None,
+        };
+        let mut gun = weapon("gun", 1, Some(ammo));
+        let runtime = gun.weapon.as_mut().unwrap();
+        runtime.spec.firing.cooldown = 2.0;
+        // Fire once: the cooldown starts.
+        let mut rng = alpha_sim::rng::Rng::new(1);
+        runtime
+            .state
+            .try_fire_with_energy(&runtime.spec, 0.0, &mut rng, None)
+            .expect("fires");
+        let cooling = weapon_line(&gun).fill;
+        assert!(cooling < 0.1, "just fired: {cooling}");
+        gun.weapon.as_mut().unwrap().state.update(1.0);
+        let later = weapon_line(&gun).fill;
+        assert!((later - 0.5).abs() < 0.05, "half way: {later}");
+
+        // Empty the magazine: the reload bar fills over the reload time.
+        let mut gun = weapon("gun", 1, Some(ammo));
+        let runtime = gun.weapon.as_mut().unwrap();
+        runtime.spec.firing.cooldown = 0.0;
+        for _ in 0..4 {
+            runtime.state.update(10.0);
+            runtime
+                .state
+                .try_fire_with_energy(&runtime.spec, 0.0, &mut rng, None);
+        }
+        runtime.state.update(2.0);
+        let line = weapon_line(&gun);
+        assert!(gun.weapon.as_ref().unwrap().state.reloading());
+        assert!(
+            (line.fill - 0.5).abs() < 0.1,
+            "reload half done: {}",
+            line.fill
         );
     }
 

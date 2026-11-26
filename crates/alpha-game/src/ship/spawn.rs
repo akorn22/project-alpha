@@ -110,7 +110,6 @@ pub fn spawn_ship(
         systems,
         ShipInfo {
             name: spawn.name.clone().unwrap_or_else(|| build.name.clone()),
-            class: build.class.label(),
             length: build.length,
         },
         team,

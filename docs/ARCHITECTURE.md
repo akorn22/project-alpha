@@ -162,8 +162,8 @@ scenario, so choosing another scenario rebuilds it from that scenario's data.
 the matching slot, leaving position, heading, faction and AI order to the
 scenario. Retry keeps the refit; changing scenario discards it.
 
-All UI is laid out for a 720 px tall window; `ui_scale.rs` sets Bevy's
-`UiScale` from the window height (never below 1), so menus, refit and the combat
+All UI is laid out for a 900 px tall window; `ui_scale.rs` sets Bevy's
+`UiScale` from the window height (never below 1) times the UI size setting (small, medium, large), so menus, refit and the combat
 HUD keep their proportions at larger sizes. Code that converts between UI and
 window or world coordinates must account for `UiScale`.
 

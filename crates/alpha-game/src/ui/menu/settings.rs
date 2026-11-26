@@ -11,6 +11,7 @@ use crate::render::camera::ShakeSetting;
 use crate::render::fx::FxQuality;
 use crate::state::AppState;
 use crate::ui::kit::{self, ACCENT, DIM, label};
+use crate::ui_scale::UiSize;
 
 /// Placeholder settings. Master volume has no audio consumer yet; fullscreen is
 /// applied immediately.
@@ -18,6 +19,7 @@ use crate::ui::kit::{self, ACCENT, DIM, label};
 pub struct GameSettings {
     pub fullscreen: bool,
     pub master_volume: f32,
+    pub ui_size: UiSize,
 }
 
 impl Default for GameSettings {
@@ -25,6 +27,7 @@ impl Default for GameSettings {
         Self {
             fullscreen: false,
             master_volume: 0.8,
+            ui_size: UiSize::default(),
         }
     }
 }
@@ -41,9 +44,10 @@ impl Plugin for SettingsPlugin {
     }
 }
 
-const NAMES: [&str; 6] = [
+const NAMES: [&str; 7] = [
     "Fullscreen",
     "Master volume",
+    "UI size",
     "Effects quality",
     "Camera shake",
     "Input rebinding",
@@ -76,7 +80,7 @@ fn setup(mut commands: Commands, mut cursor: ResMut<MenuCursor>) {
         });
         spawn_hint(
             root,
-            "Up/Down or mouse to choose  |  Left/Right volume  |  Enter or click to change  |  Esc back",
+            "Up/Down or mouse to choose  |  Left/Right volume or size  |  Enter or click to change  |  Esc back",
         );
         root.spawn(label(
             "Audio is not wired up yet. Effects quality low turns bloom off and thins sparks.",
@@ -99,12 +103,22 @@ fn update(
 ) {
     navigate(&keys, &mut cursor, NAMES.len());
 
+    let left = keys.just_pressed(KeyCode::ArrowLeft) || keys.just_pressed(KeyCode::KeyA);
+    let right = keys.just_pressed(KeyCode::ArrowRight) || keys.just_pressed(KeyCode::KeyD);
     if cursor.0 == 1 {
-        if keys.just_pressed(KeyCode::ArrowLeft) || keys.just_pressed(KeyCode::KeyA) {
+        if left {
             settings.master_volume = (settings.master_volume - 0.1).max(0.0);
         }
-        if keys.just_pressed(KeyCode::ArrowRight) || keys.just_pressed(KeyCode::KeyD) {
+        if right {
             settings.master_volume = (settings.master_volume + 0.1).min(1.0);
+        }
+    }
+    if cursor.0 == 2 {
+        if left {
+            settings.ui_size = settings.ui_size.previous();
+        }
+        if right {
+            settings.ui_size = settings.ui_size.next();
         }
     }
 
@@ -133,14 +147,15 @@ fn update(
                 settings.master_volume = 0.0;
             }
         }
-        2 => {
+        2 => settings.ui_size = settings.ui_size.next(),
+        3 => {
             *quality = match *quality {
                 FxQuality::High => FxQuality::Low,
                 FxQuality::Low => FxQuality::High,
             };
         }
-        3 => shake.0 = !shake.0,
-        5 => next.set(AppState::MainMenu),
+        4 => shake.0 = !shake.0,
+        6 => next.set(AppState::MainMenu),
         _ => {}
     }
 }
@@ -155,13 +170,14 @@ fn show_values(
         text.0 = match value.0 {
             0 => on_off(settings.fullscreen).to_owned(),
             1 => format!("{:.0}%", settings.master_volume * 100.0),
-            2 => match *quality {
+            2 => settings.ui_size.label().to_owned(),
+            3 => match *quality {
                 FxQuality::High => "HIGH",
                 FxQuality::Low => "LOW",
             }
             .to_owned(),
-            3 => on_off(shake.0).to_owned(),
-            4 => "coming later".to_owned(),
+            4 => on_off(shake.0).to_owned(),
+            5 => "coming later".to_owned(),
             _ => String::new(),
         };
     }

@@ -242,7 +242,6 @@ pub struct SelectedTarget {
 #[derive(Component, Debug)]
 pub struct ShipInfo {
     pub name: String,
-    pub class: &'static str,
     /// Hull length, for drawing the ship schematic.
     pub length: f32,
 }

@@ -75,7 +75,7 @@ pub(super) fn spawn_feed(parent: &mut ChildSpawnerCommands) {
         })
         .with_children(|column| {
             for index in 0..ROWS {
-                column.spawn((label("", 13.0, NEUTRAL), FeedRow(index)));
+                column.spawn((label("", 10.5, NEUTRAL), FeedRow(index)));
             }
         });
 }
@@ -235,7 +235,6 @@ mod tests {
             .spawn((
                 ShipInfo {
                     name: "Wayfarer".into(),
-                    class: "Frigate",
                     length: 20.0,
                 },
                 Team::Player,

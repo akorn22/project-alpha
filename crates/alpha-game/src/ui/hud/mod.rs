@@ -74,14 +74,7 @@ impl Plugin for HudPlugin {
 
 #[derive(Component)]
 struct HudTitle;
-#[derive(Component)]
-struct SpeedText;
-#[derive(Component)]
-struct HullText;
-#[derive(Component)]
-struct ShieldText;
-#[derive(Component)]
-struct EnergyText;
+/// The badge next to the title: how many systems are offline or disrupted.
 #[derive(Component)]
 struct SystemsText;
 /// Which meter a segmented bar shows.
@@ -91,6 +84,9 @@ enum BarKind {
     Shield,
     Energy,
 }
+/// The short text beside a meter: numbers, or the state when it is not normal.
+#[derive(Component)]
+struct BarText(BarKind);
 #[derive(Component)]
 struct BarSegment {
     kind: BarKind,
@@ -98,7 +94,9 @@ struct BarSegment {
 }
 
 /// Segments in the HUD meters.
-const BAR_SEGMENTS: usize = 24;
+const BAR_SEGMENTS: usize = 20;
+/// Width of the meters, in UI pixels.
+const BAR_WIDTH: f32 = 150.0;
 #[derive(Component)]
 struct PauseOverlay;
 #[derive(Component)]
@@ -125,28 +123,35 @@ fn label(text: impl Into<String>, size: f32, color: Color) -> (Text, TextFont, T
     (Text::new(text), font(size), TextColor(color))
 }
 
-/// A meter made of segments that light up from the left.
+/// A meter made of segments that light up from the left, with its text beside it.
 fn spawn_bar(parent: &mut ChildSpawnerCommands, kind: BarKind, height: f32) {
     parent
         .spawn(Node {
-            width: px(240.0),
-            height: px(height),
-            margin: UiRect::vertical(px(2.0)),
-            column_gap: px(2.0),
+            align_items: AlignItems::Center,
+            column_gap: px(6.0),
             ..default()
         })
-        .with_children(|bar| {
-            for index in 0..BAR_SEGMENTS {
-                bar.spawn((
-                    Node {
-                        flex_grow: 1.0,
-                        height: percent(100.0),
-                        ..default()
-                    },
-                    BackgroundColor(BAR_BACK),
-                    BarSegment { kind, index },
-                ));
-            }
+        .with_children(|row| {
+            row.spawn(Node {
+                width: px(BAR_WIDTH),
+                height: px(height),
+                column_gap: px(1.0),
+                ..default()
+            })
+            .with_children(|bar| {
+                for index in 0..BAR_SEGMENTS {
+                    bar.spawn((
+                        Node {
+                            flex_grow: 1.0,
+                            height: percent(100.0),
+                            ..default()
+                        },
+                        BackgroundColor(BAR_BACK),
+                        BarSegment { kind, index },
+                    ));
+                }
+            });
+            row.spawn((label("", 10.0, MUTED_DIM), BarText(kind)));
         });
 }
 
@@ -250,7 +255,7 @@ fn setup_hud(mut commands: Commands) {
                         Node {
                             flex_direction: FlexDirection::Column,
                             row_gap: px(4.0),
-                            padding: UiRect::all(px(10.0)),
+                            padding: UiRect::all(px(8.0)),
                             border: UiRect::all(px(1.0)),
                             ..default()
                         },
@@ -258,15 +263,18 @@ fn setup_hud(mut commands: Commands) {
                         BorderColor::all(style::PANEL_BORDER),
                     ))
                     .with_children(|top| {
-                        top.spawn((label("", 20.0, MUTED), HudTitle));
-                        top.spawn((label("", 14.0, MUTED_DIM), SpeedText));
-                        spawn_bar(top, BarKind::Hull, 12.0);
-                        top.spawn((label("", 14.0, MUTED), HullText));
-                        spawn_bar(top, BarKind::Shield, 8.0);
-                        top.spawn((label("", 13.0, MUTED_DIM), ShieldText));
-                        spawn_bar(top, BarKind::Energy, 6.0);
-                        top.spawn((label("", 12.0, MUTED_DIM), EnergyText));
-                        top.spawn((label("", 13.0, MUTED_DIM), SystemsText));
+                        top.spawn(Node {
+                            align_items: AlignItems::Baseline,
+                            column_gap: px(8.0),
+                            ..default()
+                        })
+                        .with_children(|title| {
+                            title.spawn((label("", 14.0, MUTED), HudTitle));
+                            title.spawn((label("", 10.0, MUTED_DIM), SystemsText));
+                        });
+                        spawn_bar(top, BarKind::Hull, 9.0);
+                        spawn_bar(top, BarKind::Shield, 9.0);
+                        spawn_bar(top, BarKind::Energy, 9.0);
                     });
                 top_row
                     .spawn((
@@ -295,7 +303,7 @@ fn setup_hud(mut commands: Commands) {
             ))
             .with_children(|bottom| {
                 panels::spawn_own_panel(bottom);
-                bottom.spawn(label("F1 controls", 12.0, MUTED_DIM.with_alpha(0.4)));
+                bottom.spawn(label("F1 controls", 9.5, MUTED_DIM.with_alpha(0.4)));
                 feed::spawn_feed(bottom);
             });
 
@@ -403,8 +411,6 @@ fn setup_hud(mut commands: Commands) {
 
 #[allow(clippy::type_complexity, clippy::too_many_lines)]
 fn update_hud(
-    content: Option<Res<GameContent>>,
-    selected: Option<Res<crate::ui::menu::SelectedScenario>>,
     assist: Res<AutoStabilize>,
     player: Query<
         (
@@ -420,100 +426,48 @@ fn update_hud(
         &mut Text,
         &mut TextColor,
         Option<&HudTitle>,
-        Option<&SpeedText>,
-        Option<&HullText>,
-        Option<&ShieldText>,
-        Option<&EnergyText>,
+        Option<&BarText>,
         Option<&SystemsText>,
     )>,
 ) {
     let Ok((body, health, info, systems, energy)) = player.single() else {
         return;
     };
-
-    let scenario = content
-        .as_ref()
-        .and_then(|content| {
-            let db = content.db();
-            selected
-                .as_ref()
-                .and_then(|selected| selected.0.as_ref())
-                .and_then(|id| db.scenario(id))
-                .or_else(|| db.default_scenario())
-        })
-        .map_or("Combat", |scenario| scenario.name.as_str());
-
-    let shield_down = health
-        .shield
-        .as_ref()
-        .is_some_and(|shield| shield.present() && shield.status.is_breached());
-    for (mut text, mut color, title, speed, hull_text, shield_text, energy_text, systems_text) in
-        &mut texts
-    {
+    for (mut text, mut color, title, bar, badge) in &mut texts {
         let (line, tint) = if title.is_some() {
             (
-                format!("{} - {}", scenario.to_uppercase(), info.name),
-                MUTED,
-            )
-        } else if speed.is_some() {
-            (
                 format!(
-                    "{} | {:.0} u/s | STAB {}",
-                    info.class,
+                    "{}  {:.0} u/s{}",
+                    info.name.to_uppercase(),
                     body.state.speed(),
-                    if assist.0 { "ON" } else { "OFF" }
-                ),
-                MUTED_DIM,
-            )
-        } else if hull_text.is_some() {
-            (
-                format!(
-                    "STRUCTURE {:.0} / {:.0}",
-                    health.structure.current, health.structure.max
+                    if assist.0 { "  STAB" } else { "" }
                 ),
                 MUTED,
             )
-        } else if shield_text.is_some() {
-            (
-                shield_label(health.shield.as_ref()),
-                if shield_down { ACCENT } else { MUTED_DIM },
-            )
-        } else if energy_text.is_some() {
-            match energy {
-                Some(energy) if energy.metered => (
+        } else if let Some(BarText(kind)) = bar {
+            match kind {
+                BarKind::Hull => (
                     format!(
-                        "ENERGY {:.0} / {:.0} (+{:.1}/s){}",
-                        energy.stored,
-                        energy.capacity,
-                        energy.output,
-                        if energy.brownout { "  BROWNOUT" } else { "" }
+                        "{:.0}/{:.0}",
+                        health.structure.current, health.structure.max
                     ),
-                    if energy.brownout { ACCENT } else { MUTED_DIM },
+                    MUTED,
                 ),
-                Some(_) => ("ENERGY FREE".to_owned(), MUTED_DIM),
-                None => (String::new(), MUTED_DIM),
-            }
-        } else if systems_text.is_some() {
-            let current: f32 = systems.modules.iter().map(|module| module.health).sum();
-            let max: f32 = systems.modules.iter().map(|module| module.max_health).sum();
-            (
-                format!(
-                    "SYS {}/{} ({:.0}%){}",
-                    systems.operational(),
-                    systems.total(),
-                    if max > 0.0 {
-                        100.0 * current / max
-                    } else {
-                        0.0
-                    },
-                    systems_status(systems)
-                ),
-                if systems.operational() < systems.total() {
-                    ACCENT
-                } else {
-                    MUTED_DIM
+                BarKind::Shield => shield_text(health.shield.as_ref()),
+                BarKind::Energy => match energy {
+                    Some(energy) if energy.metered && energy.brownout => {
+                        ("BROWNOUT".to_owned(), ACCENT)
+                    }
+                    Some(energy) if energy.metered => (
+                        format!("{:.0}/{:.0}", energy.stored, energy.capacity),
+                        MUTED_DIM,
+                    ),
+                    Some(_) => ("FREE".to_owned(), MUTED_DIM),
+                    None => (String::new(), MUTED_DIM),
                 },
-            )
+            }
+        } else if badge.is_some() {
+            (systems_badge(systems), ACCENT)
         } else {
             continue;
         };
@@ -524,57 +478,42 @@ fn update_hud(
     }
 }
 
-/// One-line shield state, shared by the own-ship stats and the target panel.
-fn shield_label(shield: Option<&ShieldState>) -> String {
+/// The text beside the shield bar and its colour: numbers while it holds, the
+/// state (with a countdown) while it does not.
+fn shield_text(shield: Option<&ShieldState>) -> (String, Color) {
     match shield {
         Some(shield) if shield.present() => match shield.status {
-            ShieldStatus::Up => format!(
-                "SHIELD {:.0} / {:.0} (+{:.1}/s)",
-                shield.current, shield.max, shield.regen
+            ShieldStatus::Up => (
+                format!("{:.0}/{:.0}", shield.current, shield.max),
+                MUTED_DIM,
             ),
             ShieldStatus::Overloaded => {
-                format!("SHIELD BREACHED - BACK IN {:.1}s", shield.lockout_remaining)
+                (format!("BREACH {:.1}s", shield.lockout_remaining), ACCENT)
             }
-            ShieldStatus::Recharging => {
-                format!(
-                    "SHIELD RECHARGING {:.0} / {:.0}",
-                    shield.current, shield.max
-                )
-            }
-            ShieldStatus::ChargingUp => {
-                format!("SHIELD CHARGING {:.1}s", shield.chargeup_remaining)
-            }
-            ShieldStatus::ManuallyDisabled => format!(
-                "SHIELD OFF - {:.0} / {:.0} (+{:.1}/s)",
-                shield.current,
-                shield.max,
-                shield.regen * 2.0
+            ShieldStatus::Recharging => (
+                format!("RECHARGE {:.0}/{:.0}", shield.current, shield.max),
+                ACCENT,
             ),
+            ShieldStatus::ChargingUp => (
+                format!("CHARGING {:.1}s", shield.chargeup_remaining),
+                MUTED_DIM,
+            ),
+            ShieldStatus::ManuallyDisabled => ("OFF".to_owned(), MUTED_DIM),
         },
-        _ => "SHIELD --".to_owned(),
+        _ => ("NONE".to_owned(), MUTED_DIM),
     }
 }
 
-/// Offline and disrupted system counts and the module under repair, each as
-/// ` | ...`. Names of offline modules are left to the weapon panel, the
-/// schematic and the feed, so the line stays short on large ships.
-fn systems_status(systems: &ShipSystems) -> String {
-    let mut message = String::new();
+/// Empty when everything works, else how many systems are out or disrupted.
+fn systems_badge(systems: &ShipSystems) -> String {
     let offline = systems.total() - systems.operational();
-    if offline > 0 {
-        let _ = write!(message, " | {offline} OFFLINE");
-    }
-    if let Some(module) = systems
-        .repair_target
-        .and_then(|index| systems.modules.get(index))
-    {
-        let _ = write!(message, " | REPAIRING: {}", module.module.name);
-    }
     let disrupted = systems.disrupted_names().len();
-    if disrupted > 0 {
-        let _ = write!(message, " | {disrupted} DISRUPTED");
+    match (offline, disrupted) {
+        (0, 0) => String::new(),
+        (offline, 0) => format!("{offline} OFFLINE"),
+        (0, disrupted) => format!("{disrupted} DISRUPTED"),
+        (offline, disrupted) => format!("{offline} OFFLINE  {disrupted} DISRUPTED"),
     }
-    message
 }
 
 #[allow(clippy::type_complexity)]
@@ -730,11 +669,34 @@ mod tests {
             Health(ShipHealth::new(Structure::new(100.0), Vec::new())),
             ShipInfo {
                 name: "Test".into(),
-                class: "Interceptor",
                 length: 20.0,
             },
             ShipSystems::default(),
         ));
         app.update();
+    }
+
+    #[test]
+    fn the_shield_text_shows_numbers_while_up_and_a_countdown_when_breached() {
+        let mut shield = ShieldState::new(40.0, 5.0, 4.0);
+        assert_eq!(shield_text(Some(&shield)).0, "40/40");
+        shield.absorb(500.0, 1.0, 1.0);
+        let breached = shield_text(Some(&shield)).0;
+        assert!(breached.starts_with("BREACH "), "{breached}");
+        assert_eq!(shield_text(None).0, "NONE");
+    }
+
+    #[test]
+    fn the_systems_badge_is_empty_until_something_fails() {
+        let mut systems = ShipSystems {
+            modules: vec![
+                crate::ship::tests::module("a", Vec2::ZERO, 10.0),
+                crate::ship::tests::module("b", Vec2::X, 10.0),
+            ],
+            ..ShipSystems::default()
+        };
+        assert_eq!(systems_badge(&systems), "");
+        systems.damage_module(0, 10.0);
+        assert_eq!(systems_badge(&systems), "1 OFFLINE");
     }
 }
