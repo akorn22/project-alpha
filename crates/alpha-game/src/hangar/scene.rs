@@ -32,8 +32,6 @@ const MIN_SCALE: f32 = 0.025;
 const MAX_SCALE: f32 = 2.0;
 const PAN_LIMIT: f32 = 1800.0;
 const GRID_STEP: f32 = 20.0;
-const GRID_HALF_EXTENT: f32 = 2000.0;
-const GRID_LINES: u16 = 200;
 
 pub(super) struct HangarScenePlugin;
 
@@ -755,9 +753,10 @@ fn draw_scene(
     content: Option<Res<GameContent>>,
     refit: Res<FleetRefit>,
     ui: Res<HangarUi>,
+    window: Query<&Window, With<PrimaryWindow>>,
     mut gizmos: Gizmos,
 ) {
-    draw_grid(&view, &mut gizmos);
+    draw_grid(&view, window.single().ok(), &mut gizmos);
 
     let (Some(content), Some(ship)) = (content, refit.selected_ship()) else {
         return;
@@ -972,30 +971,32 @@ fn draw_engine_vectors(hull: &ShipDef, rotate_point: &impl Fn(Vec2) -> Vec2, giz
     }
 }
 
-#[allow(clippy::cast_possible_truncation)]
-fn draw_grid(view: &HangarView, gizmos: &mut Gizmos) {
-    let first = (view.center - Vec2::splat(GRID_HALF_EXTENT)) / GRID_STEP;
-    let start = Vec2::new(first.x.floor(), first.y.floor()) * GRID_STEP;
-    let first_x = first.x.floor() as i64;
-    let first_y = first.y.floor() as i64;
-
-    for index in 0..=GRID_LINES {
-        let offset = f32::from(index) * GRID_STEP;
-        let x = start.x + offset;
-        let y = start.y + offset;
-        // Highlight absolute world lines, not loop indices: otherwise the
-        // major/minor pattern slides and shimmers while panning.
-        let x_major = (first_x + i64::from(index)).rem_euclid(5) == 0;
-        let y_major = (first_y + i64::from(index)).rem_euclid(5) == 0;
+/// Grid lines over the visible area. Absolute world lines decide the
+/// major/minor pattern, so it does not slide or shimmer while panning.
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+fn draw_grid(view: &HangarView, window: Option<&Window>, gizmos: &mut Gizmos) {
+    let half = window.map_or(Vec2::new(1280.0, 720.0), |window| {
+        Vec2::new(window.width(), window.height()) * 0.5
+    }) * view.scale
+        + GRID_STEP;
+    let low = view.center - half;
+    let high = view.center + half;
+    let range =
+        |from: f32, to: f32| (from / GRID_STEP).floor() as i64..=(to / GRID_STEP).ceil() as i64;
+    for index in range(low.x, high.x) {
+        let x = index as f32 * GRID_STEP;
         gizmos.line_2d(
-            Vec2::new(x, start.y),
-            Vec2::new(x, start.y + GRID_HALF_EXTENT * 2.0),
-            grid_color(x_major),
+            Vec2::new(x, low.y),
+            Vec2::new(x, high.y),
+            grid_color(index.rem_euclid(5) == 0),
         );
+    }
+    for index in range(low.y, high.y) {
+        let y = index as f32 * GRID_STEP;
         gizmos.line_2d(
-            Vec2::new(start.x, y),
-            Vec2::new(start.x + GRID_HALF_EXTENT * 2.0, y),
-            grid_color(y_major),
+            Vec2::new(low.x, y),
+            Vec2::new(high.x, y),
+            grid_color(index.rem_euclid(5) == 0),
         );
     }
 }
