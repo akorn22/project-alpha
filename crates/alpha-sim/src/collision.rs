@@ -108,6 +108,19 @@ pub fn segment_circle_entry(
 /// grown by `inflate` along each edge normal (Cyrus–Beck clipping). A segment
 /// starting inside returns 0.
 fn segment_polygon_entry(from: Vec2, to: Vec2, polygon: &[Vec2], inflate: f32) -> Option<f32> {
+    segment_polygon_span(from, to, polygon, inflate).map(|(enter, _)| enter)
+}
+
+/// Parameters `(enter, exit)` in `[0, 1]` between which the segment `from → to`
+/// is inside a convex CCW polygon grown by `inflate`, or `None` if it misses.
+/// A segment starting inside enters at 0.
+#[must_use]
+pub fn segment_polygon_span(
+    from: Vec2,
+    to: Vec2,
+    polygon: &[Vec2],
+    inflate: f32,
+) -> Option<(f32, f32)> {
     let delta = to - from;
     let mut enter = 0.0_f32;
     let mut exit = 1.0_f32;
@@ -136,7 +149,7 @@ fn segment_polygon_entry(from: Vec2, to: Vec2, polygon: &[Vec2], inflate: f32) -
             return None;
         }
     }
-    Some(enter)
+    Some((enter, exit))
 }
 
 /// First entry of the segment `from → to` into a hull placed at `pos` with

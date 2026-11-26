@@ -322,6 +322,10 @@ Omitted fields keep the code defaults. The other fields, with their defaults:
 | `shield_restart_fraction` | 0.0 | share of its pool a shield has when the lockout ends (empty by default) |
 | `shield_disruption_time` | 6.0 | seconds a breach takes out a module that depends completely on the energy grid; the breach's severity (overflow / shield capacity) and each module's `grid_dependence` scale it down |
 | `module_min_exposure` | 0.4 | share of internal damage that reaches modules behind an intact armour region; rises to 1 as the region wears down |
+| `stripped_armor_floor` | 0.08 | share of its armour value a stripped region keeps, so heavy plating still turns some damage |
+| `armor_size_ref` / `armor_size_exponent` | 15 / 1.5 | armour damage is scaled by `(hit damage / armor_size_ref) ^ armor_size_exponent`, so large single hits tear plating open and small ones, beam pulses included, barely scratch it |
+| `armor_size_min` / `armor_size_max` | 0.1 / 4.0 | bounds of that factor |
+| `armor_depth_loss` / `armor_max_layers` | 0.15 / 3 | a shot crosses the armour regions along its path; what gets through one loses this share and meets the next, up to this many regions, so enclosed regions are only reached by shots that get through the outer ones |
 | `module_spread_radius` | 0.4 | radius over which internal damage spreads over modules, as a share of the hull radius (times the type's `spread`) |
 | `module_repair_rate` | 0.05 | share of a module's max health the crew repairs per second |
 | `module_online_fraction` | 0.5 | share of max health at which a disabled module comes back online |

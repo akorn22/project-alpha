@@ -858,6 +858,28 @@ pub struct CombatDef {
     /// the hull radius (before the damage type's own spread multiplier).
     #[serde(default = "default_module_spread_radius")]
     pub module_spread_radius: f32,
+    /// Share of its armour value a stripped region keeps.
+    #[serde(default = "default_stripped_armor_floor")]
+    pub stripped_armor_floor: f32,
+    /// Hit size, in damage, at which armour damage is unscaled.
+    #[serde(default = "default_armor_size_ref")]
+    pub armor_size_ref: f32,
+    /// How steeply armour damage grows with hit size:
+    /// `(damage / armor_size_ref) ^ armor_size_exponent`.
+    #[serde(default = "default_armor_size_exponent")]
+    pub armor_size_exponent: f32,
+    /// Lower and upper bound of that factor.
+    #[serde(default = "default_armor_size_min")]
+    pub armor_size_min: f32,
+    #[serde(default = "default_armor_size_max")]
+    pub armor_size_max: f32,
+    /// Share of the damage that gets through a region that is lost before it
+    /// meets the next region on the shot's path.
+    #[serde(default = "default_armor_depth_loss")]
+    pub armor_depth_loss: f32,
+    /// Most armour regions one shot can cross.
+    #[serde(default = "default_armor_max_layers")]
+    pub armor_max_layers: u8,
     /// Share of a module's max health the crew repairs per second, assuming a
     /// full crew. The crew works on one module at a time.
     #[serde(default = "default_module_repair_rate")]
@@ -910,6 +932,27 @@ fn default_module_min_exposure() -> f32 {
 }
 fn default_module_spread_radius() -> f32 {
     0.4
+}
+fn default_stripped_armor_floor() -> f32 {
+    0.08
+}
+fn default_armor_size_ref() -> f32 {
+    15.0
+}
+fn default_armor_size_exponent() -> f32 {
+    1.5
+}
+fn default_armor_size_min() -> f32 {
+    0.1
+}
+fn default_armor_size_max() -> f32 {
+    4.0
+}
+fn default_armor_depth_loss() -> f32 {
+    0.15
+}
+fn default_armor_max_layers() -> u8 {
+    3
 }
 fn default_module_repair_rate() -> f32 {
     0.05

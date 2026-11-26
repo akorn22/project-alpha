@@ -1120,12 +1120,14 @@ pub(crate) mod tests {
         let (mut first_off, mut hits) = (None, 0);
         while !health.is_destroyed() && hits < 5000 {
             hits += 1;
-            let result = health.resolve_hit_with_rules(point, damage, DamageType::Kinetic, &rules);
+            // The shot travels towards the centre of the hull.
+            let result =
+                health.resolve_hit_along(point, -point, damage, DamageType::Kinetic, &rules);
             let outcome = apply_internal_damage(
                 &mut systems,
                 &mut health,
                 None,
-                point,
+                result.internal_point,
                 result.internal_damage,
                 radius * 0.4 * result.spread,
             );
@@ -1135,6 +1137,54 @@ pub(crate) mod tests {
             }
         }
         (first_off.unwrap_or(usize::MAX), hits)
+    }
+
+    #[test]
+    fn a_big_shot_through_the_bastions_bow_reaches_its_enclosed_sections() {
+        use alpha_content::load_mods;
+        use alpha_sim::damage::{DamageRules, DamageType};
+        use std::path::Path;
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/mods");
+        let report = load_mods(&root);
+        let scenario = report
+            .db
+            .scenario(&"base.scenario.taskforce".parse().unwrap())
+            .expect("taskforce");
+        let build = report.db.build_ship(&scenario.player).expect("cruiser");
+        let mut health = Health::from_build(&build);
+        health.shield = None;
+        let rules = DamageRules::default();
+        let before: Vec<f32> = health.armor.iter().map(|region| region.health).collect();
+        // A spinal slug straight down the keel, nose first.
+        let nose = Vec2::new(105.0, 0.0);
+        health.resolve_hit_along(nose, -Vec2::X, 95.0, DamageType::Kinetic, &rules);
+        let hurt = |id: &str| {
+            let index = health
+                .armor
+                .iter()
+                .position(|region| region.id == id)
+                .unwrap();
+            health.armor[index].health < before[index]
+        };
+        assert!(hurt("bow"), "the struck region");
+        assert!(hurt("fore"), "the enclosed section behind it");
+        assert!(hurt("core"), "and the one behind that");
+        assert!(
+            !hurt("port") && !hurt("starboard"),
+            "the flanks are off the path"
+        );
+
+        // A small round from the same spot only scratches the bow plating.
+        let mut health = Health::from_build(&build);
+        health.shield = None;
+        health.resolve_hit_along(nose, -Vec2::X, 8.0, DamageType::Kinetic, &rules);
+        let index = health
+            .armor
+            .iter()
+            .position(|region| region.id == "core")
+            .unwrap();
+        assert!((health.armor[index].health - before[index]).abs() < 1e-3);
     }
 
     #[test]

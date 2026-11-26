@@ -211,6 +211,12 @@ fn check_combat(problems: &mut Vec<ContentError>, combat: &Sourced<CombatDef>) {
         ("shield_disruption_time", combat.shield_disruption_time),
         ("module_min_exposure", combat.module_min_exposure),
         ("module_spread_radius", combat.module_spread_radius),
+        ("stripped_armor_floor", combat.stripped_armor_floor),
+        ("armor_size_ref", combat.armor_size_ref),
+        ("armor_size_exponent", combat.armor_size_exponent),
+        ("armor_size_min", combat.armor_size_min),
+        ("armor_size_max", combat.armor_size_max),
+        ("armor_depth_loss", combat.armor_depth_loss),
         ("module_repair_rate", combat.module_repair_rate),
     ] {
         if !non_negative(value) {

@@ -20,6 +20,13 @@
     shield_disruption_time: 6.0,
     module_min_exposure: 0.4,
     module_spread_radius: 0.4,
+    stripped_armor_floor: 0.08,
+    armor_size_ref: 15.0,
+    armor_size_exponent: 1.5,
+    armor_size_min: 0.1,
+    armor_size_max: 4.0,
+    armor_depth_loss: 0.15,
+    armor_max_layers: 3,
     module_repair_rate: 0.05,
     module_online_fraction: 0.5,
     damage_types: (

@@ -203,11 +203,21 @@ visuals and module placement; the first pass uses the circle entry point.
 Each weapon has a damage type. First formula:
 
 ```text
-effective_armor  = if stripped { 0 } else { region.armor * type.armor_resistance }
-penetration      = damage / max(damage + effective_armor, EPS)     // damage > 0 is validated
-armor_damage     = if stripped { 0 } else { damage * (1 - penetration) * type.armor_damage }
-structure_damage = damage * penetration * type.structure_damage
+effective_armor = region.armor * type.armor_resistance * (stripped ? stripped_armor_floor : 1)
+penetration     = damage / max(damage + effective_armor, EPS)     // damage > 0 is validated
+size_factor     = clamp((damage / armor_size_ref) ^ armor_size_exponent, armor_size_min, armor_size_max)
+armor_damage    = if stripped { 0 } else { damage * type.armor_damage * size_factor }
+through         = damage * penetration
+hull_damage     = through * type.hull_share * type.structure_damage
+internal_damage = through * (1 - type.hull_share) * type.module_damage * exposure
 ```
+
+A shot with a path crosses up to `armor_max_layers` regions: `through` of one
+region, reduced by `armor_depth_loss`, is the damage that meets the next region
+along the path (regions the path only grazes are skipped); the last region
+reached decides `through` and the exposure, and the internal damage centres on
+where the shot entered it. Enclosed regions (the Bastion's `fore` and `core`)
+are therefore only struck by shots that get through the outer ones.
 
 Properties:
 

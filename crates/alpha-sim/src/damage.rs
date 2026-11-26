@@ -8,11 +8,18 @@
 //! damage (ship modules), so nothing is counted twice. Intact armour shields
 //! the internals: they are exposed in proportion to how worn the region is.
 //!
+//! A shot with a direction crosses the regions along its path, not only the
+//! one it entered: what gets through one region (a little less for the
+//! distance) meets the next, up to `max_layers`, so enclosed regions behind
+//! the outer plating are real bulkheads. Armour damage is biased heavily
+//! towards large single hits (see `size_factor`), and a stripped region still
+//! keeps a small share of its armour value.
+//!
 //! Keeping this in `alpha-sim` makes the formula testable and replayable. The
 //! game owns the polygon data and the visuals; this module only does geometry
 //! and arithmetic.
 
-use crate::collision::closest_point_on_segment;
+use crate::collision::{closest_point_on_segment, segment_polygon_span};
 use crate::shield::ShieldState;
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
@@ -121,6 +128,35 @@ pub struct DamageRules {
     /// Share of the internal damage that reaches modules behind an intact
     /// armour region. It rises to 1 as the region wears down.
     pub min_exposure: f32,
+    /// Share of its armour value a stripped region keeps.
+    pub stripped_armor_floor: f32,
+    /// Hit size, in damage, at which armour damage is unscaled.
+    pub armor_size_ref: f32,
+    /// How steeply armour damage grows with hit size: the factor is
+    /// `(damage / armor_size_ref) ^ armor_size_exponent`.
+    pub armor_size_exponent: f32,
+    /// Bounds of that factor.
+    pub armor_size_min: f32,
+    pub armor_size_max: f32,
+    /// Share of the damage that gets through a region that is lost crossing it
+    /// before it meets the next one.
+    pub depth_loss: f32,
+    /// Most armour regions one shot can cross.
+    pub max_layers: u8,
+}
+
+impl DamageRules {
+    /// How much a single hit of `damage` strips armour, relative to its
+    /// nominal armour damage: small hits barely scratch plating, large ones
+    /// tear it open.
+    #[must_use]
+    pub fn size_factor(&self, damage: f32) -> f32 {
+        let ratio = damage.max(0.0) / self.armor_size_ref.max(f32::EPSILON);
+        ratio.powf(self.armor_size_exponent).clamp(
+            self.armor_size_min,
+            self.armor_size_max.max(self.armor_size_min),
+        )
+    }
 }
 
 impl Default for DamageRules {
@@ -175,6 +211,13 @@ impl Default for DamageRules {
                 overflow_factor: 2.0,
             },
             min_exposure: 0.4,
+            stripped_armor_floor: 0.08,
+            armor_size_ref: 15.0,
+            armor_size_exponent: 1.5,
+            armor_size_min: 0.1,
+            armor_size_max: 4.0,
+            depth_loss: 0.15,
+            max_layers: 3,
         }
     }
 }
@@ -278,6 +321,8 @@ impl ShipHealth {
         self.resolve_hit_with_rules(local_point, damage, damage_type, &DamageRules::default())
     }
 
+    /// Resolve one hit at a hull-local impact point, against the region it
+    /// strikes only. See [`Self::resolve_hit_along`] for shots with a path.
     pub fn resolve_hit_with_rules(
         &mut self,
         local_point: Vec2,
@@ -285,35 +330,23 @@ impl ShipHealth {
         damage_type: DamageType,
         rules: &DamageRules,
     ) -> HitResult {
-        let region_index = nearest_region(&self.armor, local_point);
-        self.resolve_hit_in_region_with_rules(region_index, damage, damage_type, rules)
+        self.resolve_hit_along(local_point, Vec2::ZERO, damage, damage_type, rules)
     }
 
-    /// Resolve a hit against a specific region. Exposed separately so callers
-    /// that already selected a region (blasts, collisions) do not redo it.
-    pub fn resolve_hit_in_region(
+    /// Resolve one hit entering the hull at `local_point` and travelling along
+    /// `direction` (hull-local, need not be normalised; zero means it only
+    /// meets the region it strikes). Damage that gets through a region goes on
+    /// to the next region along the path, up to `rules.max_layers`.
+    pub fn resolve_hit_along(
         &mut self,
-        region_index: Option<usize>,
-        damage: f32,
-        damage_type: DamageType,
-    ) -> HitResult {
-        self.resolve_hit_in_region_with_rules(
-            region_index,
-            damage,
-            damage_type,
-            &DamageRules::default(),
-        )
-    }
-
-    pub fn resolve_hit_in_region_with_rules(
-        &mut self,
-        region_index: Option<usize>,
+        local_point: Vec2,
+        direction: Vec2,
         damage: f32,
         damage_type: DamageType,
         rules: &DamageRules,
     ) -> HitResult {
         if damage <= 0.0 || self.is_destroyed() {
-            return HitResult::ignored(region_index);
+            return HitResult::ignored(nearest_region(&self.armor, local_point));
         }
 
         let profile = rules.profile(damage_type);
@@ -341,42 +374,63 @@ impl ShipHealth {
             };
         }
 
+        let layers = self.layers_along(local_point, direction, rules.max_layers);
         let mut armor_damage = 0.0;
-        // Share of the hit that gets through the armour.
-        let mut penetration = 1.0;
-        let mut exposure = 1.0;
         let mut newly_stripped = false;
-
-        if let Some(index) = region_index
-            && let Some(region) = self.armor.get_mut(index)
-            && !region.stripped
-        {
-            let effective_armor = region.armor.max(0.0) * profile.armor_resistance;
-            let denominator = (damage + effective_armor).max(f32::EPSILON);
-            penetration = (damage / denominator).clamp(0.0, 1.0);
-            armor_damage = damage * (1.0 - penetration) * profile.armor_damage;
-
-            region.health = (region.health - armor_damage).max(0.0);
-            if region.health <= 0.0 {
-                region.stripped = true;
-                newly_stripped = true;
+        // What reaches the hull and the internals, how exposed the last region
+        // left them, and where the shot ended.
+        let mut through = damage;
+        let mut exposure = 1.0;
+        let mut internal_point = local_point;
+        let mut incoming = damage;
+        for &(index, entry) in &layers {
+            if incoming <= MIN_LAYER_DAMAGE {
+                through = 0.0;
+                break;
+            }
+            let Some(region) = self.armor.get_mut(index) else {
+                continue;
+            };
+            let floor = if region.stripped {
+                rules.stripped_armor_floor
+            } else {
+                1.0
+            };
+            let effective_armor = region.armor.max(0.0) * profile.armor_resistance * floor;
+            let penetration =
+                (incoming / (incoming + effective_armor).max(f32::EPSILON)).clamp(0.0, 1.0);
+            if !region.stripped {
+                let dealt = incoming * profile.armor_damage * rules.size_factor(incoming);
+                armor_damage += dealt;
+                region.health = (region.health - dealt).max(0.0);
+                if region.health <= 0.0 {
+                    region.stripped = true;
+                    newly_stripped = true;
+                }
+            }
+            through = incoming * penetration;
+            incoming = through * (1.0 - rules.depth_loss.clamp(0.0, 1.0));
+            internal_point = entry;
+            exposure = if region.stripped {
+                1.0
             } else {
                 let min_exposure = rules.min_exposure.clamp(0.0, 1.0);
-                exposure = min_exposure + (1.0 - min_exposure) * (1.0 - region.fraction());
-            }
+                min_exposure + (1.0 - min_exposure) * (1.0 - region.fraction())
+            };
         }
 
-        let through = damage * penetration;
         let hull_share = profile.hull_share.clamp(0.0, 1.0);
         let structure_damage = through * hull_share * profile.structure_damage;
         let internal_damage = through * (1.0 - hull_share) * profile.module_damage * exposure;
 
         let outcome = self.structure.damage(structure_damage);
         HitResult {
-            region: region_index,
+            region: layers.first().map(|&(index, _)| index),
             armor_damage,
             structure_damage,
             internal_damage,
+            internal_point,
+            layers: u8::try_from(layers.len()).unwrap_or(u8::MAX),
             spread: profile.spread,
             destroyed: outcome == Damage::Destroyed,
             newly_stripped,
@@ -387,7 +441,53 @@ impl ShipHealth {
             shield_severity,
         }
     }
+
+    /// The armour regions a shot crosses, in order, with the hull-local point
+    /// where it enters each. The struck region comes first; with a direction,
+    /// the regions further along the path follow, nearest first, up to
+    /// `max_layers`. Regions the path only grazes are skipped.
+    fn layers_along(&self, point: Vec2, direction: Vec2, max_layers: u8) -> Vec<(usize, Vec2)> {
+        let Some(first) = nearest_region(&self.armor, point) else {
+            return Vec::new();
+        };
+        let mut layers = vec![(first, point)];
+        let direction = direction.normalize_or_zero();
+        if direction == Vec2::ZERO || max_layers <= 1 {
+            return layers;
+        }
+        let reach = self
+            .armor
+            .iter()
+            .flat_map(|region| region.polygon.iter())
+            .map(|vertex| vertex.distance(point))
+            .fold(0.0_f32, f32::max)
+            + 1.0;
+        let to = point + direction * reach;
+        let mut behind: Vec<(f32, usize)> = self
+            .armor
+            .iter()
+            .enumerate()
+            .filter(|(index, region)| *index != first && region.polygon.len() >= 3)
+            .filter_map(|(index, region)| {
+                let (enter, exit) = segment_polygon_span(point, to, &region.polygon, 0.0)?;
+                ((exit - enter) * reach >= MIN_LAYER_THICKNESS).then_some((enter, index))
+            })
+            .collect();
+        behind.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        layers.extend(
+            behind
+                .into_iter()
+                .take(usize::from(max_layers) - 1)
+                .map(|(enter, index)| (index, point + direction * (enter * reach))),
+        );
+        layers
+    }
 }
+
+/// Damage below this is gone after crossing a region.
+const MIN_LAYER_DAMAGE: f32 = 1.0;
+/// A region the path crosses for less than this is only grazed and ignored.
+const MIN_LAYER_THICKNESS: f32 = 1.0;
 
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -400,6 +500,11 @@ pub struct HitResult {
     /// how exposed the struck region left them. The caller spreads it over the
     /// modules around the impact.
     pub internal_damage: f32,
+    /// Hull-local point where the shot ended, the centre of the internal damage:
+    /// where it entered the last region it reached.
+    pub internal_point: Vec2,
+    /// How many armour regions the shot crossed.
+    pub layers: u8,
     /// The damage type's multiplier on the spread radius.
     pub spread: f32,
     pub destroyed: bool,
@@ -423,6 +528,8 @@ impl HitResult {
             armor_damage: 0.0,
             structure_damage: 0.0,
             internal_damage: 0.0,
+            internal_point: Vec2::ZERO,
+            layers: 0,
             spread: 1.0,
             destroyed: false,
             newly_stripped: false,
@@ -622,8 +729,11 @@ mod tests {
         let mut health = ShipHealth::new(Structure::new(1000.0), vec![stripped]);
         let profile = rules.profile(DamageType::Kinetic);
         let hit = health.resolve_hit_with_rules(Vec2::ZERO, 40.0, DamageType::Kinetic, &rules);
+        let floor = 10.0 * profile.armor_resistance * rules.stripped_armor_floor;
+        let through = 40.0 * 40.0 / (40.0 + floor);
         assert!(
-            (hit.internal_damage - 40.0 * (1.0 - profile.hull_share) * profile.module_damage).abs()
+            (hit.internal_damage - through * (1.0 - profile.hull_share) * profile.module_damage)
+                .abs()
                 < 1e-3
         );
     }
@@ -666,13 +776,168 @@ mod tests {
     }
 
     #[test]
-    fn low_damage_is_mostly_absorbed_by_armour() {
+    fn small_hits_barely_scratch_the_plate_and_mostly_stop() {
         let mut health = ShipHealth::new(Structure::new(100.0), vec![region("core", 20.0, 100.0)]);
         let hit = health.resolve_hit(Vec2::ZERO, 10.0, DamageType::Kinetic);
         assert_eq!(hit.region, Some(0));
-        assert!(hit.armor_damage > hit.structure_damage);
+        assert!(
+            hit.armor_damage < 10.0 * 0.8,
+            "a small hit does less than the unscaled armour damage: {}",
+            hit.armor_damage
+        );
         assert!(health.structure.current > 95.0);
         assert!(health.armor[0].health < 100.0);
+    }
+
+    #[test]
+    fn armour_damage_is_biased_towards_large_hits() {
+        let rules = DamageRules::default();
+        let strip = |damage: f32| {
+            let mut health =
+                ShipHealth::new(Structure::new(10_000.0), vec![region("core", 20.0, 1000.0)]);
+            health
+                .resolve_hit_with_rules(Vec2::ZERO, damage, DamageType::Kinetic, &rules)
+                .armor_damage
+        };
+        // Per point of damage, a big slug strips far more plating than a small
+        // round, and the effect is not capped by the armour value.
+        assert!(strip(95.0) / 95.0 > 2.0 * (strip(20.0) / 20.0));
+        assert!(strip(500.0) > 4.0 * strip(95.0));
+        // A beam pulse is a tiny instance.
+        assert!(strip(4.5) / 4.5 < 0.3 * (strip(20.0) / 20.0));
+        let factors = [1.0, 20.0, 40.0, 95.0, 1000.0].map(|damage| rules.size_factor(damage));
+        assert!(factors.windows(2).all(|pair| pair[0] <= pair[1]));
+        assert!((factors[0] - rules.armor_size_min).abs() < 1e-6);
+        assert!((factors[4] - rules.armor_size_max).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_stripped_region_still_turns_a_little() {
+        let rules = DamageRules::default();
+        let through = |armor: f32| {
+            let mut stripped = region("core", armor, 5.0);
+            stripped.stripped = true;
+            stripped.health = 0.0;
+            let mut health = ShipHealth::new(Structure::new(10_000.0), vec![stripped]);
+            let hit = health.resolve_hit_with_rules(Vec2::ZERO, 20.0, DamageType::Kinetic, &rules);
+            hit.structure_damage + hit.internal_damage
+        };
+        let bare = through(0.0);
+        let heavy = through(100.0);
+        assert!(
+            heavy < bare,
+            "heavy armour keeps turning damage when stripped"
+        );
+        assert!(heavy > 0.5 * bare, "but only a little");
+    }
+
+    /// Three plates in a row along +X: outer, middle, inner.
+    fn bulkheads(armor: f32, health: f32) -> ShipHealth {
+        let plate = |id: &str, from: f32| {
+            ArmorRegion::new(
+                id,
+                vec![
+                    Vec2::new(from, -10.0),
+                    Vec2::new(from + 10.0, -10.0),
+                    Vec2::new(from + 10.0, 10.0),
+                    Vec2::new(from, 10.0),
+                ],
+                armor,
+                health,
+            )
+        };
+        ShipHealth::new(
+            Structure::new(10_000.0),
+            vec![
+                plate("outer", 0.0),
+                plate("middle", 10.0),
+                plate("inner", 20.0),
+            ],
+        )
+    }
+
+    #[test]
+    fn a_big_shot_crosses_the_regions_along_its_path_and_a_small_one_stops() {
+        let rules = DamageRules::default();
+        let mut big = bulkheads(10.0, 1000.0);
+        let hit = big.resolve_hit_along(
+            Vec2::new(0.0, 0.0),
+            Vec2::X,
+            400.0,
+            DamageType::Kinetic,
+            &rules,
+        );
+        assert_eq!(hit.layers, 3);
+        assert!(
+            big.armor.iter().all(|region| region.health < 1000.0),
+            "all three are struck"
+        );
+        assert!(hit.internal_point.x >= 20.0, "it ends in the inner plate");
+
+        let mut small = bulkheads(40.0, 1000.0);
+        let hit = small.resolve_hit_along(
+            Vec2::new(0.0, 0.0),
+            Vec2::X,
+            8.0,
+            DamageType::Kinetic,
+            &rules,
+        );
+        assert!(hit.layers >= 1);
+        assert!(
+            small.armor[2].health >= 1000.0,
+            "a small hit never reaches the inner plate"
+        );
+    }
+
+    #[test]
+    fn enclosed_regions_are_only_reached_through_the_outer_ones() {
+        let rules = DamageRules::default();
+        let mut health = bulkheads(10.0, 1000.0);
+        // Without a path, only the struck region is touched.
+        health.resolve_hit_with_rules(Vec2::new(0.0, 0.0), 400.0, DamageType::Kinetic, &rules);
+        assert!(health.armor[0].health < 1000.0);
+        assert!((health.armor[1].health - 1000.0).abs() < 1e-3);
+        assert!((health.armor[2].health - 1000.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn depth_loss_and_the_layer_limit_cap_how_far_a_shot_goes() {
+        let limited = DamageRules {
+            max_layers: 2,
+            ..DamageRules::default()
+        };
+        let mut health = bulkheads(10.0, 1000.0);
+        let hit =
+            health.resolve_hit_along(Vec2::ZERO, Vec2::X, 400.0, DamageType::Kinetic, &limited);
+        assert_eq!(hit.layers, 2);
+        assert!((health.armor[2].health - 1000.0).abs() < 1e-3);
+
+        let lossy = DamageRules {
+            depth_loss: 1.0,
+            ..DamageRules::default()
+        };
+        let mut health = bulkheads(10.0, 1000.0);
+        let hit = health.resolve_hit_along(Vec2::ZERO, Vec2::X, 400.0, DamageType::Kinetic, &lossy);
+        assert!(hit.layers >= 1);
+        assert!(
+            (health.armor[1].health - 1000.0).abs() < 1e-3,
+            "nothing left to cross"
+        );
+    }
+
+    #[test]
+    fn a_path_that_only_grazes_a_region_ignores_it() {
+        let rules = DamageRules::default();
+        let mut health = bulkheads(10.0, 1000.0);
+        // Diagonally out through the corner where the next plate begins.
+        let hit = health.resolve_hit_along(
+            Vec2::new(0.0, 0.0),
+            Vec2::new(1.0, 1.0),
+            400.0,
+            DamageType::Kinetic,
+            &rules,
+        );
+        assert_eq!(hit.layers, 1);
     }
 
     #[test]

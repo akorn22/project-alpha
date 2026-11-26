@@ -137,13 +137,19 @@ pub fn ship_collisions(
         };
 
         let local_impact = Vec2::from_angle(-body.state.heading).rotate(point - body.state.pos);
-        let result =
-            health.resolve_hit_with_rules(local_impact, amount, DamageType::Kinetic, &rules.damage);
+        // A ram drives inwards, towards the centre of the hull.
+        let result = health.resolve_hit_along(
+            local_impact,
+            -local_impact,
+            amount,
+            DamageType::Kinetic,
+            &rules.damage,
+        );
         let internal = apply_internal_damage(
             &mut systems,
             &mut health,
             energy.as_deref_mut().map(|energy| &mut energy.0),
-            local_impact,
+            result.internal_point,
             result.internal_damage,
             body.radius() * rules.module_spread_radius * result.spread,
         );
@@ -271,8 +277,11 @@ mod tests {
             .add_systems(Update, ship_collisions);
         let (mut a_body, a_health, a_systems) =
             test_ship(Vec2::ZERO, Vec2::new(closing * 0.5, 0.0), 100_000.0);
-        let (mut b_body, b_health, b_systems) =
-            test_ship(Vec2::new(19.0, 0.0), Vec2::new(-closing * 0.5, 0.0), 100_000.0);
+        let (mut b_body, b_health, b_systems) = test_ship(
+            Vec2::new(19.0, 0.0),
+            Vec2::new(-closing * 0.5, 0.0),
+            100_000.0,
+        );
         a_body.params.mass = mass;
         b_body.params.mass = mass;
         let a = app.world_mut().spawn((a_body, a_health, a_systems)).id();

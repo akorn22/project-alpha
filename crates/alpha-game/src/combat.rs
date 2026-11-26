@@ -115,6 +115,9 @@ pub struct ProjectileImpact {
     pub damage: f32,
     pub damage_type: DamageType,
     pub impulse: Vec2,
+    /// World-space direction the hit travels in, for crossing the armour
+    /// regions behind the struck one. Zero for a hit with no path.
+    pub direction: Vec2,
 }
 
 type ShipQuery<'w, 's> = Query<
@@ -642,6 +645,7 @@ fn resolve_hitscans(
                 damage: hitscan.damage * hitscan.projectile.damage_factor(ship_t * hitscan.range),
                 damage_type: hitscan.damage_type,
                 impulse: Vec2::ZERO,
+                direction: hitscan.direction,
             });
         }
         spawn_beam_flash(&mut commands, hitscan.from, end);
@@ -864,6 +868,7 @@ fn step_bullets(
             damage: bullet.projectile.damage,
             damage_type: bullet.projectile.damage_type,
             impulse,
+            direction: bullet.projectile.vel - target_velocity,
         });
 
         if let Some(blast_radius) = bullet.projectile.projectile.blast_radius
@@ -900,6 +905,7 @@ fn step_bullets(
                     damage: bullet.projectile.damage * scale,
                     damage_type: bullet.projectile.damage_type,
                     impulse: blast_impulse,
+                    direction: radial,
                 });
             }
         }
@@ -948,8 +954,10 @@ fn apply_impacts(
         }
         let local_impact =
             Vec2::from_angle(-body.state.heading).rotate(impact.point - body.state.pos);
-        let result = health.resolve_hit_with_rules(
+        let local_direction = Vec2::from_angle(-body.state.heading).rotate(impact.direction);
+        let result = health.resolve_hit_along(
             local_impact,
+            local_direction,
             impact.damage,
             impact.damage_type,
             &rules.damage,
@@ -968,7 +976,7 @@ fn apply_impacts(
             &mut systems,
             &mut health,
             energy.as_deref_mut().map(|energy| &mut energy.0),
-            local_impact,
+            result.internal_point,
             result.internal_damage,
             body.radius() * rules.module_spread_radius * result.spread,
         );

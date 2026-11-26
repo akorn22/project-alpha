@@ -657,3 +657,32 @@ together, and shield breakers like ion matter for the systems rather than the
 hull. Numbers are first estimates to be balanced with more module and weapon
 families. Armour layers, the armour floor and large-hit bias, and enclosed
 armour regions that cannot be hit yet are the next steps of the damage rework.
+
+## 0031 — Armour is crossed in layers; armour damage favours large hits; stripped plating keeps a floor
+
+**Context:** a shot only ever met the region it entered, so enclosed regions like
+the Bastion's `fore` and `core` could never be hit and plating there was wasted.
+Armour damage was `D * A / (D + A)`, which saturates at the armour value, so a
+heavy slug stripped plating no better than a light round, and a stripped region
+stopped nothing at all, so armour tanking fell off a cliff in a long fight.
+
+**Decision:**
+
+* A shot with a direction crosses the regions along its path (at most
+  `armor_max_layers`). The damage that gets through a region, less
+  `armor_depth_loss`, meets the next; the last region reached decides what
+  reaches hull and internals and where the internal damage is centred. Blasts
+  and collisions travel inwards from the border point.
+* Armour damage is `damage * armor_damage * size_factor`, with `size_factor =
+  clamp((damage / armor_size_ref) ^ armor_size_exponent, min, max)`. Big single
+  hits, especially slugs and torpedoes, tear plating open; small ones and beam
+  pulses barely scratch it. Beams are penalised on purpose: they are a pressure
+  weapon, not an armour breaker.
+* A stripped region keeps `stripped_armor_floor` (8%) of its armour value.
+
+**Consequences:** big guns and limited torpedoes become the way to bring down
+large ships, heavy armour and layered hulls are durable against small weapons,
+and enclosed sections and the plating in them matter. Overall time-to-kill
+against small weapons rises (a fighter takes roughly twice as many pulse-laser
+hits, the cruiser several times more autocannon hits), and beams are very weak
+against armour. Numbers are first estimates for the balance pass.
