@@ -10,6 +10,7 @@ use alpha_content::prelude::{
     AiOrder, Difficulty, GoodId, Ingredient, ScenarioDef, ScenarioId, ShipSpawn,
 };
 use glam::Vec2;
+use serde::{Deserialize, Serialize};
 
 /// A hostile fleet this close to the player starts a fight, in system units.
 pub const CONTACT_RADIUS: f64 = 40.0;
@@ -29,7 +30,7 @@ const SIDE_X: f32 = 900.0;
 const LANE: f32 = 350.0;
 
 /// A destroyed fleet, waiting to be built again from goods.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Rebuild {
     /// The fleet as it was first built.
     pub fleet: NpcFleet,

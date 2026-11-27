@@ -12,6 +12,7 @@ use crate::fleets::{self, FleetId, NpcFleet};
 use crate::system::{StationId, System};
 use alpha_content::prelude::{ContentDb, ShipSpawn};
 use glam::DVec2;
+use serde::{Deserialize, Serialize};
 use std::f64::consts::TAU;
 
 /// Fixed steps per real second at any speed (matches the game's fixed clock).
@@ -29,7 +30,7 @@ const ARRIVE_RADIUS: f64 = 12.0;
 /// How far from a shipyard the fleet starts, in system units.
 const START_OFFSET: f64 = 2.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum TimeSpeed {
     Paused,
     #[default]
@@ -84,7 +85,7 @@ impl TimeSpeed {
 }
 
 /// The player's fleet as one marker on the system map.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Fleet {
     pub position: DVec2,
     /// Units per game day.
@@ -114,9 +115,9 @@ pub struct Campaign {
     /// [`Campaign::take_contact`] and starts the fight.
     pub(crate) pending_contact: Option<FleetId>,
     /// Where the fleet is docked, if it is.
-    docked: Option<StationId>,
+    pub(crate) docked: Option<StationId>,
     /// The speed to go back to when undocking.
-    resume: TimeSpeed,
+    pub(crate) resume: TimeSpeed,
 }
 
 impl Campaign {

@@ -12,6 +12,7 @@ use alpha_content::prelude::{
 };
 use alpha_sim::rng::Rng;
 use glam::DVec2;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// A fleet is docked once it is this close to its station, in system units.
@@ -31,11 +32,11 @@ const LURK_RADIUS: f64 = 12.0;
 const INTERCEPT_RANGE: f64 = 600.0;
 const GIVE_UP_RANGE: f64 = 1200.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct FleetId(pub u16);
 
 /// What a fleet is doing.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Plan {
     /// Docked until day `until`, then looks for the next job.
     Docked { station: StationId, until: f64 },
@@ -74,7 +75,7 @@ impl Presence {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NpcFleet {
     pub id: FleetId,
     pub template: FleetTemplateId,

@@ -10,6 +10,7 @@ rust-version.workspace = true
 alpha-content.workspace = true
 alpha-sim.workspace = true
 glam.workspace = true
+serde.workspace = true
 thiserror.workspace = true
 
 [lints]

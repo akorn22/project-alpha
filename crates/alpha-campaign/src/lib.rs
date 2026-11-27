@@ -11,6 +11,7 @@ pub mod encounter;
 pub mod fleets;
 pub mod generate;
 pub mod orbit;
+pub mod snapshot;
 pub mod system;
 
 pub use campaign::{CRUISE_SPEED, Campaign, Fleet, TimeSpeed};
@@ -20,4 +21,5 @@ pub use encounter::{Aftermath, BattleResult, CONTACT_RADIUS, Rebuild};
 pub use fleets::{FleetId, NpcFleet, Plan, Presence};
 pub use generate::{GenError, generate};
 pub use orbit::Orbit;
+pub use snapshot::{RestoreError, Snapshot, StationSnapshot};
 pub use system::{Body, BodyId, BodyKind, Station, StationId, System, Well};

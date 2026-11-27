@@ -8,13 +8,14 @@ use crate::economy::Refusal;
 use crate::economy::{Item, ItemQuote, ItemRefusal};
 use crate::system::StationId;
 use alpha_content::prelude::{GoodId, ModuleId, ShipSpawn};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// The fleet can dock at a station this close, in system units.
 pub const DOCK_RADIUS: f64 = 25.0;
 
 /// What the player owns. The only money in the simulation.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Player {
     pub credits: i64,
     pub cargo: BTreeMap<GoodId, u32>,
