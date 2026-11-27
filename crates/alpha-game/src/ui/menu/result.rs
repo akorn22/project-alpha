@@ -7,6 +7,7 @@ use bevy::prelude::*;
 use super::{
     MenuClick, MenuCursor, SelectedScenario, confirmed, navigate, spawn_hint, spawn_root, spawn_row,
 };
+use crate::campaign::CampaignBattle;
 use crate::content::GameContent;
 use crate::render::style;
 use crate::ship::arena::RunStats;
@@ -18,10 +19,17 @@ pub(super) struct ResultPlugin;
 
 impl Plugin for ResultPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(OnEnter(AppState::Dead), setup)
-            .add_systems(OnEnter(AppState::Victory), setup)
-            .add_systems(Update, update.run_if(in_result))
-            .add_systems(Update, update_run_stats.run_if(in_state(AppState::Combat)));
+        // A fight that began on the campaign map is resolved there instead.
+        app.add_systems(
+            OnEnter(AppState::Dead),
+            setup.run_if(not(resource_exists::<CampaignBattle>)),
+        )
+        .add_systems(
+            OnEnter(AppState::Victory),
+            setup.run_if(not(resource_exists::<CampaignBattle>)),
+        )
+        .add_systems(Update, update.run_if(in_result))
+        .add_systems(Update, update_run_stats.run_if(in_state(AppState::Combat)));
     }
 }
 

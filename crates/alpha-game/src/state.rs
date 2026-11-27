@@ -84,6 +84,7 @@ fn restart(mut next: ResMut<NextState<AppState>>) {
     next.set(AppState::Combat);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn global_keys(
     keys: Res<ButtonInput<KeyCode>>,
     state: Res<State<AppState>>,
@@ -92,6 +93,7 @@ fn global_keys(
     mut assist: ResMut<AutoStabilize>,
     mut virtual_time: ResMut<Time<Virtual>>,
     mut next: ResMut<NextState<AppState>>,
+    battle: Option<Res<crate::campaign::CampaignBattle>>,
 ) {
     let combat = *state.get() == AppState::Combat;
 
@@ -133,7 +135,8 @@ fn global_keys(
         state.get(),
         AppState::Combat | AppState::Dead | AppState::Victory
     );
-    if restarts && !tactical.active && keys.just_pressed(KeyCode::KeyR) {
+    // No retrying a fight from the campaign map.
+    if restarts && battle.is_none() && !tactical.active && keys.just_pressed(KeyCode::KeyR) {
         next.set(AppState::Restart);
     }
 

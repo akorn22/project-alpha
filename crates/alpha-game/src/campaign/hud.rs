@@ -3,6 +3,7 @@
 use bevy::prelude::*;
 
 use super::ActiveCampaign;
+use super::battle::CampaignNotice;
 use crate::state::AppState;
 use crate::ui::kit::{self, DIM, VALUE, label};
 
@@ -90,6 +91,8 @@ fn dock_prompt(campaign: &alpha_campaign::Campaign) -> Option<String> {
 #[allow(clippy::type_complexity)]
 fn update(
     campaign: Res<ActiveCampaign>,
+    notice: Res<CampaignNotice>,
+    time: Res<Time<Real>>,
     mut status: Query<&mut Text, (With<StatusText>, Without<WarningText>, Without<PurseText>)>,
     mut purse: Query<&mut Text, (With<PurseText>, Without<WarningText>, Without<StatusText>)>,
     mut warning: Query<&mut Text, (With<WarningText>, Without<StatusText>, Without<PurseText>)>,
@@ -123,7 +126,9 @@ fn update(
     }
     if let Ok(mut text) = warning.single_mut() {
         let beyond = campaign.distance_from_star() > campaign.system.edge_radius;
-        let line = if let Some(prompt) = dock_prompt(campaign) {
+        let line = if time.elapsed_secs() < notice.until {
+            notice.text.clone()
+        } else if let Some(prompt) = dock_prompt(campaign) {
             prompt
         } else if beyond {
             "Beyond the system edge. There is nothing out here.".to_owned()

@@ -80,9 +80,9 @@ enum Marker {
         min_px: f32,
     },
     Fleet,
-    /// An NPC fleet, by index into the campaign's fleets.
+    /// An NPC fleet.
     Npc {
-        index: usize,
+        id: alpha_campaign::FleetId,
     },
     Debris {
         position: DVec2,
@@ -101,7 +101,7 @@ enum LabelTarget {
     Body(BodyId),
     Station(StationId),
     /// An NPC fleet; its name shows only when zoomed in.
-    Fleet(usize),
+    Fleet(alpha_campaign::FleetId),
 }
 
 pub(super) struct MapPlugin;
@@ -113,7 +113,14 @@ impl Plugin for MapPlugin {
             .add_systems(OnExit(AppState::Campaign), reset_camera)
             .add_systems(
                 Update,
-                (camera, place_markers, place_labels, draw_orbits, dim_sky)
+                (
+                    sync_fleets,
+                    camera,
+                    place_markers,
+                    place_labels,
+                    draw_orbits,
+                    dim_sky,
+                )
                     .chain()
                     .after(super::step)
                     .run_if(in_state(AppState::Campaign))
@@ -232,30 +239,8 @@ fn spawn_map(
             11.0,
         );
     }
-    for (index, fleet) in campaign.0.fleets.iter().enumerate() {
-        let relation = content
-            .db()
-            .faction(&fleet.faction)
-            .map(|faction| faction.relation);
-        let color = match relation {
-            Some(alpha_content::prelude::Relation::Hostile) => DANGER,
-            Some(alpha_content::prelude::Relation::Friendly) => Color::srgb(0.4, 0.7, 0.85),
-            _ => Color::srgb(0.7, 0.7, 0.72),
-        };
-        commands.spawn((
-            Name::new(fleet.name.clone()),
-            Marker::Npc { index },
-            sprite(glow(color, 1.6)),
-            Transform::from_xyz(0.0, 0.0, 0.7),
-            DespawnOnExit(AppState::Campaign),
-        ));
-        spawn_label(
-            &mut commands,
-            LabelTarget::Fleet(index),
-            &fleet.name,
-            color,
-            10.0,
-        );
+    for fleet in &campaign.0.fleets {
+        spawn_fleet(&mut commands, &assets, content.db(), fleet);
     }
     commands.spawn((
         Name::new("fleet"),
@@ -278,6 +263,77 @@ fn spawn_map(
             Transform::from_xyz(0.0, 0.0, 0.1),
             DespawnOnExit(AppState::Campaign),
         ));
+    }
+}
+
+/// A sprite and a label for one NPC fleet.
+fn spawn_fleet(
+    commands: &mut Commands,
+    assets: &FxAssets,
+    db: &alpha_content::ContentDb,
+    fleet: &alpha_campaign::NpcFleet,
+) {
+    let relation = db.faction(&fleet.faction).map(|faction| faction.relation);
+    let color = match relation {
+        Some(alpha_content::prelude::Relation::Hostile) => DANGER,
+        Some(alpha_content::prelude::Relation::Friendly) => Color::srgb(0.4, 0.7, 0.85),
+        _ => Color::srgb(0.7, 0.7, 0.72),
+    };
+    commands.spawn((
+        Name::new(fleet.name.clone()),
+        Marker::Npc { id: fleet.id },
+        Sprite {
+            image: assets.soft_disc.clone(),
+            color: glow(color, 1.6),
+            ..default()
+        },
+        Transform::from_xyz(0.0, 0.0, 0.7),
+        DespawnOnExit(AppState::Campaign),
+    ));
+    spawn_label(
+        commands,
+        LabelTarget::Fleet(fleet.id),
+        &fleet.name,
+        color,
+        10.0,
+    );
+}
+
+/// Fleets that were destroyed lose their marker; fleets that were rebuilt get
+/// one.
+fn sync_fleets(
+    mut commands: Commands,
+    campaign: Res<ActiveCampaign>,
+    content: Res<GameContent>,
+    assets: Option<Res<FxAssets>>,
+    markers: Query<(Entity, &Marker)>,
+    labels: Query<(Entity, &MapLabel)>,
+) {
+    let Some(assets) = assets else {
+        return;
+    };
+    let fleets = &campaign.0.fleets;
+    for (entity, marker) in &markers {
+        if let Marker::Npc { id } = marker
+            && fleets.iter().all(|fleet| fleet.id != *id)
+        {
+            commands.entity(entity).despawn();
+        }
+    }
+    for (entity, label) in &labels {
+        if let LabelTarget::Fleet(id) = label.target
+            && fleets.iter().all(|fleet| fleet.id != id)
+        {
+            commands.entity(entity).despawn();
+        }
+    }
+    for fleet in fleets {
+        let shown = markers
+            .iter()
+            .any(|(_, marker)| matches!(marker, Marker::Npc { id } if *id == fleet.id));
+        if !shown {
+            spawn_fleet(&mut commands, &assets, content.db(), fleet);
+        }
     }
 }
 
@@ -358,7 +414,7 @@ fn place_markers(
             }
             Marker::Station { id, min_px } => (system.station_position(id, day), 0.0, min_px),
             Marker::Fleet => (campaign.fleet.position, 0.0, 12.0),
-            Marker::Npc { index } => match campaign.fleets.get(index) {
+            Marker::Npc { id } => match campaign.fleets.iter().find(|fleet| fleet.id == id) {
                 Some(fleet) => (fleet.position, 0.0, 6.0),
                 None => continue,
             },
@@ -409,7 +465,7 @@ fn place_labels(
                 system.station_position(id, day),
                 Some(system.body_position(system.station(id).host, day)),
             ),
-            LabelTarget::Fleet(index) => match campaign.fleets.get(index) {
+            LabelTarget::Fleet(id) => match campaign.fleets.iter().find(|fleet| fleet.id == id) {
                 Some(fleet) if scale < FLEET_LABEL_SCALE => (fleet.position, None),
                 _ => {
                     *visibility = Visibility::Hidden;

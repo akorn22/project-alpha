@@ -3,6 +3,7 @@
 //! All the simulation lives in `alpha-campaign`; this module feeds it input,
 //! steps it at a fixed rate and draws it (see [`map`] and [`hud`]).
 
+mod battle;
 mod hud;
 mod map;
 mod station;
@@ -17,6 +18,8 @@ use crate::content::GameContent;
 use crate::render::backdrop::SkyBrightness;
 use crate::ship::flight::cursor_world;
 use crate::state::AppState;
+
+pub(crate) use battle::CampaignBattle;
 
 /// The running campaign, present while in [`AppState::Campaign`].
 #[derive(Resource)]
@@ -44,6 +47,7 @@ impl Plugin for CampaignPlugin {
             .add_plugins((
                 map::MapPlugin,
                 hud::CampaignHudPlugin,
+                battle::BattlePlugin,
                 station::StationPlugin,
             ))
             .add_systems(OnEnter(AppState::Campaign), start)
@@ -106,7 +110,15 @@ fn start(
         .map(|station| station.id);
     clock.0 = 0.0;
     match Campaign::new(db, system, shipyard) {
-        Ok(campaign) => commands.insert_resource(ActiveCampaign(campaign)),
+        Ok(mut campaign) => {
+            // A new game begins docked at the shipyard, safe from anyone, with the
+            // clock set to run at x1 once the player undocks.
+            campaign.speed = TimeSpeed::X1;
+            if let Some(station) = campaign.station_in_range() {
+                let _ = campaign.dock(station);
+            }
+            commands.insert_resource(ActiveCampaign(campaign));
+        }
         Err(error) => {
             error!(%error, "cannot start the campaign economy");
             next.set(AppState::MainMenu);

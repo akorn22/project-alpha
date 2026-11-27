@@ -10,6 +10,7 @@ use alpha_sim::arena::ArenaBounds;
 use alpha_sim::rng::Rng;
 use bevy::prelude::*;
 
+use crate::campaign::CampaignBattle;
 use crate::combat::SimRng;
 use crate::content::GameContent;
 use crate::hangar::FleetRefit;
@@ -29,6 +30,14 @@ impl Plugin for ArenaPlugin {
 /// push-back, projectile cleanup, camera framing and the drawn border.
 #[derive(Resource, Debug, Clone, Copy)]
 pub struct Arena(pub ArenaBounds);
+
+/// Which slot of the scenario a ship was spawned from: its side and its index in
+/// that side's list (the player is the first of its side, allies follow).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SpawnSlot {
+    pub team: Team,
+    pub index: usize,
+}
 
 /// How many hostiles the current scenario started with. Used to avoid
 /// declaring victory immediately in a free-flight or test scenario with none.
@@ -69,15 +78,23 @@ pub(crate) fn spawn_arena(
     mut virtual_time: ResMut<Time<Virtual>>,
     selected: Res<SelectedScenario>,
     refit: Option<Res<FleetRefit>>,
+    battle: Option<Res<CampaignBattle>>,
 ) {
     paused.0 = false;
     virtual_time.unpause();
     let db = content.db();
-    let scenario = selected
-        .0
-        .as_ref()
-        .and_then(|id| db.scenario(id))
-        .or_else(|| db.default_scenario());
+    // A fight that began on the campaign map brings its own scenario.
+    let scenario = battle
+        .as_deref()
+        .map(|battle| &battle.scenario)
+        .or_else(|| {
+            selected
+                .0
+                .as_ref()
+                .and_then(|id| db.scenario(id))
+                .or_else(|| db.default_scenario())
+                .map(|scenario| &**scenario)
+        });
     let Some(scenario) = scenario else {
         error!("no scenario to start");
         return;
@@ -152,12 +169,16 @@ fn spawn_scenario(
         true,
         scenario.id.as_str(),
     ) {
+        commands.entity(player).insert(SpawnSlot {
+            team: Team::Player,
+            index: 0,
+        });
         debug!(?player, "player spawned");
     }
 
     for (index, spawn) in scenario.allies.iter().enumerate() {
         let spawn = effective_spawn(spawn, refit, index + 1);
-        if spawn_ship(
+        if let Some(ally) = spawn_ship(
             commands,
             db,
             meshes,
@@ -166,15 +187,18 @@ fn spawn_scenario(
             Team::Player,
             false,
             scenario.id.as_str(),
-        )
-        .is_none()
-        {
+        ) {
+            commands.entity(ally).insert(SpawnSlot {
+                team: Team::Player,
+                index: index + 1,
+            });
+        } else {
             warn!("ally #{index} in `{}` could not be spawned", scenario.id);
         }
     }
 
     for (index, spawn) in scenario.hostiles.iter().enumerate() {
-        if spawn_ship(
+        if let Some(hostile) = spawn_ship(
             commands,
             db,
             meshes,
@@ -183,9 +207,12 @@ fn spawn_scenario(
             Team::Hostile,
             false,
             scenario.id.as_str(),
-        )
-        .is_none()
-        {
+        ) {
+            commands.entity(hostile).insert(SpawnSlot {
+                team: Team::Hostile,
+                index,
+            });
+        } else {
             warn!("hostile #{index} in `{}` could not be spawned", scenario.id);
         }
     }
