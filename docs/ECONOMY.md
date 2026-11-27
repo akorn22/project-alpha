@@ -392,6 +392,25 @@ it needs a decision (see the notes in the C3 hand-over).
 * Not yet: refitting from the campaign (C4b), reputation standing, hull sale or
   scrapping, repairs.
 
+## As built (C4b)
+
+* At a shipyard station, **R** opens the refit screen on the campaign fleet
+  (`RefitMode::Campaign`). Its module picker lists only modules the player owns
+  that fit the mount, with the spare count (x2). **Done** applies the loadouts,
+  spare modules and hold capacity to the campaign and returns to the same dock;
+  **Back** (Esc) discards the changes.
+* A refit holds an inventory (spares in the hold plus everything fitted). A
+  module's spare count is that minus what is fitted across the whole fleet, so
+  fit, clear and reset cannot disagree. Reset restores a ship's loadout at the
+  start of the refit but skips any module another ship has since taken.
+* The refit refuses a change that would leave the hold smaller than the cargo in
+  it. The screen shows nothing for a refusal yet (it is logged), which is a known
+  rough edge.
+* The campaign now outlives the refit screen; it is dropped on returning to the
+  main menu.
+* Not yet: buying from inside the refit picker (buy at the shipyard tab, then
+  fit), selling or scrapping modules and hulls, refitting away from a shipyard.
+
 ## Still open
 
 1. **Recipe ingredient format.** "A good or a family at minimum grade" in RON needs
