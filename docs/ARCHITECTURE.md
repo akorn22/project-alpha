@@ -6,6 +6,7 @@
 alpha-game (Bevy)
 ├── alpha-content  (data, mods, validation)
 ├── alpha-campaign (systems, orbits, economy, NPC fleets; no Bevy; see CAMPAIGN_PLAN.md)
+├── alpha-save     (versioned campaign save files; no Bevy)
 └── alpha-sim      (flight, combat, AI, RNG)
 ```
 

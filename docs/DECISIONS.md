@@ -790,3 +790,34 @@ with the persistence milestone. Combat balancing stays deferred; numbers remain
 placeholders until the economy exists. M7 and the first slice of M8 in ROADMAP
 are pulled forward in this reduced form; war, colonisation and multi-system stay
 deferred.
+
+---
+
+## 0035 — Campaign saves are snapshots over a regenerated system
+
+**Context:** a campaign is a generated system plus the changes since it began.
+Storing the whole generated system would bloat saves and make every change to
+generation a save-format change.
+
+**Decision:**
+
+* A save is a RON text file: a schema version, a fingerprint of the content it
+  was made with, and a snapshot of what changed (clock, player, stations'
+  stock, people and owners, NPC fleets, fleets waiting to be rebuilt). The system
+  is generated again from the seed on load.
+* The fingerprint hashes every loaded content file. A save made with other
+  content is refused with a clear message instead of being loaded against data it
+  does not fit. Restoring also checks the save against the generated system.
+* Writes go through a temporary file and a rename, so a crash cannot leave half a
+  save.
+* Format changes bump the version and add an upgrade step; older saves are
+  upgraded one version at a time. There is one version so far.
+* The game keeps one save (`$ALPHA_SAVES/campaign.ron`, default
+  `saves/campaign.ron`), written with F6 on the map and loaded from the main
+  menu. It loads paused.
+
+**Consequences:** any edit to a mod makes older saves unloadable until the mod
+is restored; during development that is the intended trade for never loading
+inconsistent state. Save slots, autosave and a "load anyway" for modders can be
+added without changing the format.
+
