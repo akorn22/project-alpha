@@ -1,6 +1,6 @@
 # Campaign plan
 
-Status: **accepted in DECISIONS 0034; C0 to C4 built; C5 (NPC fleets and traders) next. An isolated system starves until
+Status: **accepted in DECISIONS 0034; C0 to C5 built; C6 (encounters) next. An isolated system starves until
 C5 traders exist (accepted, see `docs/ECONOMY.md`).**
 
 This plan covers the campaign layer, starting from the smallest playable point:
@@ -253,7 +253,7 @@ Each is testable alone and keeps scenarios working.
 | C3 (built) | Per `docs/ECONOMY.md`: station size, population and faction ownership, markets with dynamic prices, goods grades, production, docking and trade UI (no balancing yet) | soundness, conservation and determinism tests pass; dock, buy, sell, watch prices move; starve a station and its population falls |
 | C4a (built) | Recipes, tiers, cargo hulls and holds, campaign start, shipyard purchases (modules and hulls) with market-derived prices | buying uses up yard stock and raises the next price; hold capacity follows the fleet |
 | C4b (built) | The refit screen takes the campaign: spare modules as the picker's source, fitting moves modules between hold and hull, Done returns to the station | refit in a campaign shows only owned items; capacity and money stay consistent |
-| C5 | NPC fleets: traders, patrols, miners, pirates, budgets | markets visibly couple; same seed and time give the same fleets |
+| C5 (built) | NPC fleets: traders, patrols, pirates from content; traders move stock by price signals | markets couple; same seed and time give the same fleets. Fleets built from goods and miners are not built |
 | C6 | Encounters into the combat state, results and loot written back | fight a pirate, lose a ship, return and see it gone |
 | C7 | `alpha-save`: save, load, migrations, fingerprint check | start, earn a ship upgrade, quit, load, same system and clock (the M7 exit) |
 

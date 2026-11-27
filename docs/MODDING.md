@@ -40,6 +40,7 @@ assets/mods/
 │   ├── goods/*.ron          campaign: tradable goods
 │   ├── stations/*.ron       campaign: station archetypes
 │   ├── systems/*.ron        campaign: system generation parameters
+│   ├── fleets/*.ron         campaign: NPC fleet templates
 │   └── scenarios/*.ron
 └── example/                 another package, depends on base
 ```

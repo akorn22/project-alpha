@@ -411,6 +411,32 @@ it needs a decision (see the notes in the C3 hand-over).
 * Not yet: buying from inside the refit picker (buy at the shipyard tab, then
   fit), selling or scrapping modules and hulls, refitting away from a shipyard.
 
+## As built (C5)
+
+* NPC fleets come from `fleet_template` definitions (role `trader`, `patrol` or
+  `pirate`, ships, speed) and `system_gen` count ranges (`traders`, `patrols`,
+  `pirates`). Base content: a Freight hauler (Tender with six holds, 160 volume,
+  1,200 units/day), a Picket (Warden) and a Raider (Corsair).
+* A **trader** docked at a station looks at every (source, destination, good)
+  and scores `profit / (travel days + 1)`, where profit uses the same
+  price-impact rules the player gets (`buy_cost_as` and `sell_income_as` with
+  `Buyer::Npc`). It flies empty to the source, buys what the destination will
+  still take, flies there and sells. Money plays no part: it moves stock. NPCs
+  are let into stations the player is barred from, but never abandoned ones.
+* A **patrol** loops between stations of its own faction; a **pirate** lurks near
+  an asteroid belt. Neither affects the economy yet; they are for encounters (C6).
+* Fleets are placed at the start; they are **not yet built from goods** at yards.
+  That waits for C6, when fleets can be destroyed and replacing them costs stock.
+* Moving goods never creates or destroys any (tested), fleets stay inside the
+  system, and runs are reproducible.
+* **What traders do to the starving system** (`alpha-economy <mods> <seed> 600`,
+  40 seeds, day 600): with no fleets 11% of stations are still alive and no system
+  keeps half of its stations; with the base fleets 48% are alive and 17 of 40
+  systems keep at least half. The systems that still die have a production
+  imbalance no trader can fix in one system, for example a size-37 core world fed
+  by a size-0.5 agri dome. That is the balance work (or inter-system trade) still
+  to come.
+
 ## Still open
 
 1. **Recipe ingredient format.** "A good or a family at minimum grade" in RON needs
