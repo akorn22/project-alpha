@@ -5,6 +5,7 @@
 
 mod hud;
 mod map;
+mod station;
 
 use alpha_campaign::{Campaign, TimeSpeed, generate};
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
@@ -40,7 +41,11 @@ impl Plugin for CampaignPlugin {
         app.init_resource::<StepClock>()
             .init_resource::<Steering>()
             .insert_resource(ResumeSpeed(TimeSpeed::X1))
-            .add_plugins((map::MapPlugin, hud::CampaignHudPlugin))
+            .add_plugins((
+                map::MapPlugin,
+                hud::CampaignHudPlugin,
+                station::StationPlugin,
+            ))
             .add_systems(OnEnter(AppState::Campaign), start)
             .add_systems(OnExit(AppState::Campaign), leave)
             .add_systems(
@@ -94,7 +99,13 @@ fn start(
         })
         .map(|station| station.id);
     clock.0 = 0.0;
-    commands.insert_resource(ActiveCampaign(Campaign::new(system, shipyard)));
+    match Campaign::new(db, system, shipyard) {
+        Ok(campaign) => commands.insert_resource(ActiveCampaign(campaign)),
+        Err(error) => {
+            error!(%error, "cannot start the campaign economy");
+            next.set(AppState::MainMenu);
+        }
+    }
 }
 
 fn leave(mut commands: Commands, mut brightness: ResMut<SkyBrightness>) {
@@ -115,14 +126,31 @@ fn input(
     mut view: ResMut<map::MapView>,
     mut next: ResMut<NextState<AppState>>,
 ) {
-    if keys.just_pressed(KeyCode::Escape) {
-        next.set(AppState::MainMenu);
-        return;
-    }
     let Some(mut campaign) = campaign else {
         return;
     };
     let campaign = &mut campaign.0;
+    // E docks and undocks. It is handled here and only here, so one key press
+    // cannot do both. While docked the station screen owns the other keys.
+    if campaign.is_docked() {
+        steering.0 = DVec2::ZERO;
+        if (keys.just_pressed(KeyCode::KeyE) || keys.just_pressed(KeyCode::Escape))
+            && let Some(dock) = campaign.docked()
+        {
+            dock.undock();
+        }
+        return;
+    }
+    if keys.just_pressed(KeyCode::Escape) {
+        next.set(AppState::MainMenu);
+        return;
+    }
+    if keys.just_pressed(KeyCode::KeyE)
+        && let Some(station) = campaign.station_in_range()
+        && let Err(error) = campaign.dock(station)
+    {
+        info!(%error, "cannot dock");
+    }
 
     if keys.just_pressed(KeyCode::Space) {
         if campaign.speed == TimeSpeed::Paused {

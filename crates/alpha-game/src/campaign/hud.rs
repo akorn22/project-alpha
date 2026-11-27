@@ -12,6 +12,9 @@ struct StatusText;
 #[derive(Component)]
 struct WarningText;
 
+#[derive(Component)]
+struct PurseText;
+
 pub(super) struct CampaignHudPlugin;
 
 impl Plugin for CampaignHudPlugin {
@@ -26,8 +29,7 @@ impl Plugin for CampaignHudPlugin {
     }
 }
 
-const HINTS: &str =
-    "WASD fly | RMB move to | wheel zoom | Tab overview | Space pause | 1/2/3 speed | Esc leave";
+const HINTS: &str = "WASD fly | RMB move to | E dock | wheel zoom | Tab overview | Space pause | 1/2/3 speed | Esc leave";
 
 fn spawn(mut commands: Commands) {
     commands
@@ -51,6 +53,7 @@ fn spawn(mut commands: Commands) {
             root.spawn((node, background, outline, Pickable::IGNORE))
                 .with_children(|panel| {
                     panel.spawn((label("", kit::size::BODY + 3.0, VALUE), StatusText));
+                    panel.spawn((label("", kit::size::BODY, DIM), PurseText));
                     panel.spawn((
                         label("", kit::size::BODY, crate::render::style::WARNING),
                         WarningText,
@@ -66,11 +69,30 @@ fn spawn(mut commands: Commands) {
         });
 }
 
+/// What the player should know about the station in docking range, if any.
+fn dock_prompt(campaign: &alpha_campaign::Campaign) -> Option<String> {
+    if campaign.is_docked() {
+        return None;
+    }
+    let id = campaign.station_in_range()?;
+    let name = &campaign.system.station(id).name;
+    let state = campaign.economy.station(id);
+    Some(if state.abandoned {
+        format!("{name} is abandoned.")
+    } else if campaign.economy.is_open(id) {
+        format!("E: dock at {name}")
+    } else {
+        format!("{name} is hostile; you cannot dock.")
+    })
+}
+
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // the clock is never negative
+#[allow(clippy::type_complexity)]
 fn update(
     campaign: Res<ActiveCampaign>,
-    mut status: Query<&mut Text, (With<StatusText>, Without<WarningText>)>,
-    mut warning: Query<&mut Text, (With<WarningText>, Without<StatusText>)>,
+    mut status: Query<&mut Text, (With<StatusText>, Without<WarningText>, Without<PurseText>)>,
+    mut purse: Query<&mut Text, (With<PurseText>, Without<WarningText>, Without<StatusText>)>,
+    mut warning: Query<&mut Text, (With<WarningText>, Without<StatusText>, Without<PurseText>)>,
 ) {
     let campaign = &campaign.0;
     let whole_days = campaign.day.floor();
@@ -88,15 +110,28 @@ fn update(
             text.0 = line;
         }
     }
+    if let Ok(mut text) = purse.single_mut() {
+        let line = format!(
+            "Credits {}   Hold {:.0}/{:.0}",
+            campaign.player.credits,
+            campaign.cargo_volume(),
+            campaign.player.capacity
+        );
+        if text.0 != line {
+            text.0 = line;
+        }
+    }
     if let Ok(mut text) = warning.single_mut() {
         let beyond = campaign.distance_from_star() > campaign.system.edge_radius;
-        let line = if beyond {
-            "Beyond the system edge. There is nothing out here."
+        let line = if let Some(prompt) = dock_prompt(campaign) {
+            prompt
+        } else if beyond {
+            "Beyond the system edge. There is nothing out here.".to_owned()
         } else {
-            ""
+            String::new()
         };
         if text.0 != line {
-            text.0 = line.into();
+            text.0 = line;
         }
     }
 }

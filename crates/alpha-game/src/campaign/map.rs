@@ -16,7 +16,7 @@ use super::ActiveCampaign;
 use crate::content::GameContent;
 use crate::render::backdrop::SkyBrightness;
 use crate::render::fx::FxAssets;
-use crate::render::style::{ACCENT, WARNING, glow};
+use crate::render::style::{ACCENT, DANGER, WARNING, glow};
 use crate::state::AppState;
 use crate::ui::kit::{self, label};
 
@@ -193,7 +193,17 @@ fn spawn_map(
             .db()
             .station_archetype(&station.archetype)
             .is_some_and(|archetype| archetype.shipyard);
-        let color = if shipyard { ACCENT } else { WARNING };
+        let hostile = content
+            .db()
+            .faction(&station.faction)
+            .is_some_and(|faction| faction.relation == alpha_content::prelude::Relation::Hostile);
+        let color = if hostile {
+            DANGER
+        } else if shipyard {
+            ACCENT
+        } else {
+            WARNING
+        };
         commands.spawn((
             Name::new(station.name.clone()),
             Marker::Station {
