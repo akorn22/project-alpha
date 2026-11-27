@@ -437,6 +437,31 @@ it needs a decision (see the notes in the C3 hand-over).
   by a size-0.5 agri dome. That is the balance work (or inter-system trade) still
   to come.
 
+## As built (C6)
+
+* A fleet of a hostile faction that sees the player within 600 units leaves its
+  post and closes in; it gives up beyond 1,200 or when the player docks. Within 40
+  units a fight starts and the clock stops. After a fight the survivors leave the
+  player alone for three days.
+* The fight is the existing combat arena. The scenario is built from the player's
+  ships (the first is the flagship, the rest are wingmen) and the enemy fleet. The
+  game tallies which ships are alive at the end of every frame and applies the
+  result: dead ships leave the fleet (their fitted modules go with them), spare
+  modules stay, and the hold is recomputed.
+* A destroyed enemy fleet pays **salvage** (4% of its hulls' ingredient value, a
+  placeholder; 20% made one corvette worth three starting purses) and its cargo
+  goes into the player's hold as far as it fits. Salvage is a credit faucet, like
+  selling goods.
+* A destroyed fleet is **rebuilt from goods**: after 12 days a shipyard of its own
+  faction builds every hull again, using up the stock its recipes name; with too
+  little stock it retries every 4 days. A faction with no yard cannot replace its
+  losses, so in most systems a killed pirate stays killed.
+* Losing every ship ends the campaign and returns to the main menu. The retry key
+  does nothing in a campaign fight.
+* Not yet: a way to flee a fight (only victory or defeat end it), permanent damage
+  for survivors (they come out fully repaired), repairing a wounded enemy fleet,
+  fleets stored in saves (C7).
+
 ## Still open
 
 1. **Recipe ingredient format.** "A good or a family at minimum grade" in RON needs
