@@ -20,6 +20,8 @@ fn main() {
         campaign.fleets.clear();
     }
     campaign.speed = TimeSpeed::X100;
+    // Nobody can catch a player this far away, so no fight stops the clock.
+    campaign.fleet.position = DVec2::new(1.0e7, 0.0);
     while campaign.day < days {
         campaign.step(DVec2::ZERO);
     }
@@ -65,8 +67,15 @@ fn main() {
     }
     for fleet in &campaign.fleets {
         println!(
-            "fleet {:>2} {:<16} {:?}: {} trips, {:.0} volume delivered, {:?}",
-            fleet.id.0, fleet.name, fleet.role, fleet.trips, fleet.delivered, fleet.plan
+            "fleet {:>2} {:<16} {:?} at ({:.0}, {:.0}): {} trips, {:.0} volume delivered, {:?}",
+            fleet.id.0,
+            fleet.name,
+            fleet.role,
+            fleet.position.x,
+            fleet.position.y,
+            fleet.trips,
+            fleet.delivered,
+            fleet.plan
         );
     }
 }

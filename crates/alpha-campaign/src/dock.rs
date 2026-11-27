@@ -602,6 +602,8 @@ mod tests {
         let db = db();
         let mut campaign = campaign(&db, 4);
         campaign.speed = TimeSpeed::X100;
+        // Out of every fleet's sight, so no fight stops the clock.
+        campaign.fleet.position = DVec2::new(1.0e7, 0.0);
         for _ in 0..5000 {
             campaign.step(DVec2::ZERO);
         }

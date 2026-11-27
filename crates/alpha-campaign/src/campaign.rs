@@ -7,7 +7,8 @@
 
 use crate::dock::{DOCK_RADIUS, Dock, DockError, Player};
 use crate::economy::{Economy, EconomyError};
-use crate::fleets::{self, NpcFleet};
+use crate::encounter::Rebuild;
+use crate::fleets::{self, FleetId, NpcFleet};
 use crate::system::{StationId, System};
 use alpha_content::prelude::{ContentDb, ShipSpawn};
 use glam::DVec2;
@@ -107,6 +108,11 @@ pub struct Campaign {
     pub ships: Vec<ShipSpawn>,
     /// Traders, patrols and pirates.
     pub fleets: Vec<NpcFleet>,
+    /// Fleets that were destroyed and are being built again.
+    pub rebuilds: Vec<Rebuild>,
+    /// A hostile fleet has caught the player; the game takes it with
+    /// [`Campaign::take_contact`] and starts the fight.
+    pub(crate) pending_contact: Option<FleetId>,
     /// Where the fleet is docked, if it is.
     docked: Option<StationId>,
     /// The speed to go back to when undocking.
@@ -150,6 +156,8 @@ impl Campaign {
             player,
             ships: start.ships.clone(),
             fleets,
+            rebuilds: Vec::new(),
+            pending_contact: None,
             docked: None,
             resume: TimeSpeed::Paused,
         })
@@ -190,13 +198,20 @@ impl Campaign {
         }
         self.day += dt;
         self.sync_economy();
+        let presence = fleets::Presence {
+            position: self.fleet.position,
+            targetable: self.docked.is_none(),
+        };
         fleets::advance(
             &mut self.fleets,
             &self.system,
             &mut self.economy,
             self.day,
             dt,
+            presence,
         );
+        self.process_rebuilds();
+        self.detect_contact();
         let fleet = &mut self.fleet;
 
         let desired = if steer.length_squared() > 1e-9 {

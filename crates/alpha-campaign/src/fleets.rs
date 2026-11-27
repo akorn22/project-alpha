@@ -26,6 +26,10 @@ const RETRY_DAYS: f64 = 1.0;
 const MIN_MARGIN: f64 = 0.02;
 /// How far from the belt marker a pirate loiters, in system units.
 const LURK_RADIUS: f64 = 12.0;
+/// A hostile fleet that sees the player this close leaves its post to
+/// intercept, and gives up beyond the second distance.
+const INTERCEPT_RANGE: f64 = 600.0;
+const GIVE_UP_RANGE: f64 = 1200.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FleetId(pub u16);
@@ -47,6 +51,27 @@ pub enum Plan {
     Patrol { to: StationId },
     /// A pirate waiting at a belt.
     Lurk { body: BodyId },
+    /// A hostile fleet closing in on the player; `home` is where it lurks.
+    Intercept { home: BodyId },
+}
+
+/// What the fleets can see of the player.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Presence {
+    pub position: DVec2,
+    /// False while the player is docked: nobody attacks a docked fleet.
+    pub targetable: bool,
+}
+
+impl Presence {
+    /// Nobody to see.
+    #[must_use]
+    pub fn absent() -> Self {
+        Self {
+            position: DVec2::ZERO,
+            targetable: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -69,6 +94,13 @@ pub struct NpcFleet {
     /// Deliveries completed, and the cargo volume they carried.
     pub trips: u32,
     pub delivered: f64,
+    /// The belt a pirate lurks at, so a rebuilt one returns to it.
+    pub home: Option<BodyId>,
+    /// The ships the fleet was built with, so it can be built again.
+    pub original: Vec<ShipSpawn>,
+    /// No new fight before this day; set after a battle so the survivors do
+    /// not pounce again at once.
+    pub engaged_until: f64,
 }
 
 /// Place the NPC fleets a new campaign starts with.
@@ -198,6 +230,10 @@ fn place(
             )
         }
     };
+    let home = match plan {
+        Plan::Lurk { body } => Some(body),
+        _ => None,
+    };
     Some(NpcFleet {
         id,
         template: template.id.clone(),
@@ -213,6 +249,9 @@ fn place(
         plan,
         trips: 0,
         delivered: 0.0,
+        home,
+        original: template.ships.clone(),
+        engaged_until: 0.0,
     })
 }
 
@@ -225,9 +264,16 @@ struct Job {
 }
 
 /// Advance every fleet by `dt` game days.
-pub fn advance(fleets: &mut [NpcFleet], system: &System, economy: &mut Economy, day: f64, dt: f64) {
+pub fn advance(
+    fleets: &mut [NpcFleet],
+    system: &System,
+    economy: &mut Economy,
+    day: f64,
+    dt: f64,
+    player: Presence,
+) {
     for fleet in fleets {
-        step_fleet(fleet, system, economy, day, dt);
+        step_fleet(fleet, system, economy, day, dt, player);
     }
 }
 
@@ -248,7 +294,14 @@ fn fly(fleet: &mut NpcFleet, target: DVec2, dt: f64) -> bool {
     false
 }
 
-fn step_fleet(fleet: &mut NpcFleet, system: &System, economy: &mut Economy, day: f64, dt: f64) {
+fn step_fleet(
+    fleet: &mut NpcFleet,
+    system: &System,
+    economy: &mut Economy,
+    day: f64,
+    dt: f64,
+    player: Presence,
+) {
     match fleet.plan.clone() {
         Plan::Docked { station, until } => {
             // Ride along with the station as it orbits.
@@ -285,8 +338,26 @@ fn step_fleet(fleet: &mut NpcFleet, system: &System, economy: &mut Economy, day:
                 system.body_position(body, day) + DVec2::from_angle(day * 0.7) * LURK_RADIUS;
             fleet.heading = (anchor - fleet.position).to_angle();
             fleet.position = anchor;
+            if sees(fleet, economy, day, player, INTERCEPT_RANGE) {
+                fleet.plan = Plan::Intercept { home: body };
+            }
+        }
+        Plan::Intercept { home } => {
+            if sees(fleet, economy, day, player, GIVE_UP_RANGE) {
+                fly(fleet, player.position, dt);
+            } else {
+                fleet.plan = Plan::Lurk { body: home };
+            }
         }
     }
+}
+
+/// Whether a hostile fleet, free to fight, can see the player within `range`.
+fn sees(fleet: &NpcFleet, economy: &Economy, day: f64, player: Presence, range: f64) -> bool {
+    player.targetable
+        && day >= fleet.engaged_until
+        && economy.is_hostile(&fleet.faction)
+        && fleet.position.distance(player.position) <= range
 }
 
 /// Pick the next job for a fleet docked at `at`.
@@ -624,6 +695,7 @@ mod tests {
                 &mut campaign.economy,
                 day,
                 dt,
+                Presence::absent(),
             );
         }
         let after = total_goods(&campaign);
@@ -698,6 +770,7 @@ mod tests {
                 &mut campaign.economy,
                 day,
                 dt,
+                Presence::absent(),
             );
         }
         for (good, amount) in frozen {
@@ -726,6 +799,7 @@ mod tests {
                     &mut campaign.economy,
                     day,
                     dt,
+                    Presence::absent(),
                 );
                 for fleet in &campaign.fleets {
                     match &fleet.plan {
@@ -771,6 +845,8 @@ mod tests {
         let run = |seed| {
             let mut campaign = campaign(&db, seed);
             campaign.speed = TimeSpeed::X100;
+            // Out of every fleet's sight, so no fight stops the clock.
+            campaign.fleet.position = glam::DVec2::new(1.0e7, 0.0);
             for _ in 0..6000 {
                 campaign.step(glam::DVec2::ZERO);
             }

@@ -622,11 +622,12 @@ impl Economy {
         family: &str,
         min_grade: u8,
         qty: u32,
+        by: Buyer,
     ) -> Result<GoodId, ItemRefusal> {
         self.goods
             .iter()
             .filter(|(_, info)| info.family.as_deref() == Some(family) && info.grade >= min_grade)
-            .filter_map(|(good, _)| Some((good, self.buy_cost(id, good, qty).ok()?)))
+            .filter_map(|(good, _)| Some((good, self.buy_cost_as(id, good, qty, by).ok()?)))
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(good, _)| good.clone())
             .ok_or_else(|| ItemRefusal::Missing(format!("{family} of grade {min_grade}")))
@@ -640,15 +641,33 @@ impl Economy {
     /// # Errors
     /// When the station cannot or will not sell it.
     pub fn item_quote(&self, id: StationId, item: &Item) -> Result<ItemQuote, ItemRefusal> {
-        if !self.is_open(id) {
+        self.item_quote_as(id, item, Buyer::Player)
+    }
+
+    /// [`Economy::item_quote`] for either kind of buyer. An NPC faction builds
+    /// at its own yards whatever the player's standing there is.
+    ///
+    /// # Errors
+    /// When the station cannot or will not sell it.
+    pub fn item_quote_as(
+        &self,
+        id: StationId,
+        item: &Item,
+        by: Buyer,
+    ) -> Result<ItemQuote, ItemRefusal> {
+        let station = self.station(id);
+        let open = match by {
+            Buyer::Player => self.is_open(id),
+            Buyer::Npc => !station.abandoned,
+        };
+        if !open {
             return Err(ItemRefusal::Closed);
         }
-        let station = self.station(id);
         if !station.shipyard {
             return Err(ItemRefusal::NoShipyard);
         }
         let info = self.items.get(item).ok_or(ItemRefusal::NotSold)?;
-        if info.tier > self.max_tier(&station.owner) {
+        if by == Buyer::Player && info.tier > self.max_tier(&station.owner) {
             return Err(ItemRefusal::TierTooHigh);
         }
         let mut need: BTreeMap<GoodId, u32> = BTreeMap::new();
@@ -659,20 +678,26 @@ impl Economy {
                     family,
                     min_grade,
                     qty,
-                } => self.cheapest_of_family(id, family, *min_grade, *qty)?,
+                } => self.cheapest_of_family(id, family, *min_grade, *qty, by)?,
             };
             *need.entry(good).or_insert(0) += ingredient.qty();
         }
         let mut cost = 0.0;
         for (good, qty) in &need {
             cost += self
-                .buy_cost(id, good, *qty)
+                .buy_cost_as(id, good, *qty, by)
                 .map_err(|_| ItemRefusal::Missing(good.to_string()))?;
         }
         Ok(ItemQuote {
             price: cost * (1.0 + self.rules.build_fee),
             goods: need.into_iter().collect(),
         })
+    }
+
+    /// Whether `faction` is one the player is at odds with.
+    #[must_use]
+    pub fn is_hostile(&self, faction: &FactionId) -> bool {
+        self.hostile.contains(faction)
     }
 
     /// Take `units` out of the station's stock. The caller has checked
