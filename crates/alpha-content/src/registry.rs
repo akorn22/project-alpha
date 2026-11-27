@@ -52,6 +52,9 @@ impl ModInfo {
     }
 }
 
+const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+
 /// Every definition of a loaded content set.
 #[derive(Debug, Clone, Default)]
 pub struct ContentDb {
@@ -68,13 +71,37 @@ pub struct ContentDb {
     campaign_starts: BTreeMap<CampaignStartId, Sourced<CampaignStartDef>>,
     fleet_templates: BTreeMap<FleetTemplateId, Sourced<FleetTemplateDef>>,
     mods: Vec<ModInfo>,
+    /// FNV-1a over every loaded content file, in load order.
+    fingerprint: u64,
 }
 
 impl ContentDb {
     pub(crate) fn new(mods: Vec<ModInfo>) -> Self {
         Self {
             mods,
+            fingerprint: FNV_OFFSET,
             ..Default::default()
+        }
+    }
+
+    /// A hash of everything that was loaded: the mod ids, and the path and
+    /// text of every content file. Saves record it so they are never loaded
+    /// against content that has changed.
+    #[must_use]
+    pub fn fingerprint(&self) -> u64 {
+        self.fingerprint
+    }
+
+    /// Mix one more piece of loaded content into the fingerprint.
+    pub(crate) fn mix_fingerprint(&mut self, parts: &[&[u8]]) {
+        for part in parts {
+            for byte in *part {
+                self.fingerprint ^= u64::from(*byte);
+                self.fingerprint = self.fingerprint.wrapping_mul(FNV_PRIME);
+            }
+            // A separator, so adjacent parts cannot run together.
+            self.fingerprint ^= 0xFF;
+            self.fingerprint = self.fingerprint.wrapping_mul(FNV_PRIME);
         }
     }
 

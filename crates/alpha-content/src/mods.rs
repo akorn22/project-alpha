@@ -289,6 +289,7 @@ fn load_mod_content(db: &mut ContentDb, info: &ModInfo, report: &mut LoadReport)
     files.sort();
 
     let mod_id = info.id().clone();
+    db.mix_fingerprint(&[mod_id.as_str().as_bytes()]);
     for path in files {
         let text = match fs::read_to_string(&path) {
             Ok(text) => text,
@@ -297,6 +298,8 @@ fn load_mod_content(db: &mut ContentDb, info: &ModInfo, report: &mut LoadReport)
                 continue;
             }
         };
+        let relative = path.strip_prefix(&info.dir).unwrap_or(&path);
+        db.mix_fingerprint(&[relative.to_string_lossy().as_bytes(), text.as_bytes()]);
         let def: Definition = match ron::from_str(&text) {
             Ok(def) => def,
             Err(source) => {
@@ -456,6 +459,35 @@ mod tests {
         write(&root.join("test/systems/x.ron"), &def("[1.2, 1.9]"));
         let report = load_mods(&root);
         assert_eq!(report.errors.len(), 1, "{:#?}", report.errors);
+    }
+
+    #[test]
+    fn the_fingerprint_follows_the_content() {
+        let root = scratch_dir("fingerprint");
+        write_test_mod(&root, "test", "");
+        let first = load_mods(&root).db.fingerprint();
+        assert_eq!(
+            load_mods(&root).db.fingerprint(),
+            first,
+            "same files, same hash"
+        );
+
+        write(
+            &root.join("test/weapons/pulse.ron"),
+            &WEAPON.replace("6.0", "7.0"),
+        );
+        let changed = load_mods(&root).db.fingerprint();
+        assert_ne!(changed, first, "an edited file changes it");
+
+        write(
+            &root.join("test/weapons/extra.ron"),
+            &WEAPON.replace("pulse", "extra"),
+        );
+        assert_ne!(
+            load_mods(&root).db.fingerprint(),
+            changed,
+            "so does a new file"
+        );
     }
 
     #[test]
