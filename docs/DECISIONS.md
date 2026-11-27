@@ -175,6 +175,9 @@ be a separate decision).
 
 ## 0012 — Product order: loop, outfitting, fleets, then everything else
 
+> Superseded in part by 0034: campaign work starts with a single generated
+> system, after the combat and fitting slice.
+
 **Context:** the project has a large long-term vision (universe, factions,
 economy, colonisation, war). Building that before the core loop is proven is the
 classic way to fail.
@@ -746,3 +749,44 @@ kind, and fitted modules looked alike.
 `accepts` / `control` format); flight feel changes slightly (a lost drive is
 compensated; heavy lateral thrusters near the ends help turning); hull slot sizes
 and the new module numbers are first guesses for the balance pass.
+
+---
+
+## 0034 — Campaign layer starts as one real-time system
+
+**Context:** the combat and fitting slice is far enough along that balance now
+depends on the economy and on what players can own and fit (the refit module
+list must come from inventory and the local market, not all content). DECISIONS
+0012 deferred any campaign or economy work. The design is in
+`docs/CAMPAIGN_PLAN.md`.
+
+**Decision:**
+
+* The first campaign slice is one generated `System`: a region of space around a
+  gravity well (usually a star), with planets, moons, belts and stations. Travel
+  between systems comes later; ids that name a system use `SystemId` so a second
+  system is additive.
+* The player flies one fleet marker around the system in real time with pause
+  (fixed-step campaign clock, time speed x0/x1/x10). Contact with a hostile fleet
+  loads the existing combat arena; the result is written back to the system.
+* Two scales: the system map uses compressed distances (crossing it takes
+  minutes) and is separate from arena-scale combat. Flying the flagship at combat
+  scale through the system is not planned.
+* Bodies move on analytic orbits, so a position is a pure function of the seed
+  and the campaign clock. Generation, orbits, markets and fleets live in a new
+  deterministic, Bevy-free `alpha-campaign` crate. `alpha-game` only renders it
+  and feeds it input.
+* The system has a generated outer shell (Oort-cloud-like) that marks where
+  things exist. Flying past it stays allowed; the background fades to black,
+  nothing is reachable, and later supply and maintenance rules discourage it.
+* Goods, station archetypes and (later) fleet templates are RON content,
+  validated by `alpha-content`. Item prices derive from goods and recipes.
+* Credits and per-faction reputation both exist; reputation gates shipyard stock
+  and prices.
+
+**Consequences:** `alpha-content` gains campaign definitions (additive, no
+content API bump). A save format (`alpha-save`) and its fingerprint rule come
+with the persistence milestone. Combat balancing stays deferred; numbers remain
+placeholders until the economy exists. M7 and the first slice of M8 in ROADMAP
+are pulled forward in this reduced form; war, colonisation and multi-system stay
+deferred.

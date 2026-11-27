@@ -1,0 +1,290 @@
+# Campaign plan
+
+Status: **draft, nothing implemented.** Needs a DECISIONS record (0034) that
+supersedes the "no campaign work now" consequence of 0012 before work starts.
+
+This plan covers the campaign layer, starting from the smallest playable point:
+**one generated star system** the player's fleet can fly around in, in real time
+with pause, with stations and planets at persistent locations, NPC fleets, markets
+and an economy. Travel between systems comes later and is only kept possible
+here. It pulls the M7 meta layer and a first slice of M8 (universe) forward.
+
+## Decisions taken
+
+* One player fleet that moves together.
+* Real time with pause. No turn or day steps for the player.
+* A `System` is a region of space around a regional gravity well (mostly a star;
+  binaries and other wells are allowed by the model). It is the unit of
+  generation, simulation and saving.
+* Bodies and stations have persistent locations: a body's position is a pure
+  function of the system seed and the campaign clock.
+* Credits and per-faction reputation both exist. Reputation gates shipyard stock
+  and prices; credits pay for everything.
+* Two scales (confirmed): the player flies a fleet marker on the system map;
+  contact loads the existing combat arena. Distances are compressed so crossing
+  a system takes minutes, not hours.
+* The base clock is one game hour per real second at x1 (a starting value, easy
+  to change).
+* The system has a natural outer barrier (an Oort-cloud-like shell), but flying
+  past it is allowed. Beyond it there is nothing to reach.
+* Inter-system travel is out of scope now. Anything that names a system uses
+  `SystemId`, so a second system and a jump later are additive.
+
+## Goals and non-goals
+
+Goal: generate a system from a seed, fly in it, dock at stations, trade and
+refit from what you own or the local market, meet NPC fleets that trade, patrol
+or raid, and fight them in the existing combat state. Leaving the game and
+coming back finds the same system, the same clock and the same economy state.
+
+Non-goals: combat balancing (numbers stay placeholders until the economy
+exists), more than one system, colonisation and station building, faction war,
+multiplayer, gravity acting on ships.
+
+## Principles
+
+* **Sim crate, no Bevy.** New `alpha-campaign` crate, deterministic and
+  headless, like `alpha-sim`. System state, generation, orbits, economy and
+  fleet behaviour live there with unit tests. `alpha-game` renders it and feeds
+  it input.
+* **Seeded, closed-form positions.** Everything derives from one `u64` seed via
+  `alpha_sim::Rng`. Orbits are analytic, not integrated, so positions at any
+  time are exact, never drift, and a save needs only the clock.
+* **Fixed-step clock.** The campaign sim advances at a fixed step scaled by a
+  time-speed setting (pause = 0, then x1, x10, ...). The same seed and the same
+  steps always give the same state. Wall-clock time never enters the model.
+* **Data-driven.** Goods, recipes, body and station archetypes, fleet templates
+  and name tables are RON definitions in mods, loaded and validated by
+  `alpha-content` (errors name file and definition, per DECISIONS 0002).
+* **Abstract at a distance, concrete up close.** NPC fleets far from the player
+  are a position, a velocity and a plan. They become `ShipSpawn`s in a combat
+  scenario only when an encounter starts.
+* **Typestate where it removes flags.** Player phases (`Flying`, `Docked`,
+  `InEncounter`) are types, so "buy while flying" does not compile.
+* **Economy is a balance tool.** Item prices come from goods and recipes, not
+  hand-set numbers, so module stats and prices can be tuned against each other
+  later.
+
+## Two scales
+
+A realistic system is mostly empty space, and combat is arena-scale. The system
+map therefore uses an **abstract compressed scale**: bodies are small dots on
+orbits a few thousand game units across, and the player's fleet is one marker
+with a high cruise speed. Contact with a hostile fleet (or a deliberate
+"engage") loads the existing combat arena with both fleets and returns to the
+map afterwards. Docking happens inside a station's dock radius. The combat
+state stays untouched.
+
+Compression is a content-level tuning: orbit radii come from a per-star-class
+range and the fleet cruise speed is set so the longest in-system trip takes a
+few real minutes at x1. Moons and stations stay far enough from their parent to
+be selectable, even where that is unrealistic.
+
+## The system edge
+
+Flying into empty space is legal and always stays legal; it is just pointless.
+
+* **The barrier.** Each generated system has a cloud shell at `edge_radius`
+  (seeded from the star class, a few times the outermost body's orbit),
+  rendered as a faint band of debris. It marks where the system ends in the
+  sense that nothing exists beyond it: no bodies, stations or fleets spawn or
+  travel there, and no encounter is generated for the player there.
+* **Beyond it.** The map keeps going with no wall and no teleport. The
+  background darkens gradually with distance from the well, from the barrier
+  outward to full black, so the player sees they are leaving. There are no
+  destinations: flying forever reaches nothing.
+* **No free fuel cost yet.** In the first version leaving has no penalty. When
+  supply and maintenance are added they apply by distance from the nearest
+  station (and so make deep space steeply expensive); that mechanism is part of
+  the later supply system, not this plan.
+* **Technical limit.** Positions are f64 in the sim. The render and camera
+  position are recentred on the player to keep f32 precision. A hard cap on
+  distance (far beyond anyone's patience) clamps the position instead of
+  letting values grow without bound; the player never sees it.
+* **Multi-system later.** The same shell is where a jump drive spools or a lane
+  begins once travel exists; the edge is a natural place for it.
+
+## Parts
+
+### 1. System model (`alpha-campaign`)
+
+* `System { id, seed, name, wells, bodies, stations, factions }`.
+* `Well`: the gravity centre (star: class, luminosity band). Usually one;
+  binaries orbit a shared barycentre.
+* `Body`: id, kind (`Planet`, `Moon`, `Belt`, `Anomaly`), parent (a well or
+  another body), orbit, radius, and tags that drive economy (ore-rich,
+  habitable, gas giant, ...).
+* `Orbit { radius, eccentricity, phase, period, direction }`: position at time
+  `t` is closed form from Kepler's equation
+  (<https://en.wikipedia.org/wiki/Kepler%27s_equation>), with the circular case
+  as a fast path. A moon's position is its parent's plus its own orbit.
+* `Station`: archetype (content), anchor (orbits a body, or sits at a Lagrange
+  point, or is free), `Market`, `Shipyard`, owning faction.
+* `edge_radius` and a `darkening` falloff (distance over which the background
+  fades to black) are part of `System`, generated from the seed.
+* Belts are a ring (inner and outer radius) rather than bodies; fields inside
+  them are an encounter and mining concern, not individual entities.
+* IDs are small newtypes. No Bevy entity references in the model.
+
+### 2. System generation
+
+Input: seed, `SystemParams` (body count range, star class weights, faction
+count). Steps:
+
+1. Pick the well(s) from content weights.
+2. Lay out orbits outward with roughly geometric spacing and jitter
+   (Titius-Bode style, <https://en.wikipedia.org/wiki/Titius%E2%80%93Bode_law>),
+   leaving belt gaps; classify each body by orbit zone (hot rock, temperate,
+   cold giant).
+3. Add moons within a fraction of the parent's Hill sphere
+   (<https://en.wikipedia.org/wiki/Hill_sphere>) so orbits never cross.
+4. Pick station sites by body tags and weights from content (mining outpost
+   near ore, agri on habitable, refinery, shipyard, hub), then production lines.
+5. Assign factions to stations, ensure at least one shipyard and one market
+   that buys and sells basic goods so the start is never a dead end.
+6. Set `edge_radius` from the outermost orbit times a seeded factor, and add
+   the cloud shell as a band of seeded debris points for rendering.
+7. Names from content tables, deduplicated.
+
+Tests: same seed gives the same system; no two orbits of one parent overlap;
+moons stay inside the Hill fraction; every station has an anchor and a market;
+`edge_radius` is larger than every body's apoapsis and station anchor;
+generation of 1000 seeds never panics and always passes the "not a dead end"
+check.
+
+### 3. Goods and markets
+
+* `GoodDef`: id, name, base value, volume, tags. Modules and hulls are *items*
+  with a derived cost (part 6), not goods.
+* `Market` per station: per good `stock`, `target_stock`, `production`,
+  `consumption`, current `price`.
+* Price rule: `price = base * f(stock / target_stock)`, a clamped curve, same for
+  buying and selling except a station spread. One function, unit tested at the
+  edges (empty, full, zero target). Reputation adjusts the spread.
+* Each economy tick: stock += production - consumption, clamp at zero, update
+  prices. Economy ticks run on the campaign clock (for example once per game
+  hour at the base speed), not per render frame.
+* Player trades move stock and so move price; that feedback is the whole
+  anti-exploit story for now.
+
+### 4. Economy planning
+
+Gets its own design pass (`docs/ECONOMY.md`) before milestone C3. Open points:
+
+* Production consumes inputs from the first version, with a short chain (raw,
+  refined, component). Free production makes every route equally good.
+* Money supply: where credits enter (bounties, contract rewards, mining) and
+  leave (refit fees, repairs, upkeep). Without sinks, prices only inflate.
+* A headless test that runs a long stretch of campaign time on many seeds and
+  asserts no market sits at zero or full stock beyond a limit. It is the
+  economy's regression guard and the main tool for the later balance work.
+
+### 5. NPC fleets
+
+* `Fleet { faction, ships: Vec<ShipSpawn>, role, position, velocity, plan }`,
+  roles `Trader`, `Patrol`, `Miner`, `Pirate`.
+* Movement is steering toward a target in system space (station, body, patrol
+  point) at the fleet's cruise speed, advanced on the fixed step. Docked fleets
+  trade at the station market.
+* Traders pick the best profit between stations in this system and carry stock
+  between markets; that couples the markets to each other. Patrols loop between
+  faction stations. Pirates wait at a belt or Lagrange point.
+* Spawning is budgeted per faction (fleet points refilled from station output),
+  so a faction cannot grow without limit and losses cost something.
+* Encounters: when the player and an NPC fleet come within contact range and
+  relations allow it, build a combat scenario from both `ShipSpawn` sets and
+  enter the combat state. Results (losses, loot, survivors) write back into the
+  system.
+
+### 6. Items, inventory, reputation and the refit hook
+
+* `Inventory`: counts per module id plus owned hulls with their loadouts. Money
+  and per-faction reputation live in `Player`.
+* Item cost: sum of recipe goods at base value times a margin. `ModuleDef` and
+  `ShipDef` get an optional `recipe`; items without one need an explicit `cost`.
+  Validation requires one of the two for campaign mods only.
+* Reputation: an integer standing per faction, moved by trade, kills and
+  contracts. It gates which shipyard stock is offered and adjusts the spread.
+  Start with three bands (hostile, neutral, friendly); anything finer is later.
+* **Refit picker source.** `hangar::refit::visible_modules` iterates
+  `db.modules()` today. Give it an `ItemSource`: scenarios pass `AllContent`;
+  the campaign passes `OwnedAndLocal { inventory, market }`. Fitting check,
+  sorting and grouping stay as they are; the picker also shows count and price
+  and greys out what cannot be afforded. `show_all` stays in scenarios and is
+  off in the campaign.
+* Fitting moves a module from inventory to the hull; unfitting returns it.
+
+### 7. Persistence (`alpha-save`)
+
+* Versioned schema with explicit migrations (as listed in ARCHITECTURE).
+* A save is `{ version, content_fingerprint, seed, clock, delta, player }`.
+  The system itself is regenerated from the seed, since orbits are closed form
+  and need only the clock. `delta` holds what differs from a fresh generation
+  (market state, fleets, owned items, reputation). A worldgen change is caught
+  by the content fingerprint instead of corrupting a save.
+* Load refuses on a fingerprint mismatch and lists the missing mods.
+
+### 8. Game integration (`alpha-game`)
+
+* Background: a shader or clear-colour factor driven by distance from the well,
+  1.0 inside the barrier and fading to black beyond it (see "The system edge").
+* New `AppState` branch `Campaign`. The existing `Playing` state is reused for
+  encounters and returns to `Campaign`. A `CampaignPhase` typestate covers
+  `Flying`, `Docked` and `InEncounter`.
+* System view: well, bodies on their orbits, stations, fleets, the player marker
+  with a move-to / follow order and the time-speed control (pause, x1, x10).
+  Reuses the existing camera, glyph and FX plumbing; no new art for the first
+  version (dots and rings).
+* Station screen: market table, shipyard, refit (the existing hangar with the
+  campaign item source).
+* `CampaignPlugin` owns a `Resource` for the campaign state and advances the
+  fixed step; all logic stays in `alpha-campaign`.
+
+## Milestones
+
+Each is testable alone and keeps scenarios working.
+
+| | Scope | Exit check |
+|---|---|---|
+| C0 | DECISIONS 0034; `alpha-campaign` skeleton; content defs and validation for goods, body and station archetypes, fleet templates | `alpha-validate` loads good campaign content and rejects bad |
+| C1 | System model, orbits, generation (parts 1 and 2), `alpha-campaign` only | determinism, no-overlap, dead-end and 1000-seed tests pass; a debug bin prints a system |
+| C2 | `Campaign` state in `alpha-game`: render the system, clock with pause and speeds, fly the player marker | open a seed, watch bodies orbit, fly to a station and back, pause freezes everything, fly past the barrier and see the background darken with no wall |
+| C3 | `docs/ECONOMY.md`, then goods, markets, production and price ticks, docking and trade UI | long-run stability test passes; dock, buy, sell, watch prices move |
+| C4 | Items, inventory, `ItemSource` in the refit picker, shipyard, reputation bands | refit in a campaign shows only owned and local items; money moves correctly |
+| C5 | NPC fleets: traders, patrols, miners, pirates, budgets | markets visibly couple; same seed and time give the same fleets |
+| C6 | Encounters into the combat state, results and loot written back | fight a pirate, lose a ship, return and see it gone |
+| C7 | `alpha-save`: save, load, migrations, fingerprint check | start, earn a ship upgrade, quit, load, same system and clock (the M7 exit) |
+
+Later (not planned in detail): a second system and jumps, which means a `Galaxy`
+holding several `System`s and a travel phase; contracts and missions; faction
+conflict.
+
+C1, the pure parts of C3, and C5 are `alpha-campaign` only and can be handed off
+as mechanical tasks once their interfaces are fixed (see the agent-delegation
+notes). C2, C4 and C6 touch Bevy state and the refit code, so those stay
+hands-on.
+
+## Risks
+
+* **Scale mismatch** between system flight and combat. Mitigated by the
+  abstract-scale decision above; revisit only if the abstraction feels wrong in
+  play.
+* **Economy degeneracy** (one route wins forever, or everything collapses).
+  The headless stability test is written before the first trader exists.
+* **Real-time economy vs pause.** Everything advances only on the campaign
+  clock, so pause is exact and tests can run faster than real time.
+* **Save compatibility** with changing generation. Content fingerprint plus
+  delta saves; expect to break saves freely until C7.
+* **Refit picker regression** when it gets a second source. Keep the existing
+  `visible_modules` tests and add owned/local variants beside them.
+* **Scope creep into M8** (war, territory, colonisation, multi-system). Out of
+  scope here.
+
+## Open questions
+
+1. Exact cruise speed and orbit compression: tune by feel in C2; nothing to
+   decide now.
+2. Should NPC fleets ever be generated beyond the barrier (a lone derelict as a
+   rare easter egg)? The plan says no for now.
+3. Do you want DECISIONS 0034 written now (scope, two scales, edge rule), or
+   after C0 starts?
