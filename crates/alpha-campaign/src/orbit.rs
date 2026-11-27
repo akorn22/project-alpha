@@ -18,6 +18,7 @@ pub struct Orbit {
     pub period_days: f64,
 }
 
+#[allow(clippy::cast_precision_loss)] // segment counts are tiny
 impl Orbit {
     /// A circular orbit.
     #[must_use]
@@ -39,6 +40,19 @@ impl Orbit {
     #[must_use]
     pub fn apoapsis(&self) -> f64 {
         self.semi_major * (1.0 + self.eccentricity)
+    }
+
+    /// Points around the whole orbit, relative to the parent, for drawing.
+    pub fn outline(&self, segments: usize) -> impl Iterator<Item = DVec2> + '_ {
+        let minor = self.semi_major * (1.0 - self.eccentricity * self.eccentricity).sqrt();
+        let rotation = DVec2::from_angle(self.periapsis_angle);
+        (0..=segments).map(move |index| {
+            let anomaly = TAU * index as f64 / segments as f64;
+            rotation.rotate(DVec2::new(
+                self.semi_major * (anomaly.cos() - self.eccentricity),
+                minor * anomaly.sin(),
+            ))
+        })
     }
 
     /// Position relative to the parent at `day`.
@@ -115,6 +129,17 @@ mod tests {
             let distance = orbit.position(f64::from(step) * 0.1).length();
             assert!(distance >= orbit.periapsis() - 1e-9);
             assert!(distance <= orbit.apoapsis() + 1e-9);
+        }
+    }
+
+    #[test]
+    fn the_outline_closes_and_stays_on_the_orbit() {
+        let orbit = elliptic();
+        let points: Vec<_> = orbit.outline(64).collect();
+        assert!((points[0] - points[64]).length() < 1e-9);
+        for point in points {
+            let distance = point.length();
+            assert!(distance >= orbit.periapsis() - 1e-9 && distance <= orbit.apoapsis() + 1e-9);
         }
     }
 

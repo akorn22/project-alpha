@@ -12,6 +12,8 @@
 //!            │                                         │        Dead/Victory
 //!            └── F5 ───────────────────────────────────┴── Refit ──┘
 //!                                                         R ──▶ Restart ──▶ Combat
+//!
+//! MainMenu ──▶ Campaign (flying a generated system; Esc returns)
 //! ```
 
 use bevy::prelude::*;
@@ -38,6 +40,8 @@ pub enum AppState {
     /// Read-only list of loaded mods.
     ModsInfo,
     Combat,
+    /// The campaign: flying around a generated star system.
+    Campaign,
     /// Player died; overlay, R restarts.
     Dead,
     /// All hostiles destroyed; overlay, R restarts.

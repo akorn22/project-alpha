@@ -153,6 +153,7 @@ dependencies = [
 name = "alpha-game"
 version = "0.1.0"
 dependencies = [
+ "alpha-campaign",
  "alpha-content",
  "alpha-sim",
  "bevy",

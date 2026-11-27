@@ -102,7 +102,8 @@ fn drift_menu_ship(
 }
 
 fn in_combat_or_menu(state: Res<State<AppState>>) -> bool {
-    *state.get() == AppState::Combat || MENU_STATES.contains(state.get())
+    matches!(state.get(), AppState::Combat | AppState::Campaign)
+        || MENU_STATES.contains(state.get())
 }
 
 impl Plugin for BackdropPlugin {
@@ -114,6 +115,13 @@ impl Plugin for BackdropPlugin {
                 spawn_vignette,
                 spawn_arena_frame.after(spawn_arena),
             ),
+        )
+        .init_resource::<SkyBrightness>()
+        .add_systems(
+            OnEnter(AppState::Campaign),
+            |commands: Commands, assets: Option<Res<FxAssets>>, rng: ResMut<FxRng>| {
+                spawn_sky_for(AppState::Campaign, commands, assets, rng);
+            },
         )
         .add_systems(Update, update_vignette.run_if(in_state(AppState::Combat)))
         .add_systems(Update, update_sky.run_if(in_combat_or_menu));
@@ -133,6 +141,17 @@ impl Plugin for BackdropPlugin {
             );
         }
         app.add_systems(Update, drift_menu_ship.run_if(in_combat_or_menu));
+    }
+}
+
+/// Scales how bright the whole sky is. The campaign map dims it beyond the
+/// edge of the star system.
+#[derive(Resource, Debug, Clone, Copy)]
+pub struct SkyBrightness(pub f32);
+
+impl Default for SkyBrightness {
+    fn default() -> Self {
+        Self(1.0)
     }
 }
 
@@ -341,6 +360,7 @@ pub fn wrapped_offset(base: Vec2, follow: f32, camera: Vec2, span: Vec2) -> Vec2
 
 fn update_sky(
     time: Res<Time<Real>>,
+    brightness: Res<SkyBrightness>,
     window: Query<&Window, With<PrimaryWindow>>,
     camera: Query<(&Transform, &Projection), With<Camera2d>>,
     mut sky: Query<(&SkyObject, &mut Transform, &mut Sprite), Without<Camera2d>>,
@@ -374,7 +394,7 @@ fn update_sky(
         let z = transform.translation.z;
         transform.translation = (center + offset).extend(z);
         sprite.custom_size = Some(size);
-        sprite.color = color;
+        sprite.color = color.with_alpha(color.alpha() * brightness.0);
     }
 }
 

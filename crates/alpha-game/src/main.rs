@@ -21,6 +21,7 @@
 #[cfg(feature = "dev-bridge")]
 mod bridge;
 
+mod campaign;
 mod combat;
 mod content;
 mod hangar;
@@ -70,6 +71,7 @@ fn main() -> AppExit {
         hangar::HangarPlugin,
         ship::fleet::FleetPlugin,
         combat::CombatPlugin,
+        campaign::CampaignPlugin,
         ship::arena::ArenaPlugin,
         render::camera::CameraPlugin,
         ui::hud::HudPlugin,

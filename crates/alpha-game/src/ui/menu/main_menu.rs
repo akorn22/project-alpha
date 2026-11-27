@@ -19,7 +19,13 @@ impl Plugin for MainMenuPlugin {
     }
 }
 
-const ITEMS: [&str; 4] = ["New game", "Mods", "Settings", "Quit"];
+const ITEMS: [&str; 5] = [
+    "New game",
+    "Campaign (prototype)",
+    "Mods",
+    "Settings",
+    "Quit",
+];
 
 fn setup(
     mut commands: Commands,
@@ -73,9 +79,10 @@ fn update(
     }
     match cursor.0 {
         0 => next.set(AppState::ScenarioSelect),
-        1 => next.set(AppState::ModsInfo),
-        2 => next.set(AppState::Settings),
-        3 => {
+        1 => next.set(AppState::Campaign),
+        2 => next.set(AppState::ModsInfo),
+        3 => next.set(AppState::Settings),
+        4 => {
             commands.write_message(AppExit::Success);
         }
         _ => {}

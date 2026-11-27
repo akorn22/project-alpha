@@ -1,0 +1,263 @@
+//! The running campaign: the system, the clock and the player's fleet.
+//!
+//! Everything advances in fixed steps through [`Campaign::step`], so the same
+//! seed and the same inputs always give the same state, and pausing is exact.
+//! The player's fleet is one marker that flies at a compressed scale; combat
+//! happens in the separate arena (DECISIONS 0034).
+
+use crate::system::{StationId, System};
+use glam::DVec2;
+use std::f64::consts::TAU;
+
+/// Fixed steps per real second at any speed (matches the game's fixed clock).
+pub const TICKS_PER_SECOND: f64 = 60.0;
+/// Game days per real second at [`TimeSpeed::X1`]: one game hour per second.
+pub const DAYS_PER_SECOND: f64 = 1.0 / 24.0;
+
+/// Cruise speed of the player's fleet, in system units per game day.
+/// Placeholder: tuned so crossing a system takes a few real minutes at x1.
+pub const CRUISE_SPEED: f64 = 1600.0;
+/// Time to reach cruise speed from rest, in game days.
+const SPIN_UP_DAYS: f64 = 0.25;
+/// A move order is complete inside this distance.
+const ARRIVE_RADIUS: f64 = 12.0;
+/// How far from a shipyard the fleet starts, in system units.
+const START_OFFSET: f64 = 30.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TimeSpeed {
+    Paused,
+    #[default]
+    X1,
+    X10,
+    X100,
+}
+
+impl TimeSpeed {
+    #[must_use]
+    pub fn multiplier(self) -> f64 {
+        match self {
+            TimeSpeed::Paused => 0.0,
+            TimeSpeed::X1 => 1.0,
+            TimeSpeed::X10 => 10.0,
+            TimeSpeed::X100 => 100.0,
+        }
+    }
+
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            TimeSpeed::Paused => "PAUSED",
+            TimeSpeed::X1 => "x1",
+            TimeSpeed::X10 => "x10",
+            TimeSpeed::X100 => "x100",
+        }
+    }
+
+    #[must_use]
+    pub fn faster(self) -> Self {
+        match self {
+            TimeSpeed::Paused => TimeSpeed::X1,
+            TimeSpeed::X1 => TimeSpeed::X10,
+            TimeSpeed::X10 | TimeSpeed::X100 => TimeSpeed::X100,
+        }
+    }
+
+    #[must_use]
+    pub fn slower(self) -> Self {
+        match self {
+            TimeSpeed::X100 => TimeSpeed::X10,
+            TimeSpeed::X10 | TimeSpeed::X1 | TimeSpeed::Paused => TimeSpeed::X1,
+        }
+    }
+
+    /// Game days one fixed step advances.
+    #[must_use]
+    pub fn step_days(self) -> f64 {
+        self.multiplier() * DAYS_PER_SECOND / TICKS_PER_SECOND
+    }
+}
+
+/// The player's fleet as one marker on the system map.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fleet {
+    pub position: DVec2,
+    /// Units per game day.
+    pub velocity: DVec2,
+    /// Radians; follows the velocity.
+    pub heading: f64,
+    /// Where the fleet is flying to, if it has been ordered somewhere.
+    pub order: Option<DVec2>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Campaign {
+    pub system: System,
+    /// Game days since the campaign started.
+    pub day: f64,
+    pub speed: TimeSpeed,
+    pub fleet: Fleet,
+}
+
+impl Campaign {
+    /// A new campaign: day 0, the fleet parked beside the system's first
+    /// shipyard. Speed starts paused so the player can look first.
+    #[must_use]
+    pub fn new(system: System, shipyard: Option<StationId>) -> Self {
+        let anchor = shipyard
+            .or_else(|| system.stations.first().map(|s| s.id))
+            .map_or(DVec2::new(CRUISE_SPEED, 0.0), |id| {
+                system.station_position(id, 0.0)
+            });
+        Self {
+            fleet: Fleet {
+                position: anchor + DVec2::new(START_OFFSET, 0.0),
+                velocity: DVec2::ZERO,
+                heading: TAU / 4.0,
+                order: None,
+            },
+            system,
+            day: 0.0,
+            speed: TimeSpeed::Paused,
+        }
+    }
+
+    pub fn order_move(&mut self, target: DVec2) {
+        self.fleet.order = Some(target);
+    }
+
+    /// Advance one fixed step. `steer` is a direct-flight direction (any
+    /// length; zero for none): it cancels a move order. Nothing changes while
+    /// paused.
+    pub fn step(&mut self, steer: DVec2) {
+        let dt = self.speed.step_days();
+        if dt == 0.0 {
+            return;
+        }
+        self.day += dt;
+        let fleet = &mut self.fleet;
+
+        let desired = if steer.length_squared() > 1e-9 {
+            fleet.order = None;
+            steer.normalize() * CRUISE_SPEED
+        } else if let Some(target) = fleet.order {
+            let to_target = target - fleet.position;
+            let distance = to_target.length();
+            if distance < ARRIVE_RADIUS {
+                fleet.order = None;
+                DVec2::ZERO
+            } else {
+                // Slow down on the approach so the fleet stops at the target.
+                to_target / distance * CRUISE_SPEED.min(distance / SPIN_UP_DAYS * 0.5)
+            }
+        } else {
+            DVec2::ZERO
+        };
+
+        let max_change = CRUISE_SPEED / SPIN_UP_DAYS * dt;
+        fleet.velocity += (desired - fleet.velocity).clamp_length_max(max_change);
+        fleet.position += fleet.velocity * dt;
+        if fleet.velocity.length() > 1.0 {
+            fleet.heading = fleet.velocity.to_angle();
+        }
+    }
+
+    /// Distance of the fleet from the star.
+    #[must_use]
+    pub fn distance_from_star(&self) -> f64 {
+        self.fleet.position.length()
+    }
+
+    /// 0 inside the system's outer shell, rising to 1 once the fleet is a full
+    /// darkening span beyond it. The renderer fades the sky with this.
+    #[must_use]
+    pub fn darkness(&self, position: DVec2) -> f64 {
+        let beyond = position.length() - self.system.edge_radius;
+        (beyond / self.system.darkening_span).clamp(0.0, 1.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::generate;
+    use alpha_content::load_mods;
+    use std::path::Path;
+
+    fn campaign() -> Campaign {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../alpha-game/assets/mods");
+        let db = load_mods(&root).db;
+        let system = generate(&db, 5).unwrap();
+        Campaign::new(system, None)
+    }
+
+    #[test]
+    fn nothing_moves_while_paused() {
+        let mut campaign = campaign();
+        campaign.order_move(DVec2::new(5000.0, 0.0));
+        let before = campaign.clone();
+        for _ in 0..100 {
+            campaign.step(DVec2::X);
+        }
+        assert_eq!(campaign, before);
+    }
+
+    #[test]
+    fn the_clock_runs_in_game_hours_per_second() {
+        let mut campaign = campaign();
+        campaign.speed = TimeSpeed::X1;
+        for _ in 0..60 {
+            campaign.step(DVec2::ZERO);
+        }
+        assert!((campaign.day - 1.0 / 24.0).abs() < 1e-12);
+        campaign.speed = TimeSpeed::X10;
+        let before = campaign.day;
+        for _ in 0..60 {
+            campaign.step(DVec2::ZERO);
+        }
+        assert!((campaign.day - before - 10.0 / 24.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_move_order_arrives_and_stops() {
+        let mut campaign = campaign();
+        campaign.speed = TimeSpeed::X10;
+        let target = campaign.fleet.position + DVec2::new(3000.0, 1000.0);
+        campaign.order_move(target);
+        for _ in 0..20_000 {
+            campaign.step(DVec2::ZERO);
+            if campaign.fleet.order.is_none() && campaign.fleet.velocity.length() < 1.0 {
+                break;
+            }
+        }
+        assert!(campaign.fleet.order.is_none());
+        assert!(campaign.fleet.position.distance(target) < 30.0);
+        assert!(campaign.fleet.velocity.length() < 1.0);
+    }
+
+    #[test]
+    fn steering_is_speed_limited_and_cancels_the_order() {
+        let mut campaign = campaign();
+        campaign.speed = TimeSpeed::X1;
+        campaign.order_move(DVec2::new(1e6, 0.0));
+        for _ in 0..600 {
+            campaign.step(DVec2::new(0.0, 5.0));
+        }
+        assert!(campaign.fleet.order.is_none());
+        let speed = campaign.fleet.velocity.length();
+        assert!((speed - CRUISE_SPEED).abs() < 1.0, "speed {speed}");
+        assert!((campaign.fleet.heading - TAU / 4.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn darkness_starts_at_the_edge_and_saturates_beyond_the_span() {
+        let campaign = campaign();
+        let edge = campaign.system.edge_radius;
+        let span = campaign.system.darkening_span;
+        assert_eq!(campaign.darkness(DVec2::new(edge * 0.5, 0.0)), 0.0);
+        assert_eq!(campaign.darkness(DVec2::new(edge, 0.0)), 0.0);
+        let half = campaign.darkness(DVec2::new(edge + span * 0.5, 0.0));
+        assert!((half - 0.5).abs() < 1e-9);
+        assert_eq!(campaign.darkness(DVec2::new(edge + span * 5.0, 0.0)), 1.0);
+    }
+}

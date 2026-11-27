@@ -1,6 +1,6 @@
 # Campaign plan
 
-Status: **accepted in DECISIONS 0034; C0 and C1 done, C2 next.**
+Status: **accepted in DECISIONS 0034; C0, C1 and C2 done, C3 next.**
 
 This plan covers the campaign layer, starting from the smallest playable point:
 **one generated star system** the player's fleet can fly around in, in real time
@@ -247,7 +247,7 @@ Each is testable alone and keeps scenarios working.
 |---|---|---|
 | C0 (done) | DECISIONS 0034; empty `alpha-campaign` crate; content defs and validation for goods and station archetypes. Star, body and name tables arrive with C1 and fleet templates with C5, when their fields are known | `alpha-validate` loads good campaign content and rejects bad |
 | C1 (done) | System model, orbits, generation (parts 1 and 2), `alpha-campaign` only; see "As built" | determinism, no-overlap, dead-end and 1000-seed tests pass; a debug bin prints a system |
-| C2 | `Campaign` state in `alpha-game`: render the system, clock with pause and speeds, fly the player marker | open a seed, watch bodies orbit, fly to a station and back, pause freezes everything, fly past the barrier and see the background darken with no wall |
+| C2 (done) | `Campaign` state in `alpha-game`: render the system, clock with pause and speeds, fly the player marker | open a seed, watch bodies orbit, fly to a station and back, pause freezes everything, fly past the barrier and see the background darken with no wall |
 | C3 | `docs/ECONOMY.md`, then goods, markets, production and price ticks, docking and trade UI | long-run stability test passes; dock, buy, sell, watch prices move |
 | C4 | Items, inventory, `ItemSource` in the refit picker, shipyard, reputation bands | refit in a campaign shows only owned and local items; money moves correctly |
 | C5 | NPC fleets: traders, patrols, miners, pirates, budgets | markets visibly couple; same seed and time give the same fleets |
@@ -287,6 +287,16 @@ Where the code differs from the parts above:
   dominate (several refineries per system). Fix with the economy pass (C3).
 * `cargo run -p alpha-campaign --bin alpha-system -- <mods dir> [seed]` prints
   a system.
+
+C2 as built: main menu "Campaign (prototype)" starts a system (seed from
+`ALPHA_CAMPAIGN_SEED`, otherwise the clock). The campaign simulation steps at a
+fixed 60 Hz from real time, independent of Bevy's fixed schedule. Controls: WASD
+or arrows fly (cancels a move order), right-click moves to a point, wheel zooms,
+Tab shows the whole system, Space pauses, 1/2/3 or `[` `]` set the speed
+(x1 = one game hour per second, x10, x100), Esc leaves. Markers keep a minimum
+pixel size at any zoom; orbit lines and moon/station labels fade in as you zoom
+closer. Beyond the shell the sky dims to a floor of 6 % and the HUD warns.
+Starts paused beside the first shipyard. Docking and stations' contents are C3.
 
 ## Risks
 

@@ -16,6 +16,7 @@ default = []
 dev-bridge = ["bevy/bevy_remote", "dep:serde_json"]
 
 [dependencies]
+alpha-campaign.workspace = true
 alpha-content.workspace = true
 alpha-sim.workspace = true
 bevy.workspace = true
