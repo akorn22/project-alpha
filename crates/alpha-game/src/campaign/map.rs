@@ -60,6 +60,10 @@ impl MapView {
     }
 }
 
+/// Labels of NPC fleets show once the map is zoomed in this far, in world
+/// units per pixel.
+const FLEET_LABEL_SCALE: f32 = 2.5;
+
 /// What a map sprite stands for.
 #[derive(Component, Debug, Clone, Copy)]
 enum Marker {
@@ -76,6 +80,10 @@ enum Marker {
         min_px: f32,
     },
     Fleet,
+    /// An NPC fleet, by index into the campaign's fleets.
+    Npc {
+        index: usize,
+    },
     Debris {
         position: DVec2,
     },
@@ -92,6 +100,8 @@ enum LabelTarget {
     Star,
     Body(BodyId),
     Station(StationId),
+    /// An NPC fleet; its name shows only when zoomed in.
+    Fleet(usize),
 }
 
 pub(super) struct MapPlugin;
@@ -222,6 +232,31 @@ fn spawn_map(
             11.0,
         );
     }
+    for (index, fleet) in campaign.0.fleets.iter().enumerate() {
+        let relation = content
+            .db()
+            .faction(&fleet.faction)
+            .map(|faction| faction.relation);
+        let color = match relation {
+            Some(alpha_content::prelude::Relation::Hostile) => DANGER,
+            Some(alpha_content::prelude::Relation::Friendly) => Color::srgb(0.4, 0.7, 0.85),
+            _ => Color::srgb(0.7, 0.7, 0.72),
+        };
+        commands.spawn((
+            Name::new(fleet.name.clone()),
+            Marker::Npc { index },
+            sprite(glow(color, 1.6)),
+            Transform::from_xyz(0.0, 0.0, 0.7),
+            DespawnOnExit(AppState::Campaign),
+        ));
+        spawn_label(
+            &mut commands,
+            LabelTarget::Fleet(index),
+            &fleet.name,
+            color,
+            10.0,
+        );
+    }
     commands.spawn((
         Name::new("fleet"),
         Marker::Fleet,
@@ -323,6 +358,10 @@ fn place_markers(
             }
             Marker::Station { id, min_px } => (system.station_position(id, day), 0.0, min_px),
             Marker::Fleet => (campaign.fleet.position, 0.0, 12.0),
+            Marker::Npc { index } => match campaign.fleets.get(index) {
+                Some(fleet) => (fleet.position, 0.0, 6.0),
+                None => continue,
+            },
             Marker::Debris { position } => (position, 0.0, 1.6),
         };
         transform.translation = position.as_vec2().extend(transform.translation.z);
@@ -339,12 +378,13 @@ const LABEL_OFFSET: Vec2 = Vec2::new(10.0, 6.0);
 fn place_labels(
     campaign: Res<ActiveCampaign>,
     ui_scale: Res<UiScale>,
-    camera: Query<(&Camera, &GlobalTransform), With<Camera2d>>,
+    camera: Query<(&Camera, &GlobalTransform, &Projection), With<Camera2d>>,
     mut labels: Query<(&MapLabel, &mut Node, &mut Visibility)>,
 ) {
-    let Ok((camera, camera_transform)) = camera.single() else {
+    let Ok((camera, camera_transform, projection)) = camera.single() else {
         return;
     };
+    let scale = scale_of(projection);
     let campaign = &campaign.0;
     let (system, day) = (&campaign.system, campaign.day);
     let project = |position: DVec2| {
@@ -369,6 +409,13 @@ fn place_labels(
                 system.station_position(id, day),
                 Some(system.body_position(system.station(id).host, day)),
             ),
+            LabelTarget::Fleet(index) => match campaign.fleets.get(index) {
+                Some(fleet) if scale < FLEET_LABEL_SCALE => (fleet.position, None),
+                _ => {
+                    *visibility = Visibility::Hidden;
+                    continue;
+                }
+            },
         };
         let screen = project(position);
         let crowded = match (screen, parent.and_then(project)) {
