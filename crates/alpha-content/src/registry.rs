@@ -10,11 +10,14 @@
 //! definition came from so those warnings can name the file.
 
 use crate::defs::{
-    ArmorRegionDef, CombatDef, Definition, DefinitionKey, FactionDef, GroupSettingDef, HandlingDef,
-    ModManifest, ModuleDef, ModuleKind, MountDef, MountFitting, MountKind, MountSize, ScenarioDef,
-    ShipClass, ShipDef, ShipSpawn, UtilityEffect, WeaponClass, WeaponDef,
+    ArmorRegionDef, CombatDef, Definition, DefinitionKey, FactionDef, GoodDef, GroupSettingDef,
+    HandlingDef, ModManifest, ModuleDef, ModuleKind, MountDef, MountFitting, MountKind, MountSize,
+    ScenarioDef, ShipClass, ShipDef, ShipSpawn, StationArchetypeDef, UtilityEffect, WeaponClass,
+    WeaponDef,
 };
-use crate::id::{CombatId, FactionId, ModId, ModuleId, ScenarioId, ShipId, WeaponId};
+use crate::id::{
+    CombatId, FactionId, GoodId, ModId, ModuleId, ScenarioId, ShipId, StationArchetypeId, WeaponId,
+};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -57,6 +60,8 @@ pub struct ContentDb {
     factions: BTreeMap<FactionId, Sourced<FactionDef>>,
     scenarios: BTreeMap<ScenarioId, Sourced<ScenarioDef>>,
     combats: BTreeMap<CombatId, Sourced<CombatDef>>,
+    goods: BTreeMap<GoodId, Sourced<GoodDef>>,
+    station_archetypes: BTreeMap<StationArchetypeId, Sourced<StationArchetypeDef>>,
     mods: Vec<ModInfo>,
 }
 
@@ -95,6 +100,19 @@ impl ContentDb {
     }
 
     #[must_use]
+    pub fn good(&self, id: &GoodId) -> Option<&Sourced<GoodDef>> {
+        self.goods.get(id)
+    }
+
+    #[must_use]
+    pub fn station_archetype(
+        &self,
+        id: &StationArchetypeId,
+    ) -> Option<&Sourced<StationArchetypeDef>> {
+        self.station_archetypes.get(id)
+    }
+
+    #[must_use]
     pub fn scenario(&self, id: &ScenarioId) -> Option<&Sourced<ScenarioDef>> {
         self.scenarios.get(id)
     }
@@ -126,6 +144,14 @@ impl ContentDb {
 
     pub fn factions(&self) -> impl Iterator<Item = &Sourced<FactionDef>> {
         self.factions.values()
+    }
+
+    pub fn goods(&self) -> impl Iterator<Item = &Sourced<GoodDef>> {
+        self.goods.values()
+    }
+
+    pub fn station_archetypes(&self) -> impl Iterator<Item = &Sourced<StationArchetypeDef>> {
+        self.station_archetypes.values()
     }
 
     pub fn scenarios(&self) -> impl Iterator<Item = &Sourced<ScenarioDef>> {
@@ -389,6 +415,8 @@ impl ContentDb {
             Definition::Faction(def) => store!(self.factions, def),
             Definition::Scenario(def) => store!(self.scenarios, def),
             Definition::Combat(def) => store!(self.combats, def),
+            Definition::Good(def) => store!(self.goods, def),
+            Definition::StationArchetype(def) => store!(self.station_archetypes, def),
         }
     }
 }
@@ -550,6 +578,8 @@ pub struct ContentStats {
     pub modules: usize,
     pub factions: usize,
     pub scenarios: usize,
+    pub goods: usize,
+    pub station_archetypes: usize,
 }
 
 impl ContentDb {
@@ -562,6 +592,8 @@ impl ContentDb {
             modules: self.modules.len(),
             factions: self.factions.len(),
             scenarios: self.scenarios.len(),
+            goods: self.goods.len(),
+            station_archetypes: self.station_archetypes.len(),
         }
     }
 }

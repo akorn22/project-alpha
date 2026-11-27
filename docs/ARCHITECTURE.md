@@ -4,8 +4,9 @@
 
 ```text
 alpha-game (Bevy)
-├── alpha-content (data, mods, validation)
-└── alpha-sim     (flight, combat, AI, RNG)
+├── alpha-content  (data, mods, validation)
+├── alpha-campaign (systems, orbits, economy, NPC fleets; no Bevy; see CAMPAIGN_PLAN.md)
+└── alpha-sim      (flight, combat, AI, RNG)
 ```
 
 * `alpha-sim` has no Bevy dependency. It is pure functions over plain structs

@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/alpha-campaign",
     "crates/alpha-content",
     "crates/alpha-sim",
     "crates/alpha-game",
@@ -14,6 +15,7 @@ rust-version = "1.99"
 repository = "https://example.invalid/project-alpha"
 
 [workspace.dependencies]
+alpha-campaign = { path = "crates/alpha-campaign" }
 alpha-content = { path = "crates/alpha-content" }
 alpha-sim = { path = "crates/alpha-sim" }
 

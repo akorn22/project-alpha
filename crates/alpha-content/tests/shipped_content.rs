@@ -456,3 +456,24 @@ fn big_hulls_have_big_system_slots_and_the_fit_rule_is_size_and_class() {
     assert!(fits("hornet", "bomb_center", "gravity_bomb").is_ok());
     assert!(fits("hornet", "bomb_center", "pulse_laser").is_err());
 }
+
+#[test]
+fn campaign_content_is_self_consistent() {
+    let report = load_mods(&mods_root());
+    let db = &report.db;
+    assert!(db.stats().goods >= 5);
+    assert!(db.station_archetypes().any(|station| station.shipyard));
+    // Every consumed good has a producer somewhere, and vice versa, so no
+    // station is built on a good that cannot exist.
+    for archetype in db.station_archetypes() {
+        for flow in &archetype.consumes {
+            assert!(
+                db.station_archetypes()
+                    .any(|other| other.produces.iter().any(|made| made.good == flow.good)),
+                "{} consumes {} but nothing produces it",
+                archetype.id,
+                flow.good
+            );
+        }
+    }
+}

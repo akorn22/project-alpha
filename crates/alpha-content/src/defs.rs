@@ -16,7 +16,9 @@
 //! New fields should have `#[serde(default)]` so that old mods keep loading;
 //! bump [`crate::CONTENT_API_VERSION`] only for breaking changes.
 
-use crate::id::{CombatId, FactionId, ModuleId, ScenarioId, ShipId, WeaponId};
+use crate::id::{
+    CombatId, FactionId, GoodId, ModuleId, ScenarioId, ShipId, StationArchetypeId, WeaponId,
+};
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
@@ -58,6 +60,8 @@ pub enum Definition {
     Faction(FactionDef),
     Scenario(ScenarioDef),
     Combat(CombatDef),
+    Good(GoodDef),
+    StationArchetype(StationArchetypeDef),
 }
 
 impl Definition {
@@ -71,6 +75,8 @@ impl Definition {
             Definition::Faction(def) => DefinitionKey::Faction(def.id.clone()),
             Definition::Scenario(def) => DefinitionKey::Scenario(def.id.clone()),
             Definition::Combat(def) => DefinitionKey::Combat(def.id.clone()),
+            Definition::Good(def) => DefinitionKey::Good(def.id.clone()),
+            Definition::StationArchetype(def) => DefinitionKey::StationArchetype(def.id.clone()),
         }
     }
 
@@ -83,6 +89,8 @@ impl Definition {
             Definition::Faction(_) => "faction",
             Definition::Scenario(_) => "scenario",
             Definition::Combat(_) => "combat",
+            Definition::Good(_) => "good",
+            Definition::StationArchetype(_) => "station_archetype",
         }
     }
 }
@@ -95,6 +103,8 @@ pub enum DefinitionKey {
     Faction(FactionId),
     Scenario(ScenarioId),
     Combat(CombatId),
+    Good(GoodId),
+    StationArchetype(StationArchetypeId),
 }
 
 impl std::fmt::Display for DefinitionKey {
@@ -106,6 +116,8 @@ impl std::fmt::Display for DefinitionKey {
             DefinitionKey::Faction(id) => write!(f, "faction `{id}`"),
             DefinitionKey::Scenario(id) => write!(f, "scenario `{id}`"),
             DefinitionKey::Combat(id) => write!(f, "combat `{id}`"),
+            DefinitionKey::Good(id) => write!(f, "good `{id}`"),
+            DefinitionKey::StationArchetype(id) => write!(f, "station archetype `{id}`"),
         }
     }
 }
@@ -924,6 +936,67 @@ pub struct FactionDef {
     pub color: [u8; 3],
     #[serde(default)]
     pub relation: Relation,
+}
+
+/// A tradable commodity. Item prices (modules, hulls) derive from goods.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GoodDef {
+    pub id: GoodId,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// Price at balanced supply, in credits per unit.
+    pub base_value: f32,
+    /// Cargo space per unit.
+    #[serde(default = "default_volume")]
+    pub volume: f32,
+    /// Free metadata for generation and filtering.
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+fn default_volume() -> f32 {
+    1.0
+}
+
+/// A kind of station. System generation picks archetypes by `weight` among
+/// those whose `site_tags` match the host body's tags.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StationArchetypeDef {
+    pub id: StationArchetypeId,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// Relative chance of being picked for a matching site.
+    #[serde(default = "default_weight")]
+    pub weight: f32,
+    /// Body tags that make a body a fitting host. Empty fits any body.
+    #[serde(default)]
+    pub site_tags: Vec<String>,
+    /// Goods made per game day.
+    #[serde(default)]
+    pub produces: Vec<GoodFlow>,
+    /// Goods used per game day (inputs, plus the station's own needs).
+    #[serde(default)]
+    pub consumes: Vec<GoodFlow>,
+    /// Sells hulls and modules.
+    #[serde(default)]
+    pub shipyard: bool,
+}
+
+fn default_weight() -> f32 {
+    1.0
+}
+
+/// A good moving through a station at a steady rate.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GoodFlow {
+    pub good: GoodId,
+    /// Units per game day.
+    pub rate: f32,
 }
 
 pub const DEFAULT_FACTION_COLOR: [u8; 3] = [200, 200, 200];

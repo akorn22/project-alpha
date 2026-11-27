@@ -9,8 +9,8 @@
 //! the log points at a file a modder can open.
 
 use crate::defs::{
-    CombatDef, DefinitionKey, FactionDef, ModuleDef, ModuleKind, ScenarioDef, ShipDef,
-    UtilityEffect, WeaponDef,
+    CombatDef, DefinitionKey, FactionDef, GoodDef, ModuleDef, ModuleKind, ScenarioDef, ShipDef,
+    StationArchetypeDef, UtilityEffect, WeaponDef,
 };
 use crate::error::ContentError;
 use crate::registry::{ContentDb, Sourced};
@@ -173,6 +173,12 @@ pub(crate) fn validate(db: &ContentDb) -> Vec<ContentError> {
     }
     for combat in db.combats() {
         check_combat(&mut problems, combat);
+    }
+    for good in db.goods() {
+        check_good(&mut problems, good);
+    }
+    for archetype in db.station_archetypes() {
+        check_station_archetype(&mut problems, db, archetype);
     }
 
     if db.ships().next().is_none() {
@@ -760,6 +766,74 @@ fn check_faction(problems: &mut Vec<ContentError>, faction: &Sourced<FactionDef>
         problems.push(invalid(faction, key.clone(), "name is empty"));
     }
     if let Some(problem) = prefix_problem(faction, key, faction.id.as_str()) {
+        problems.push(problem);
+    }
+}
+
+fn check_good(problems: &mut Vec<ContentError>, good: &Sourced<GoodDef>) {
+    let key = DefinitionKey::Good(good.id.clone());
+    if good.name.trim().is_empty() {
+        problems.push(invalid(good, key.clone(), "name is empty"));
+    }
+    for (field, value) in [("base_value", good.base_value), ("volume", good.volume)] {
+        if !positive(value) {
+            problems.push(invalid(
+                good,
+                key.clone(),
+                format!("{field} must be > 0, got {value}"),
+            ));
+        }
+    }
+    if let Some(problem) = prefix_problem(good, key, good.id.as_str()) {
+        problems.push(problem);
+    }
+}
+
+fn check_station_archetype(
+    problems: &mut Vec<ContentError>,
+    db: &ContentDb,
+    archetype: &Sourced<StationArchetypeDef>,
+) {
+    let key = DefinitionKey::StationArchetype(archetype.id.clone());
+    if archetype.name.trim().is_empty() {
+        problems.push(invalid(archetype, key.clone(), "name is empty"));
+    }
+    if !positive(archetype.weight) {
+        problems.push(invalid(
+            archetype,
+            key.clone(),
+            format!("weight must be > 0, got {}", archetype.weight),
+        ));
+    }
+    for (list, flows) in [
+        ("produces", &archetype.produces),
+        ("consumes", &archetype.consumes),
+    ] {
+        for (index, flow) in flows.iter().enumerate() {
+            if db.good(&flow.good).is_none() {
+                problems.push(invalid(
+                    archetype,
+                    key.clone(),
+                    format!("{list} references unknown good `{}`", flow.good),
+                ));
+            }
+            if !positive(flow.rate) {
+                problems.push(invalid(
+                    archetype,
+                    key.clone(),
+                    format!("{list} rate must be > 0, got {}", flow.rate),
+                ));
+            }
+            if flows[..index].iter().any(|other| other.good == flow.good) {
+                problems.push(invalid(
+                    archetype,
+                    key.clone(),
+                    format!("{list} lists `{}` twice", flow.good),
+                ));
+            }
+        }
+    }
+    if let Some(problem) = prefix_problem(archetype, key, archetype.id.as_str()) {
         problems.push(problem);
     }
 }

@@ -1,0 +1,9 @@
+(
+    kind: "good",
+    id: "base.good.metal",
+    name: "Refined metal",
+    description: "Ingots and plate stock.",
+    base_value: 30.0,
+    volume: 1.0,
+    tags: ["refined"],
+)

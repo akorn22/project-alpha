@@ -9,6 +9,8 @@
 //! ├── weapons/pulse.ron
 //! ├── modules/laser.ron
 //! ├── factions/freeholds.ron
+//! ├── goods/ore.ron
+//! ├── stations/mining_outpost.ron
 //! └── scenarios/skirmish.ron
 //! ```
 //!
@@ -58,13 +60,15 @@ impl LoadReport {
     pub fn summary(&self) -> String {
         let stats = self.db.stats();
         format!(
-            "{} mod(s): {} ships, {} weapons, {} modules, {} factions, {} scenario(s); {} error(s), {} warning(s)",
+            "{} mod(s): {} ships, {} weapons, {} modules, {} factions, {} scenario(s), {} goods, {} station archetype(s); {} error(s), {} warning(s)",
             stats.mods,
             stats.ships,
             stats.weapons,
             stats.modules,
             stats.factions,
             stats.scenarios,
+            stats.goods,
+            stats.station_archetypes,
             self.errors.len(),
             self.warnings.len(),
         )
@@ -394,6 +398,38 @@ mod tests {
         write(&root.join(id).join("weapons/pulse.ron"), WEAPON);
         write(&root.join(id).join("modules/pulse.ron"), MODULE);
         write(&root.join(id).join("scenarios/skirmish.ron"), SCENARIO);
+    }
+
+    #[test]
+    fn campaign_defs_are_validated() {
+        let root = scratch_dir("campaign");
+        write_test_mod(&root, "test", "");
+        write(
+            &root.join("test/goods/ore.ron"),
+            r#"(kind: "good", id: "test.good.ore", name: "Ore", base_value: 10.0)"#,
+        );
+        write(
+            &root.join("test/stations/mine.ron"),
+            r#"(kind: "station_archetype", id: "test.station.mine", name: "Mine",
+                produces: [(good: "test.good.ore", rate: 5.0)])"#,
+        );
+        let report = load_mods(&root);
+        assert!(report.errors.is_empty(), "{:#?}", report.errors);
+        assert_eq!(report.db.goods().count(), 1);
+        assert_eq!(report.db.station_archetypes().count(), 1);
+
+        write(
+            &root.join("test/stations/bad.ron"),
+            r#"(kind: "station_archetype", id: "test.station.bad", name: "Bad",
+                produces: [(good: "test.good.missing", rate: 5.0)],
+                consumes: [(good: "test.good.ore", rate: 0.0), (good: "test.good.ore", rate: 1.0)])"#,
+        );
+        write(
+            &root.join("test/goods/free.ron"),
+            r#"(kind: "good", id: "test.good.free", name: "Free", base_value: 0.0)"#,
+        );
+        let report = load_mods(&root);
+        assert_eq!(report.errors.len(), 4, "{:#?}", report.errors);
     }
 
     #[test]

@@ -1,0 +1,11 @@
+(
+    kind: "station_archetype",
+    id: "base.station.mining_outpost",
+    name: "Mining outpost",
+    description: "Digs ore out of rich bodies and belts.",
+    weight: 2.0,
+    site_tags: ["ore_rich"],
+    produces: [(good: "base.good.ore", rate: 60.0)],
+    consumes: [(good: "base.good.food", rate: 4.0), (good: "base.good.fuel", rate: 3.0)],
+    shipyard: false,
+)

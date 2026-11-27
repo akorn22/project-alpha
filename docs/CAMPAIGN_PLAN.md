@@ -1,7 +1,6 @@
 # Campaign plan
 
-Status: **draft, nothing implemented.** Needs a DECISIONS record (0034) that
-supersedes the "no campaign work now" consequence of 0012 before work starts.
+Status: **accepted in DECISIONS 0034; C0 done, C1 next.**
 
 This plan covers the campaign layer, starting from the smallest playable point:
 **one generated star system** the player's fleet can fly around in, in real time
@@ -246,7 +245,7 @@ Each is testable alone and keeps scenarios working.
 
 | | Scope | Exit check |
 |---|---|---|
-| C0 | DECISIONS 0034; `alpha-campaign` skeleton; content defs and validation for goods, body and station archetypes, fleet templates | `alpha-validate` loads good campaign content and rejects bad |
+| C0 (done) | DECISIONS 0034; empty `alpha-campaign` crate; content defs and validation for goods and station archetypes. Star, body and name tables arrive with C1 and fleet templates with C5, when their fields are known | `alpha-validate` loads good campaign content and rejects bad |
 | C1 | System model, orbits, generation (parts 1 and 2), `alpha-campaign` only | determinism, no-overlap, dead-end and 1000-seed tests pass; a debug bin prints a system |
 | C2 | `Campaign` state in `alpha-game`: render the system, clock with pause and speeds, fly the player marker | open a seed, watch bodies orbit, fly to a station and back, pause freezes everything, fly past the barrier and see the background darken with no wall |
 | C3 | `docs/ECONOMY.md`, then goods, markets, production and price ticks, docking and trade UI | long-run stability test passes; dock, buy, sell, watch prices move |

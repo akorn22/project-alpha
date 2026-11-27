@@ -1,0 +1,9 @@
+(
+    kind: "good",
+    id: "base.good.food",
+    name: "Food",
+    description: "Grown and processed food.",
+    base_value: 18.0,
+    volume: 1.0,
+    tags: ["consumable"],
+)

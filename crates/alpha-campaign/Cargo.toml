@@ -1,0 +1,12 @@
+[package]
+name = "alpha-campaign"
+description = "Deterministic campaign simulation (systems, economy, fleets) for Project Alpha"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

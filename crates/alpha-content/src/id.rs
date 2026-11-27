@@ -153,6 +153,14 @@ define_id!(
     CombatId
 );
 define_id!(
+    /// A tradable commodity.
+    GoodId
+);
+define_id!(
+    /// A kind of station: what it produces, consumes and offers.
+    StationArchetypeId
+);
+define_id!(
     /// A mod package identifier.
     ModId
 );
