@@ -1,8 +1,8 @@
-//! The station screen: a market table to buy and sell at while docked.
+//! The station screen: a market table to buy and sell goods at, and a shipyard
+//! list to buy modules and hulls from, while docked.
 
-use alpha_campaign::TradeError;
+use alpha_campaign::{Item, ItemRefusal};
 use bevy::prelude::*;
-use std::fmt::Write as _;
 
 use super::ActiveCampaign;
 use crate::content::GameContent;
@@ -12,9 +12,19 @@ use crate::ui::kit::{self, DIM, VALUE, label};
 
 /// Quantities the left and right arrows cycle through.
 const STEPS: [u32; 3] = [1, 10, 100];
+/// Lines the list shows at once; longer lists scroll with the selection.
+const VISIBLE_ROWS: usize = 14;
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Tab {
+    #[default]
+    Goods,
+    Yard,
+}
 
 #[derive(Resource, Default)]
 struct StationScreen {
+    tab: Tab,
     selected: usize,
     step: usize,
     message: String,
@@ -34,6 +44,9 @@ struct RowText(usize);
 
 #[derive(Component)]
 struct MessageText;
+
+#[derive(Component)]
+struct HintText;
 
 pub(super) struct StationPlugin;
 
@@ -57,18 +70,18 @@ fn sync_screen(
     mut screen: ResMut<StationScreen>,
     existing: Query<Entity, With<StationRoot>>,
 ) {
-    let rows = campaign.0.docked().map(|dock| dock.rows().len());
-    match (rows, existing.single()) {
-        (Some(rows), Err(_)) => {
+    let docked = campaign.0.docked().is_some();
+    match (docked, existing.single()) {
+        (true, Err(_)) => {
             *screen = StationScreen::default();
-            spawn(&mut commands, rows);
+            spawn(&mut commands);
         }
-        (None, Ok(root)) => commands.entity(root).despawn(),
+        (false, Ok(root)) => commands.entity(root).despawn(),
         _ => {}
     }
 }
 
-fn spawn(commands: &mut Commands, rows: usize) {
+fn spawn(commands: &mut Commands) {
     commands
         .spawn((
             Name::new("station screen"),
@@ -87,25 +100,36 @@ fn spawn(commands: &mut Commands, rows: usize) {
             let (mut node, background, outline) = kit::panel();
             node.flex_direction = FlexDirection::Column;
             node.row_gap = px(4.0);
-            node.min_width = px(760.0);
+            node.min_width = px(780.0);
             node.max_width = percent(96.0);
             node.padding = UiRect::all(px(18.0));
-            root.spawn((node, background, outline)).with_children(|panel| {
-                panel.spawn((label("", kit::size::TITLE, VALUE), HeaderText));
-                panel.spawn((label("", kit::size::BODY, DIM), PurseText));
-                panel.spawn(kit::divider());
-                for index in 0..rows {
-                    panel.spawn((label("", kit::size::BODY, VALUE), RowText(index)));
-                }
-                panel.spawn(kit::divider());
-                panel.spawn((label("", kit::size::BODY, style::WARNING), MessageText));
-                panel.spawn(label(
-                    "Up/Down good | Left/Right quantity | B buy | S sell | M buy max | A sell all | E or Esc undock",
-                    kit::size::SMALL,
-                    DIM,
-                ));
-            });
+            root.spawn((node, background, outline))
+                .with_children(|panel| {
+                    panel.spawn((label("", kit::size::TITLE, VALUE), HeaderText));
+                    panel.spawn((label("", kit::size::BODY, DIM), PurseText));
+                    panel.spawn(kit::divider());
+                    for index in 0..VISIBLE_ROWS {
+                        panel.spawn((label("", kit::size::BODY, VALUE), RowText(index)));
+                    }
+                    panel.spawn(kit::divider());
+                    panel.spawn((label("", kit::size::BODY, style::WARNING), MessageText));
+                    panel.spawn((label("", kit::size::SMALL, DIM), HintText));
+                });
         });
+}
+
+/// The display name of an item.
+fn item_name(content: &GameContent, item: &Item) -> String {
+    match item {
+        Item::Module(id) => content
+            .db()
+            .module(id)
+            .map_or_else(|| id.to_string(), |def| def.name.clone()),
+        Item::Hull(id) => content
+            .db()
+            .ship(id)
+            .map_or_else(|| id.to_string(), |def| format!("{} hull", def.name)),
+    }
 }
 
 fn screen_input(
@@ -117,24 +141,61 @@ fn screen_input(
     let Some(mut dock) = campaign.0.docked() else {
         return;
     };
-    let rows = dock.rows();
-    if rows.is_empty() {
+    let has_yard = !dock.items().is_empty();
+    if keys.just_pressed(KeyCode::Tab) && has_yard {
+        screen.tab = match screen.tab {
+            Tab::Goods => Tab::Yard,
+            Tab::Yard => Tab::Goods,
+        };
+        screen.selected = 0;
+        screen.message.clear();
+    }
+    if screen.tab == Tab::Yard && !has_yard {
+        screen.tab = Tab::Goods;
+    }
+    let len = match screen.tab {
+        Tab::Goods => dock.rows().len(),
+        Tab::Yard => dock.items().len(),
+    };
+    if len == 0 {
         return;
     }
     if keys.just_pressed(KeyCode::ArrowUp) {
-        screen.selected = (screen.selected + rows.len() - 1) % rows.len();
+        screen.selected = (screen.selected + len - 1) % len;
     }
     if keys.just_pressed(KeyCode::ArrowDown) {
-        screen.selected = (screen.selected + 1) % rows.len();
+        screen.selected = (screen.selected + 1) % len;
     }
-    screen.selected = screen.selected.min(rows.len() - 1);
+    screen.selected = screen.selected.min(len - 1);
+
+    match screen.tab {
+        Tab::Goods => goods_input(&keys, &mut dock, &mut screen, &content),
+        Tab::Yard => {
+            if keys.just_pressed(KeyCode::KeyB) {
+                let item = dock.items()[screen.selected].item.clone();
+                let name = item_name(&content, &item);
+                screen.message = match dock.buy_item(&item) {
+                    Ok(cost) => format!("Bought {name} for {cost}"),
+                    Err(error) => error.to_string(),
+                };
+            }
+        }
+    }
+}
+
+fn goods_input(
+    keys: &ButtonInput<KeyCode>,
+    dock: &mut alpha_campaign::Dock<'_>,
+    screen: &mut StationScreen,
+    content: &GameContent,
+) {
     if keys.just_pressed(KeyCode::ArrowRight) {
         screen.step = (screen.step + 1) % STEPS.len();
     }
     if keys.just_pressed(KeyCode::ArrowLeft) {
         screen.step = (screen.step + STEPS.len() - 1) % STEPS.len();
     }
-
+    let rows = dock.rows();
     let row = &rows[screen.selected];
     let good = row.good.clone();
     let name = content
@@ -168,50 +229,72 @@ fn screen_input(
         None
     };
     if let Some(result) = result {
-        screen.message = result.unwrap_or_else(|error: TradeError| error.to_string());
+        screen.message = result.unwrap_or_else(|error| error.to_string());
     }
 }
 
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+/// The text of every line of the current tab, and whether it can be bought.
+fn list_lines(
+    tab: Tab,
+    dock: &alpha_campaign::Dock<'_>,
+    content: &GameContent,
+) -> Vec<(String, bool)> {
+    let db = content.db();
+    match tab {
+        Tab::Goods => dock
+            .rows()
+            .iter()
+            .map(|row| {
+                let name = db
+                    .good(&row.good)
+                    .map_or_else(|| row.good.to_string(), |def| def.name.clone());
+                (
+                    format!(
+                        "{name:<24} stock {:>8.0} / {:<8.0}  buy {:>6.0}  sell {:>6.0}  hold {:>4}",
+                        row.stock, row.target, row.buy, row.sell, row.carrying
+                    ),
+                    true,
+                )
+            })
+            .collect(),
+        Tab::Yard => dock
+            .items()
+            .iter()
+            .map(|row| {
+                let name = item_name(content, &row.item);
+                let spares = match &row.item {
+                    Item::Module(module) => dock.campaign().player.modules.get(module).copied(),
+                    Item::Hull(_) => None,
+                }
+                .map_or(String::new(), |count| format!("  (own {count})"));
+                match &row.quote {
+                    Ok(quote) => (format!("{name:<28} {:>8.0}{spares}", quote.price), true),
+                    Err(error) => (format!("{name:<28} {}", reason(error)), false),
+                }
+            })
+            .collect(),
+    }
+}
+
+/// First row of the window that keeps `selected` visible in a list of `len`.
+fn window_start(selected: usize, len: usize) -> usize {
+    selected
+        .saturating_sub(VISIBLE_ROWS / 2)
+        .min(len.saturating_sub(VISIBLE_ROWS))
+}
+
+#[allow(clippy::type_complexity)]
 fn update_screen(
     mut campaign: ResMut<ActiveCampaign>,
     screen: Res<StationScreen>,
     content: Res<GameContent>,
-    mut header: Query<
-        &mut Text,
-        (
-            With<HeaderText>,
-            Without<PurseText>,
-            Without<RowText>,
-            Without<MessageText>,
-        ),
-    >,
-    mut purse: Query<
-        &mut Text,
-        (
-            With<PurseText>,
-            Without<HeaderText>,
-            Without<RowText>,
-            Without<MessageText>,
-        ),
-    >,
-    mut rows_ui: Query<
-        (&RowText, &mut Text, &mut TextColor),
-        (
-            Without<HeaderText>,
-            Without<PurseText>,
-            Without<MessageText>,
-        ),
-    >,
-    mut message: Query<
-        &mut Text,
-        (
-            With<MessageText>,
-            Without<HeaderText>,
-            Without<PurseText>,
-            Without<RowText>,
-        ),
-    >,
+    mut texts: ParamSet<(
+        Query<&mut Text, With<HeaderText>>,
+        Query<&mut Text, With<PurseText>>,
+        Query<&mut Text, With<MessageText>>,
+        Query<&mut Text, With<HintText>>,
+        Query<(&RowText, &mut Text, &mut TextColor)>,
+    )>,
 ) {
     let Some(dock) = campaign.0.docked() else {
         return;
@@ -221,54 +304,76 @@ fn update_screen(
     let campaign = dock.campaign();
     let station = campaign.system.station(id);
     let state = campaign.economy.station(id);
-    let owner = db
+    let owner_name = db
         .faction(&state.owner)
         .map_or("unknown", |faction| faction.name.as_str());
+    let has_yard = state.shipyard;
 
-    if let Ok(mut text) = header.single_mut() {
+    if let Ok(mut text) = texts.p0().single_mut() {
         text.0 = format!(
-            "{}   ({owner}, size {:.1}, population {:.0}%)",
+            "{}   ({owner_name}, size {:.1}, population {:.0}%)",
             station.name,
             state.size,
             state.population * 100.0
         );
     }
-    if let Ok(mut text) = purse.single_mut() {
+    if let Ok(mut text) = texts.p1().single_mut() {
+        let tabs = if has_yard {
+            match screen.tab {
+                Tab::Goods => "[Goods] Shipyard",
+                Tab::Yard => "Goods [Shipyard]",
+            }
+        } else {
+            "[Goods]"
+        };
         text.0 = format!(
-            "Credits {}   Hold {:.0}/{:.0}   Quantity {}",
+            "Credits {}   Hold {:.0}/{:.0}   {tabs}",
             campaign.player.credits,
             dock.cargo_volume(),
             campaign.player.capacity,
-            STEPS[screen.step]
         );
     }
-    let rows = dock.rows();
-    for (RowText(index), mut text, mut color) in &mut rows_ui {
-        let Some(row) = rows.get(*index) else {
+    if let Ok(mut text) = texts.p2().single_mut() {
+        text.0.clone_from(&screen.message);
+    }
+    if let Ok(mut text) = texts.p3().single_mut() {
+        text.0 = match screen.tab {
+            Tab::Goods => format!(
+                "Up/Down good | Left/Right quantity ({}) | B buy | S sell | M buy max | A sell all{} | E or Esc undock",
+                STEPS[screen.step],
+                if has_yard { " | Tab shipyard" } else { "" }
+            ),
+            Tab::Yard => {
+                "Up/Down item | B buy (modules go to the hold's spares, hulls join the fleet) | Tab goods | E or Esc undock"
+                    .to_owned()
+            }
+        };
+    }
+
+    let lines = list_lines(screen.tab, &dock, &content);
+    let start = window_start(screen.selected, lines.len());
+    for (RowText(index), mut text, mut color) in &mut texts.p4() {
+        let Some((line, available)) = lines.get(start + index) else {
+            text.0.clear();
             continue;
         };
-        let name = db
-            .good(&row.good)
-            .map_or_else(|| row.good.to_string(), |def| def.name.clone());
-        let mut line = String::new();
-        let _ = write!(
-            line,
-            "{} {name:<22} stock {:>8.0} / {:<8.0}  buy {:>6.0}  sell {:>6.0}  hold {:>4}",
-            if *index == screen.selected { ">" } else { " " },
-            row.stock,
-            row.target,
-            row.buy,
-            row.sell,
-            row.carrying
-        );
-        text.0 = line;
-        color.0 = if *index == screen.selected {
+        let selected = start + index == screen.selected;
+        text.0 = format!("{} {line}", if selected { ">" } else { " " });
+        color.0 = if selected {
             style::ACCENT
-        } else {
+        } else if *available {
             VALUE
+        } else {
+            DIM
         };
     }
-    if let Ok(mut text) = message.single_mut() {
-        text.0.clone_from(&screen.message);
+}
+
+/// A short reason an item cannot be bought here.
+fn reason(refusal: &ItemRefusal) -> String {
+    match refusal {
+        ItemRefusal::TierTooHigh => "needs better standing".to_owned(),
+        ItemRefusal::Missing(what) => format!("yard lacks {what}"),
+        other => other.to_string(),
     }
 }

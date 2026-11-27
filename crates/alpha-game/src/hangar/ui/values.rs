@@ -453,6 +453,7 @@ fn module_numbers(db: &ContentDb, module: &ModuleDef) -> String {
             UtilityEffect::ShieldBooster { capacity, regen } => {
                 format!("+{capacity:.0} shield, +{regen:.1}/s")
             }
+            UtilityEffect::Cargo { capacity } => format!("+{capacity:.0} cargo volume"),
         },
     }
 }

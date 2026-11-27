@@ -47,6 +47,8 @@ pub(crate) fn module(name: &str, offset: Vec2, health: f32) -> ModuleRuntime {
             health,
             tags: Vec::new(),
             grid_dependence: None,
+            recipe: Vec::new(),
+            tier: 0,
             effect: ModuleKind::Utility {
                 effect: alpha_content::defs::UtilityEffect::SurgeProtector { timeout_mult: 1.0 },
             },
