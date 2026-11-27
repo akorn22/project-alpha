@@ -66,7 +66,7 @@ station of size 1):
 | Archetype | Makes | Uses |
 |---|---|---|
 | Mining outpost | ore 60 | food 4, fuel 3 |
-| Refinery | metal 40 | ore 50, fuel 4 |
+| Refinery | metal 40 | ore 50, food 4, fuel 4 |
 | Component works | components 20 | metal 30, food 4 |
 | Agri dome | food 50 | fuel 2 |
 | Fuel skimmer | fuel 50 | food 3 |
@@ -335,6 +335,34 @@ scripted trader. These are the data for the balance work later.
 `alpha-game` (C3 and C4): dock inside a station's dock radius (refused at hostile
 stations); a station screen with a market table and buy/sell; for C4 the yard and
 the refit picker's available-items source.
+
+## As built (C3)
+
+Where the code differs from the text above:
+
+* Population applies to any station whose archetype consumes the economy's `food`
+  good; there is no `population` flag. `EconomyDef` names the food good.
+* There is no separate `advanced_foundry` archetype: the core world makes the
+  grade 2 goods. Outer worlds get `electronics_plant` and `parts_yard` for grade 1.
+* Archetype `core: true` keeps it out of the random fill; `core_chance` places one
+  (and it is then the system's shipyard). `hostile_station_chance` makes a share of
+  stations hostile-owned; the first station never is.
+* Station owner, size and population live in `alpha-campaign::Economy`
+  (`StationState`), not in the generated `System`, so the system stays a pure
+  function of the seed.
+* The player's hold is a placeholder (60 volume) until hulls and cargo modules
+  exist in C4. Docking pauses the clock and restores the speed on undocking.
+* Reputation, recipes, grades in recipes, tiers and hulls are C4. Goods already
+  carry `family` and `grade`.
+* `cargo run -p alpha-campaign --bin alpha-economy -- <mods dir> [seed] [days]`
+  runs a system with no player and prints sizes, population, efficiency and stock
+  ratios.
+
+**Finding: an isolated system dies.** With no goods moving between stations, food
+runs out at about day 10, population then falls 3% a day, and stations begin to be
+abandoned around day 130 to 150 (seed 3; the others behave alike). At x10 that is
+a few minutes of play. This is what the "no transfers until C5" decision implies;
+it needs a decision (see the notes in the C3 hand-over).
 
 ## Still open
 

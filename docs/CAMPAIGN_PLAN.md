@@ -1,6 +1,7 @@
 # Campaign plan
 
-Status: **accepted in DECISIONS 0034; C0, C1 and C2 done, C3 next.**
+Status: **accepted in DECISIONS 0034; C0 to C3 built; C3 has one open decision (an isolated system dies, see
+`docs/ECONOMY.md`). C4 next.**
 
 This plan covers the campaign layer, starting from the smallest playable point:
 **one generated star system** the player's fleet can fly around in, in real time
@@ -249,7 +250,7 @@ Each is testable alone and keeps scenarios working.
 | C0 (done) | DECISIONS 0034; empty `alpha-campaign` crate; content defs and validation for goods and station archetypes. Star, body and name tables arrive with C1 and fleet templates with C5, when their fields are known | `alpha-validate` loads good campaign content and rejects bad |
 | C1 (done) | System model, orbits, generation (parts 1 and 2), `alpha-campaign` only; see "As built" | determinism, no-overlap, dead-end and 1000-seed tests pass; a debug bin prints a system |
 | C2 (done) | `Campaign` state in `alpha-game`: render the system, clock with pause and speeds, fly the player marker | open a seed, watch bodies orbit, fly to a station and back, pause freezes everything, fly past the barrier and see the background darken with no wall |
-| C3 | Per `docs/ECONOMY.md`: station size, population and faction ownership, markets with dynamic prices, goods grades, production, docking and trade UI (no balancing yet) | soundness, conservation and determinism tests pass; dock, buy, sell, watch prices move; starve a station and its population falls |
+| C3 (built) | Per `docs/ECONOMY.md`: station size, population and faction ownership, markets with dynamic prices, goods grades, production, docking and trade UI (no balancing yet) | soundness, conservation and determinism tests pass; dock, buy, sell, watch prices move; starve a station and its population falls |
 | C4 | Items, inventory, `ItemSource` in the refit picker, shipyard, reputation bands | refit in a campaign shows only owned and local items; money moves correctly |
 | C5 | NPC fleets: traders, patrols, miners, pirates, budgets | markets visibly couple; same seed and time give the same fleets |
 | C6 | Encounters into the combat state, results and loot written back | fight a pirate, lose a ship, return and see it gone |
