@@ -165,6 +165,10 @@ define_id!(
     SystemGenId
 );
 define_id!(
+    /// The economy tuning ruleset.
+    EconomyId
+);
+define_id!(
     /// A mod package identifier.
     ModId
 );

@@ -17,8 +17,8 @@
 //! bump [`crate::CONTENT_API_VERSION`] only for breaking changes.
 
 use crate::id::{
-    CombatId, FactionId, GoodId, ModuleId, ScenarioId, ShipId, StationArchetypeId, SystemGenId,
-    WeaponId,
+    CombatId, EconomyId, FactionId, GoodId, ModuleId, ScenarioId, ShipId, StationArchetypeId,
+    SystemGenId, WeaponId,
 };
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
@@ -64,6 +64,7 @@ pub enum Definition {
     Good(GoodDef),
     StationArchetype(StationArchetypeDef),
     SystemGen(SystemGenDef),
+    Economy(EconomyDef),
 }
 
 impl Definition {
@@ -80,6 +81,7 @@ impl Definition {
             Definition::Good(def) => DefinitionKey::Good(def.id.clone()),
             Definition::StationArchetype(def) => DefinitionKey::StationArchetype(def.id.clone()),
             Definition::SystemGen(def) => DefinitionKey::SystemGen(def.id.clone()),
+            Definition::Economy(def) => DefinitionKey::Economy(def.id.clone()),
         }
     }
 
@@ -95,6 +97,7 @@ impl Definition {
             Definition::Good(_) => "good",
             Definition::StationArchetype(_) => "station_archetype",
             Definition::SystemGen(_) => "system_gen",
+            Definition::Economy(_) => "economy",
         }
     }
 }
@@ -110,6 +113,7 @@ pub enum DefinitionKey {
     Good(GoodId),
     StationArchetype(StationArchetypeId),
     SystemGen(SystemGenId),
+    Economy(EconomyId),
 }
 
 impl std::fmt::Display for DefinitionKey {
@@ -124,6 +128,7 @@ impl std::fmt::Display for DefinitionKey {
             DefinitionKey::Good(id) => write!(f, "good `{id}`"),
             DefinitionKey::StationArchetype(id) => write!(f, "station archetype `{id}`"),
             DefinitionKey::SystemGen(id) => write!(f, "system generation `{id}`"),
+            DefinitionKey::Economy(id) => write!(f, "economy `{id}`"),
         }
     }
 }
@@ -960,6 +965,17 @@ pub struct GoodDef {
     /// Free metadata for generation and filtering.
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Goods of one family are grades of the same thing (electronics and
+    /// advanced electronics). A higher grade can stand in for a lower one.
+    #[serde(default)]
+    pub family: Option<String>,
+    /// Quality within the family, 1 is the plainest.
+    #[serde(default = "default_grade")]
+    pub grade: u8,
+}
+
+fn default_grade() -> u8 {
+    1
 }
 
 fn default_volume() -> f32 {
@@ -990,6 +1006,20 @@ pub struct StationArchetypeDef {
     /// Sells hulls and modules.
     #[serde(default)]
     pub shipyard: bool,
+    /// Deals in every good, not only those it makes or uses.
+    #[serde(default)]
+    pub exchange: bool,
+    /// Range of the station's size, a multiplier on all its flows. Generation
+    /// draws log-uniformly inside it.
+    #[serde(default = "default_size_range")]
+    pub size: [f32; 2],
+    /// Never picked by the random fill; placed by `core_chance` instead.
+    #[serde(default)]
+    pub core: bool,
+}
+
+fn default_size_range() -> [f32; 2] {
+    [1.0, 1.0]
 }
 
 fn default_weight() -> f32 {
@@ -1046,6 +1076,12 @@ pub struct SystemGenDef {
     /// Beyond the shell the background fades to black over this fraction of the
     /// shell radius.
     pub darkening_fraction: f32,
+    /// Chance that the system has a core world.
+    #[serde(default)]
+    pub core_chance: f32,
+    /// Chance that a station belongs to a hostile faction.
+    #[serde(default)]
+    pub hostile_station_chance: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1062,6 +1098,38 @@ pub struct StarClassDef {
     pub frost_line: f32,
     /// Orbit radii where rocky planets can be habitable.
     pub habitable_zone: [f32; 2],
+}
+
+/// Economy tuning. Rates and sizes live on goods and station archetypes; this
+/// holds the rules that apply to every market. See `docs/ECONOMY.md`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EconomyDef {
+    pub id: EconomyId,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// The good whose supply decides a station's population.
+    pub food: GoodId,
+    /// A market's target stock is this many days of its throughput.
+    pub target_days: f32,
+    /// Target stock, per unit of size, of goods an exchange does not move.
+    pub exchange_target: f32,
+    /// Gap between the buy and sell price, as a fraction of the mid price.
+    pub spread: f32,
+    /// Bounds of the price multiplier `2^(1 - stock / target)`.
+    pub price_range: [f32; 2],
+    /// Production slows from full at `stock / target = throttle[0]` to a halt
+    /// at `throttle[1]`; the stock cannot be pushed above `throttle[1]` either.
+    pub throttle: [f32; 2],
+    /// Population growth per day when food stock is at or above `fed_ratio`.
+    pub growth_per_day: f32,
+    /// Population loss per day when food stock is below `starving_ratio`.
+    pub decline_per_day: f32,
+    pub fed_ratio: f32,
+    pub starving_ratio: f32,
+    /// A station whose population fraction falls below this is abandoned.
+    pub abandon_below: f32,
 }
 
 pub const DEFAULT_FACTION_COLOR: [u8; 3] = [200, 200, 200];

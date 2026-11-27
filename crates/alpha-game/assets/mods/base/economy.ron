@@ -1,0 +1,17 @@
+// Economy tuning (docs/ECONOMY.md). Every number is a placeholder.
+(
+    kind: "economy",
+    id: "base.economy.default",
+    name: "Default economy",
+    food: "base.good.food",
+    target_days: 10.0,
+    exchange_target: 100.0,
+    spread: 0.10,
+    price_range: [0.4, 2.0],
+    throttle: [2.0, 3.0],
+    growth_per_day: 0.005,
+    decline_per_day: 0.03,
+    fed_ratio: 1.0,
+    starving_ratio: 0.2,
+    abandon_below: 0.02,
+)

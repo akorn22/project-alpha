@@ -10,14 +10,14 @@
 //! definition came from so those warnings can name the file.
 
 use crate::defs::{
-    ArmorRegionDef, CombatDef, Definition, DefinitionKey, FactionDef, GoodDef, GroupSettingDef,
-    HandlingDef, ModManifest, ModuleDef, ModuleKind, MountDef, MountFitting, MountKind, MountSize,
-    ScenarioDef, ShipClass, ShipDef, ShipSpawn, StationArchetypeDef, SystemGenDef, UtilityEffect,
-    WeaponClass, WeaponDef,
+    ArmorRegionDef, CombatDef, Definition, DefinitionKey, EconomyDef, FactionDef, GoodDef,
+    GroupSettingDef, HandlingDef, ModManifest, ModuleDef, ModuleKind, MountDef, MountFitting,
+    MountKind, MountSize, ScenarioDef, ShipClass, ShipDef, ShipSpawn, StationArchetypeDef,
+    SystemGenDef, UtilityEffect, WeaponClass, WeaponDef,
 };
 use crate::id::{
-    CombatId, FactionId, GoodId, ModId, ModuleId, ScenarioId, ShipId, StationArchetypeId,
-    SystemGenId, WeaponId,
+    CombatId, EconomyId, FactionId, GoodId, ModId, ModuleId, ScenarioId, ShipId,
+    StationArchetypeId, SystemGenId, WeaponId,
 };
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -64,6 +64,7 @@ pub struct ContentDb {
     goods: BTreeMap<GoodId, Sourced<GoodDef>>,
     station_archetypes: BTreeMap<StationArchetypeId, Sourced<StationArchetypeDef>>,
     system_gens: BTreeMap<SystemGenId, Sourced<SystemGenDef>>,
+    economies: BTreeMap<EconomyId, Sourced<EconomyDef>>,
     mods: Vec<ModInfo>,
 }
 
@@ -157,6 +158,17 @@ impl ContentDb {
     #[must_use]
     pub fn system_gen(&self) -> Option<&Sourced<SystemGenDef>> {
         self.system_gens.values().next()
+    }
+
+    /// The economy tuning. The lowest ID wins, so a mod overrides by reusing
+    /// the base ID.
+    #[must_use]
+    pub fn economy(&self) -> Option<&Sourced<EconomyDef>> {
+        self.economies.values().next()
+    }
+
+    pub fn economies(&self) -> impl Iterator<Item = &Sourced<EconomyDef>> {
+        self.economies.values()
     }
 
     pub fn system_gens(&self) -> impl Iterator<Item = &Sourced<SystemGenDef>> {
@@ -431,6 +443,7 @@ impl ContentDb {
             Definition::Good(def) => store!(self.goods, def),
             Definition::StationArchetype(def) => store!(self.station_archetypes, def),
             Definition::SystemGen(def) => store!(self.system_gens, def),
+            Definition::Economy(def) => store!(self.economies, def),
         }
     }
 }

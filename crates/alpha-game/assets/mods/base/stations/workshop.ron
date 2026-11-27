@@ -8,4 +8,5 @@
     produces: [(good: "base.good.components", rate: 20.0)],
     consumes: [(good: "base.good.metal", rate: 30.0), (good: "base.good.food", rate: 4.0)],
     shipyard: false,
+    size: [1, 6],
 )

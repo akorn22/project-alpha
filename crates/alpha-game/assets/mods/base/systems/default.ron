@@ -29,4 +29,6 @@
     station_count: [5, 9],
     edge_factor: [2.5, 3.5],
     darkening_fraction: 0.6,
+    core_chance: 0.5,
+    hostile_station_chance: 0.1,
 )

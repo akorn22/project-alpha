@@ -1,0 +1,12 @@
+(
+    kind: "station_archetype",
+    id: "base.station.electronics_plant",
+    name: "Electronics plant",
+    description: "Turns components into control electronics.",
+    weight: 1.0,
+    site_tags: [],
+    produces: [(good: "base.good.electronics", rate: 12.0)],
+    consumes: [(good: "base.good.components", rate: 10.0), (good: "base.good.metal", rate: 6.0), (good: "base.good.food", rate: 3.0), (good: "base.good.fuel", rate: 2.0)],
+    shipyard: false,
+    size: [1, 6],
+)

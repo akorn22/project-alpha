@@ -1,0 +1,9 @@
+(
+    kind: "good",
+    id: "base.good.consumer_goods",
+    name: "Consumer goods",
+    description: "What people on the settled worlds actually want.",
+    base_value: 70.0,
+    volume: 0.8,
+    tags: ["consumable"],
+)

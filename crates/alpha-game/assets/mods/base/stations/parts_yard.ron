@@ -1,0 +1,12 @@
+(
+    kind: "station_archetype",
+    id: "base.station.parts_yard",
+    name: "Parts yard",
+    description: "Presses and machines standard ship fittings.",
+    weight: 1.0,
+    site_tags: [],
+    produces: [(good: "base.good.ship_parts", rate: 10.0)],
+    consumes: [(good: "base.good.metal", rate: 20.0), (good: "base.good.components", rate: 6.0), (good: "base.good.food", rate: 3.0), (good: "base.good.fuel", rate: 3.0)],
+    shipyard: false,
+    size: [1, 6],
+)

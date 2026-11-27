@@ -9,8 +9,8 @@
 //! the log points at a file a modder can open.
 
 use crate::defs::{
-    CombatDef, DefinitionKey, FactionDef, GoodDef, ModuleDef, ModuleKind, ScenarioDef, ShipDef,
-    StationArchetypeDef, SystemGenDef, UtilityEffect, WeaponDef,
+    CombatDef, DefinitionKey, EconomyDef, FactionDef, GoodDef, ModuleDef, ModuleKind, ScenarioDef,
+    ShipDef, StationArchetypeDef, SystemGenDef, UtilityEffect, WeaponDef,
 };
 use crate::error::ContentError;
 use crate::registry::{ContentDb, Sourced};
@@ -179,6 +179,9 @@ pub(crate) fn validate(db: &ContentDb) -> Vec<ContentError> {
     }
     for system_gen in db.system_gens() {
         check_system_gen(&mut problems, system_gen);
+    }
+    for economy in db.economies() {
+        check_economy(&mut problems, db, economy);
     }
     for archetype in db.station_archetypes() {
         check_station_archetype(&mut problems, db, archetype);
@@ -787,7 +790,54 @@ fn check_good(problems: &mut Vec<ContentError>, good: &Sourced<GoodDef>) {
             ));
         }
     }
+    if good.family.is_some() && good.grade == 0 {
+        problems.push(invalid(good, key.clone(), "grade must be 1 or more"));
+    }
     if let Some(problem) = prefix_problem(good, key, good.id.as_str()) {
+        problems.push(problem);
+    }
+}
+
+fn check_economy(problems: &mut Vec<ContentError>, db: &ContentDb, def: &Sourced<EconomyDef>) {
+    let key = DefinitionKey::Economy(def.id.clone());
+    let mut bad = |message: String| problems.push(invalid(def, key.clone(), message));
+    if db.good(&def.food).is_none() {
+        bad(format!("food references unknown good `{}`", def.food));
+    }
+    for (field, value) in [
+        ("target_days", def.target_days),
+        ("exchange_target", def.exchange_target),
+    ] {
+        if !positive(value) {
+            bad(format!("{field} must be > 0, got {value}"));
+        }
+    }
+    let [price_low, price_high] = def.price_range;
+    if !(positive(price_low) && price_low <= 1.0 && price_high >= 1.0 && price_high.is_finite()) {
+        bad("price_range must be positive and contain 1".into());
+    }
+    let [start, cap] = def.throttle;
+    if !(start > 1.0 && cap > start && cap.is_finite()) {
+        bad("throttle must be two increasing values above 1".into());
+    }
+    if !(0.0..1.0).contains(&def.spread) {
+        bad(format!("spread must be in 0..1, got {}", def.spread));
+    }
+    for (field, value) in [
+        ("growth_per_day", def.growth_per_day),
+        ("decline_per_day", def.decline_per_day),
+    ] {
+        if !(0.0..=1.0).contains(&value) {
+            bad(format!("{field} must be in 0..=1, got {value}"));
+        }
+    }
+    if !(non_negative(def.starving_ratio) && def.fed_ratio > def.starving_ratio) {
+        bad("fed_ratio must be above starving_ratio, which must not be negative".into());
+    }
+    if !(0.0..1.0).contains(&def.abandon_below) {
+        bad("abandon_below must be in 0..1".into());
+    }
+    if let Some(problem) = prefix_problem(def, key.clone(), def.id.as_str()) {
         problems.push(problem);
     }
 }
@@ -840,6 +890,8 @@ fn check_system_gen(problems: &mut Vec<ContentError>, gen_def: &Sourced<SystemGe
     for (field, value) in [
         ("belt_chance", gen_def.belt_chance),
         ("moon_chance", gen_def.moon_chance),
+        ("core_chance", gen_def.core_chance),
+        ("hostile_station_chance", gen_def.hostile_station_chance),
     ] {
         if !(0.0..=1.0).contains(&value) {
             bad(format!("{field} must be in 0..=1, got {value}"));
@@ -893,6 +945,14 @@ fn check_station_archetype(
             archetype,
             key.clone(),
             format!("weight must be > 0, got {}", archetype.weight),
+        ));
+    }
+    let [size_low, size_high] = archetype.size;
+    if !(positive(size_low) && size_high >= size_low && size_high.is_finite()) {
+        problems.push(invalid(
+            archetype,
+            key.clone(),
+            "size must be an ordered range above 0",
         ));
     }
     for (list, flows) in [
