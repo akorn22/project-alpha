@@ -1,0 +1,119 @@
+//! The generated star system: a well at the origin, bodies on orbits and
+//! stations orbiting bodies.
+
+use crate::orbit::Orbit;
+use alpha_content::prelude::StationArchetypeId;
+use glam::DVec2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct BodyId(pub u16);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct StationId(pub u16);
+
+/// The gravity well everything orbits: a star.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Well {
+    pub name: String,
+    /// Star class id from content.
+    pub class: String,
+    pub color: [u8; 3],
+    pub radius: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BodyKind {
+    Rocky,
+    Giant,
+    /// A ring of rock around the well; the body marks one point on it.
+    Belt {
+        inner: f64,
+        outer: f64,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Body {
+    pub id: BodyId,
+    pub name: String,
+    pub kind: BodyKind,
+    /// `None` orbits the well; otherwise this is a moon of that body.
+    pub parent: Option<BodyId>,
+    pub orbit: Orbit,
+    pub radius: f64,
+    /// Drive station placement: `ore_rich`, `habitable`, `gas_giant`, ...
+    pub tags: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Station {
+    pub id: StationId,
+    pub name: String,
+    pub archetype: StationArchetypeId,
+    pub host: BodyId,
+    pub orbit: Orbit,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct System {
+    pub seed: u64,
+    pub name: String,
+    pub well: Well,
+    pub bodies: Vec<Body>,
+    pub stations: Vec<Station>,
+    /// Radius of the outer shell: nothing exists beyond it.
+    pub edge_radius: f64,
+    /// Distance beyond the shell over which the background fades to black.
+    pub darkening_span: f64,
+}
+
+impl System {
+    #[must_use]
+    pub fn body(&self, id: BodyId) -> &Body {
+        &self.bodies[usize::from(id.0)]
+    }
+
+    #[must_use]
+    pub fn station(&self, id: StationId) -> &Station {
+        &self.stations[usize::from(id.0)]
+    }
+
+    /// Position relative to the well at `day`.
+    #[must_use]
+    pub fn body_position(&self, id: BodyId, day: f64) -> DVec2 {
+        let body = self.body(id);
+        let local = body.orbit.position(day);
+        match body.parent {
+            Some(parent) => self.body_position(parent, day) + local,
+            None => local,
+        }
+    }
+
+    #[must_use]
+    pub fn station_position(&self, id: StationId, day: f64) -> DVec2 {
+        let station = self.station(id);
+        self.body_position(station.host, day) + station.orbit.position(day)
+    }
+
+    /// The farthest distance from the well the body can ever reach, including
+    /// its belt width and every parent's orbit.
+    #[must_use]
+    pub fn reach(&self, id: BodyId) -> f64 {
+        let body = self.body(id);
+        let own = match body.kind {
+            BodyKind::Belt { outer, .. } => outer,
+            _ => body.orbit.apoapsis() + body.radius,
+        };
+        match body.parent {
+            Some(parent) => self.reach(parent) + own,
+            None => own,
+        }
+    }
+
+    /// The farthest distance from the well a station can ever reach.
+    #[must_use]
+    pub fn station_reach(&self, id: StationId) -> f64 {
+        let station = self.station(id);
+        self.reach(station.host) + station.orbit.apoapsis()
+    }
+}

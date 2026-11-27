@@ -7,6 +7,10 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+alpha-content.workspace = true
+alpha-sim.workspace = true
+glam.workspace = true
+thiserror.workspace = true
 
 [lints]
 workspace = true

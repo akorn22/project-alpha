@@ -1,0 +1,549 @@
+//! System generation: a pure function of the content set and a seed.
+//!
+//! Layout follows the usual procedural-system recipe: orbit slots spaced
+//! roughly geometrically outward from the star (compare the Titius-Bode law,
+//! <https://en.wikipedia.org/wiki/Titius%E2%80%93Bode_law>), with gas giants
+//! beyond the frost line and rocky planets inside it.
+
+use crate::orbit::Orbit;
+use crate::system::{Body, BodyId, BodyKind, Station, StationId, System, Well};
+use alpha_content::prelude::{ContentDb, GoodId, StarClassDef, StationArchetypeDef, SystemGenDef};
+use alpha_sim::rng::Rng;
+use std::f64::consts::TAU;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum GenError {
+    #[error("no system generation parameters in the content set")]
+    NoSystemGen,
+    #[error("the system generation parameters have no star classes")]
+    NoStarClass,
+    #[error("a station consumes `{0}` but no station archetype produces it")]
+    NoProducer(GoodId),
+    #[error("no station archetype has a shipyard")]
+    NoShipyard,
+    #[error("a station archetype has to be placed but there is no body to host it")]
+    NoHost,
+}
+
+/// Station orbit radius, in body radii.
+const STATION_ORBIT: [f32; 2] = [1.8, 2.6];
+/// Moons start this many body radii out, outside every station orbit.
+const MOON_INNER: f32 = 3.0;
+/// Belt half-width as a fraction of its orbit radius.
+const BELT_HALF_WIDTH: f64 = 0.1;
+/// Most stations the random fill puts on one body.
+const MAX_FILL_PER_BODY: usize = 2;
+
+/// Generate the system for `seed`. The same content and seed always give the
+/// same system.
+///
+/// # Errors
+/// When the content cannot make a playable system: no parameters, no shipyard
+/// archetype, or a consumed good nobody produces.
+pub fn generate(db: &ContentDb, seed: u64) -> Result<System, GenError> {
+    let params = &**db.system_gen().ok_or(GenError::NoSystemGen)?;
+    let mut rng = Rng::new(seed);
+
+    let class = &params.star_classes
+        [pick(&mut rng, &params.star_classes, |c| c.weight).ok_or(GenError::NoStarClass)?];
+    let name = pick_name(&mut rng, &params.star_names);
+    let mut bodies = Vec::new();
+    lay_out_bodies(&mut rng, params, class, &name, &mut bodies);
+
+    let mut stations = Vec::new();
+    place_stations(&mut rng, db, params, &mut bodies, &mut stations)?;
+
+    let mut system = System {
+        seed,
+        well: Well {
+            name: name.clone(),
+            class: class.id.clone(),
+            color: class.color,
+            radius: f64::from(class.radius),
+        },
+        name,
+        bodies,
+        stations,
+        edge_radius: 0.0,
+        darkening_span: 0.0,
+    };
+    let reach = (0..system.bodies.len())
+        .map(|index| system.reach(BodyId(index_u16(index))))
+        .chain(
+            (0..system.stations.len())
+                .map(|index| system.station_reach(StationId(index_u16(index)))),
+        )
+        .fold(0.0, f64::max);
+    system.edge_radius = reach * range(&mut rng, params.edge_factor);
+    system.darkening_span = system.edge_radius * f64::from(params.darkening_fraction);
+    Ok(system)
+}
+
+#[allow(clippy::cast_possible_truncation)] // radii fit f32 easily
+fn lay_out_bodies(
+    rng: &mut Rng,
+    params: &SystemGenDef,
+    class: &StarClassDef,
+    star: &str,
+    bodies: &mut Vec<Body>,
+) {
+    let slots = int(rng, params.planet_count);
+    let mut radius = f64::from(params.inner_orbit) * range(rng, [0.9, 1.1]);
+    for slot in 0..slots {
+        let numeral = roman(slot + 1);
+        let id = BodyId(index_u16(bodies.len()));
+        let period = |radius: f64| {
+            f64::from(params.inner_period_days) * (radius / f64::from(params.inner_orbit)).powf(1.5)
+        };
+        // Mostly prograde, now and then retrograde.
+        let sign = if rng.chance(0.9) { 1.0 } else { -1.0 };
+
+        if rng.chance(params.belt_chance) {
+            bodies.push(Body {
+                id,
+                name: format!("{star} {numeral} Belt"),
+                kind: BodyKind::Belt {
+                    inner: radius * (1.0 - BELT_HALF_WIDTH),
+                    outer: radius * (1.0 + BELT_HALF_WIDTH),
+                },
+                parent: None,
+                orbit: Orbit::circular(radius, angle(rng), sign * period(radius)),
+                radius: f64::from(params.rocky_radius[0]),
+                tags: vec!["belt".into(), "ore_rich".into()],
+            });
+        } else {
+            let in_zone =
+                (class.habitable_zone[0]..=class.habitable_zone[1]).contains(&(radius as f32));
+            let giant = rng.chance(if radius as f32 >= class.frost_line {
+                0.8
+            } else {
+                0.05
+            });
+            let (kind, planet_radius, tags) = if giant {
+                (
+                    BodyKind::Giant,
+                    range(rng, params.giant_radius),
+                    vec!["gas_giant".to_owned()],
+                )
+            } else {
+                let mut tags = vec!["rocky".to_owned()];
+                if (radius as f32) < class.frost_line * 0.5 && rng.chance(0.5) {
+                    tags.push("ore_rich".into());
+                }
+                if in_zone && rng.chance(0.7) {
+                    tags.push("habitable".into());
+                }
+                (BodyKind::Rocky, range(rng, params.rocky_radius), tags)
+            };
+            bodies.push(Body {
+                id,
+                name: format!("{star} {numeral}"),
+                kind,
+                parent: None,
+                orbit: Orbit {
+                    semi_major: radius,
+                    eccentricity: f64::from(rng.range(0.0, params.max_eccentricity)),
+                    periapsis_angle: angle(rng),
+                    mean_anomaly: angle(rng),
+                    period_days: sign * period(radius),
+                },
+                radius: planet_radius,
+                tags,
+            });
+            add_moons(rng, params, bodies, id, &format!("{star} {numeral}"));
+        }
+        radius *= range(rng, params.orbit_ratio);
+    }
+}
+
+fn add_moons(
+    rng: &mut Rng,
+    params: &SystemGenDef,
+    bodies: &mut Vec<Body>,
+    planet: BodyId,
+    name: &str,
+) {
+    if !rng.chance(params.moon_chance) {
+        return;
+    }
+    let host = bodies[usize::from(planet.0)].clone();
+    // Circular moon orbits inside this zone never reach a neighbouring planet.
+    let zone = host.orbit.semi_major * f64::from(params.moon_zone_fraction);
+    let mut orbit_radius = host.radius * f64::from(MOON_INNER);
+    for letter in ('a'..='z').take(int(rng, [1, params.max_moons.max(1)]) as usize) {
+        if orbit_radius * 1.5 > zone {
+            break;
+        }
+        let id = BodyId(index_u16(bodies.len()));
+        let mut tags = vec!["moon".to_owned()];
+        if rng.chance(0.3) {
+            tags.push("ore_rich".into());
+        }
+        bodies.push(Body {
+            id,
+            name: format!("{name}-{letter}"),
+            kind: BodyKind::Rocky,
+            parent: Some(planet),
+            orbit: Orbit::circular(
+                orbit_radius,
+                angle(rng),
+                satellite_period(params, orbit_radius, host.radius)
+                    * if rng.chance(0.9) { 1.0 } else { -1.0 },
+            ),
+            radius: host.radius * range(rng, [0.2, 0.4]),
+            tags,
+        });
+        orbit_radius *= range(rng, [1.5, 2.0]);
+    }
+}
+
+fn place_stations(
+    rng: &mut Rng,
+    db: &ContentDb,
+    params: &SystemGenDef,
+    bodies: &mut [Body],
+    stations: &mut Vec<Station>,
+) -> Result<(), GenError> {
+    let archetypes: Vec<&StationArchetypeDef> = db.station_archetypes().map(|a| &**a).collect();
+    let mut placer = Placer {
+        rng,
+        params,
+        archetypes,
+        bodies,
+        stations,
+    };
+
+    // A shipyard first, so every system has one.
+    let shipyards: Vec<_> = placer
+        .archetypes
+        .iter()
+        .copied()
+        .filter(|a| a.shipyard)
+        .collect();
+    let shipyard = pick(placer.rng, &shipyards, |a| a.weight).ok_or(GenError::NoShipyard)?;
+    placer.place(shipyards[shipyard])?;
+
+    // Random fill on bodies where an archetype fits as it is.
+    let target = int(placer.rng, params.station_count) as usize;
+    for _ in 0..target * 20 {
+        if placer.stations.len() >= target {
+            break;
+        }
+        let host = below(placer.rng, placer.bodies.len());
+        let crowded = placer
+            .stations
+            .iter()
+            .filter(|s| usize::from(s.host.0) == host)
+            .count()
+            >= MAX_FILL_PER_BODY;
+        let fitting: Vec<_> = placer
+            .archetypes
+            .iter()
+            .copied()
+            .filter(|a| fits(a, &placer.bodies[host]))
+            .collect();
+        if crowded || fitting.is_empty() {
+            continue;
+        }
+        // Down-weight kinds already placed so the fill spreads out.
+        let options: Vec<_> = fitting
+            .iter()
+            .map(|&kind| {
+                let count = placer
+                    .stations
+                    .iter()
+                    .filter(|s| s.archetype == kind.id)
+                    .count();
+                (kind, kind.weight / (1.0 + f32::from(index_u16(count))))
+            })
+            .collect();
+        let choice = pick(placer.rng, &options, |option| option.1).expect("non-empty");
+        placer.place_on(fitting[choice], host);
+    }
+
+    // Supply closure: every consumed good gets a producer.
+    while let Some(good) = placer.missing_good() {
+        let producers: Vec<_> = placer
+            .archetypes
+            .iter()
+            .copied()
+            .filter(|a| a.produces.iter().any(|flow| flow.good == good))
+            .collect();
+        let choice =
+            pick(placer.rng, &producers, |a| a.weight).ok_or(GenError::NoProducer(good))?;
+        placer.place(producers[choice])?;
+    }
+    Ok(())
+}
+
+struct Placer<'a> {
+    rng: &'a mut Rng,
+    params: &'a SystemGenDef,
+    archetypes: Vec<&'a StationArchetypeDef>,
+    bodies: &'a mut [Body],
+    stations: &'a mut Vec<Station>,
+}
+
+impl Placer<'_> {
+    /// Place on a random fitting body. When none fits, grant the archetype's
+    /// site tags to a random body instead.
+    // shortcut: granting tags makes e.g. a habitable body appear on demand;
+    // upgrade to regenerating the layout if that reads as arbitrary in play.
+    fn place(&mut self, archetype: &StationArchetypeDef) -> Result<(), GenError> {
+        let fitting: Vec<usize> = (0..self.bodies.len())
+            .filter(|&i| fits(archetype, &self.bodies[i]))
+            .collect();
+        let host = if fitting.is_empty() {
+            let candidates: Vec<usize> = (0..self.bodies.len())
+                .filter(|&i| {
+                    self.bodies[i].parent.is_none()
+                        && !matches!(self.bodies[i].kind, BodyKind::Belt { .. })
+                })
+                .collect();
+            let pool = if candidates.is_empty() {
+                (0..self.bodies.len()).collect()
+            } else {
+                candidates
+            };
+            if pool.is_empty() {
+                return Err(GenError::NoHost);
+            }
+            let host = pool[below(self.rng, pool.len())];
+            for tag in &archetype.site_tags {
+                if !self.bodies[host].tags.contains(tag) {
+                    self.bodies[host].tags.push(tag.clone());
+                }
+            }
+            host
+        } else {
+            fitting[below(self.rng, fitting.len())]
+        };
+        self.place_on(archetype, host);
+        Ok(())
+    }
+
+    fn place_on(&mut self, archetype: &StationArchetypeDef, host: usize) {
+        let body = &self.bodies[host];
+        let radius = body.radius * f64::from(self.rng.range(STATION_ORBIT[0], STATION_ORBIT[1]));
+        let period = satellite_period(self.params, radius, body.radius);
+        let base = format!("{} {}", archetype.name, body.name);
+        let twins = self
+            .stations
+            .iter()
+            .filter(|s| s.name.starts_with(&base))
+            .count();
+        let name = if twins == 0 {
+            base
+        } else {
+            format!("{base} #{}", twins + 1)
+        };
+        let orbit = Orbit::circular(radius, angle(self.rng), period);
+        self.stations.push(Station {
+            id: StationId(index_u16(self.stations.len())),
+            name,
+            archetype: archetype.id.clone(),
+            host: body.id,
+            orbit,
+        });
+    }
+
+    /// A good some placed station consumes that none produces.
+    fn missing_good(&self) -> Option<GoodId> {
+        let placed: Vec<&StationArchetypeDef> = self
+            .stations
+            .iter()
+            .filter_map(|s| {
+                self.archetypes
+                    .iter()
+                    .copied()
+                    .find(|a| a.id == s.archetype)
+            })
+            .collect();
+        placed
+            .iter()
+            .flat_map(|a| &a.consumes)
+            .map(|flow| &flow.good)
+            .find(|good| {
+                !placed
+                    .iter()
+                    .any(|a| a.produces.iter().any(|flow| &flow.good == *good))
+            })
+            .cloned()
+    }
+}
+
+fn fits(archetype: &StationArchetypeDef, body: &Body) -> bool {
+    archetype
+        .site_tags
+        .iter()
+        .all(|tag| body.tags.contains(tag))
+}
+
+fn satellite_period(params: &SystemGenDef, radius: f64, body_radius: f64) -> f64 {
+    f64::from(params.satellite_period_days) * (radius / body_radius).powf(1.5)
+}
+
+fn index_u16(index: usize) -> u16 {
+    u16::try_from(index).expect("a system has far fewer than 65536 bodies")
+}
+
+fn angle(rng: &mut Rng) -> f64 {
+    TAU * f64::from(rng.f32())
+}
+
+fn range(rng: &mut Rng, [low, high]: [f32; 2]) -> f64 {
+    f64::from(rng.range(low, high))
+}
+
+/// Uniform index below `len` (`len` > 0).
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss
+)]
+fn below(rng: &mut Rng, len: usize) -> usize {
+    ((rng.f32() * len as f32) as usize).min(len - 1)
+}
+
+/// Uniform integer in the inclusive range.
+fn int(rng: &mut Rng, [low, high]: [u32; 2]) -> u32 {
+    low + u32::from(index_u16(below(rng, (high - low + 1) as usize)))
+}
+
+/// Index of an item drawn with probability proportional to its weight.
+fn pick<T>(rng: &mut Rng, items: &[T], weight: impl Fn(&T) -> f32) -> Option<usize> {
+    let total: f32 = items.iter().map(&weight).sum();
+    let mut roll = rng.f32() * total;
+    for (index, item) in items.iter().enumerate() {
+        roll -= weight(item);
+        if roll < 0.0 {
+            return Some(index);
+        }
+    }
+    items.len().checked_sub(1)
+}
+
+fn pick_name(rng: &mut Rng, names: &[String]) -> String {
+    pick(rng, names, |_| 1.0).map_or_else(|| "Unnamed".to_owned(), |index| names[index].clone())
+}
+
+fn roman(mut number: u32) -> String {
+    let mut out = String::new();
+    for (value, symbol) in [(10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")] {
+        while number >= value {
+            out.push_str(symbol);
+            number -= value;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alpha_content::load_mods;
+    use std::path::Path;
+
+    fn content() -> ContentDb {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../alpha-game/assets/mods");
+        let report = load_mods(&root);
+        assert!(report.errors.is_empty(), "{:#?}", report.errors);
+        report.db
+    }
+
+    #[test]
+    fn same_seed_same_system_and_other_seeds_differ() {
+        let db = content();
+        assert_eq!(generate(&db, 7).unwrap(), generate(&db, 7).unwrap());
+        assert_ne!(generate(&db, 7).unwrap(), generate(&db, 8).unwrap());
+    }
+
+    #[test]
+    fn many_seeds_make_sound_systems() {
+        let db = content();
+        let params = &**db.system_gen().unwrap();
+        for seed in 0..1000 {
+            let system = generate(&db, seed).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
+            check_orbits(&system, params, seed);
+            check_stations(&db, &system, seed);
+            check_edge(&system, seed);
+        }
+    }
+
+    fn check_orbits(system: &System, params: &SystemGenDef, seed: u64) {
+        // Top-level orbits are ordered outward and never overlap.
+        let mut previous_outer = 0.0;
+        for body in system.bodies.iter().filter(|b| b.parent.is_none()) {
+            let (inner, outer) = match body.kind {
+                BodyKind::Belt { inner, outer } => (inner, outer),
+                _ => (body.orbit.periapsis(), body.orbit.apoapsis()),
+            };
+            assert!(
+                inner > previous_outer,
+                "seed {seed}: {} overlaps",
+                body.name
+            );
+            previous_outer = outer;
+        }
+        // Moons keep to their zone, outside the planet.
+        for moon in system.bodies.iter().filter(|b| b.parent.is_some()) {
+            let planet = system.body(moon.parent.unwrap());
+            assert!(moon.orbit.apoapsis() >= planet.radius * 3.0 - 1e-9);
+            assert!(
+                moon.orbit.apoapsis()
+                    <= planet.orbit.semi_major * f64::from(params.moon_zone_fraction),
+                "seed {seed}: {} leaves its zone",
+                moon.name
+            );
+        }
+    }
+
+    fn check_stations(db: &ContentDb, system: &System, seed: u64) {
+        assert_ne!(system.stations.len(), 0);
+        let archetypes: Vec<_> = system
+            .stations
+            .iter()
+            .map(|s| &**db.station_archetype(&s.archetype).unwrap())
+            .collect();
+        assert!(
+            archetypes.iter().any(|a| a.shipyard),
+            "seed {seed}: no shipyard"
+        );
+        for (station, archetype) in system.stations.iter().zip(&archetypes) {
+            let host = system.body(station.host);
+            assert!(
+                fits(archetype, host),
+                "seed {seed}: {} on {}",
+                station.name,
+                host.name
+            );
+            for flow in &archetype.consumes {
+                assert!(
+                    archetypes
+                        .iter()
+                        .any(|a| a.produces.iter().any(|p| p.good == flow.good)),
+                    "seed {seed}: {} lacks a supplier of {}",
+                    station.name,
+                    flow.good
+                );
+            }
+        }
+    }
+
+    fn check_edge(system: &System, seed: u64) {
+        for index in 0..system.bodies.len() {
+            assert!(
+                system.edge_radius > system.reach(BodyId(index_u16(index))),
+                "seed {seed}"
+            );
+        }
+        for index in 0..system.stations.len() {
+            let id = StationId(index_u16(index));
+            assert!(system.edge_radius > system.station_reach(id), "seed {seed}");
+            for day in [0.0, 13.7, 5000.0] {
+                let distance = system.station_position(id, day).length();
+                assert!(distance.is_finite() && distance < system.station_reach(id) + 1e-6);
+            }
+        }
+    }
+}
