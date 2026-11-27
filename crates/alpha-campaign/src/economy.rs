@@ -79,6 +79,14 @@ pub struct GoodInfo {
     pub grade: u8,
 }
 
+/// Who is trading: the player is turned away from hostile stations, NPC
+/// fleets are not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Buyer {
+    Player,
+    Npc,
+}
+
 /// Something a shipyard can build.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Item {
@@ -464,8 +472,13 @@ impl Economy {
         self.goods[good].base_value * self.rules.multiplier(ratio) * side
     }
 
-    fn checked(&self, id: StationId, good: &GoodId) -> Result<&StationState, Refusal> {
-        if !self.is_open(id) {
+    fn checked(&self, id: StationId, good: &GoodId, by: Buyer) -> Result<&StationState, Refusal> {
+        let open = match by {
+            Buyer::Player => self.is_open(id),
+            // NPC fleets trade with every station that still has people.
+            Buyer::Npc => !self.station(id).abandoned,
+        };
+        if !open {
             return Err(Refusal::Closed);
         }
         let station = self.station(id);
@@ -481,7 +494,7 @@ impl Economy {
     /// # Errors
     /// When the station is closed or does not deal in the good.
     pub fn buy_price(&self, id: StationId, good: &GoodId) -> Result<f64, Refusal> {
-        let station = self.checked(id, good)?;
+        let station = self.checked(id, good, Buyer::Player)?;
         Ok(self.unit_price(station, good, station.stock[good].amount, true))
     }
 
@@ -490,24 +503,34 @@ impl Economy {
     /// # Errors
     /// When the station is closed or does not deal in the good.
     pub fn sell_price(&self, id: StationId, good: &GoodId) -> Result<f64, Refusal> {
-        let station = self.checked(id, good)?;
+        let station = self.checked(id, good, Buyer::Player)?;
         Ok(self.unit_price(station, good, station.stock[good].amount, false))
+    }
+
+    /// The price of the next unit bought and of the next unit sold, for either
+    /// kind of buyer.
+    ///
+    /// # Errors
+    /// When the station is closed to that buyer or does not deal in the good.
+    pub fn quote_as(&self, id: StationId, good: &GoodId, by: Buyer) -> Result<(f64, f64), Refusal> {
+        let station = self.checked(id, good, by)?;
+        let amount = station.stock[good].amount;
+        Ok((
+            self.unit_price(station, good, amount, true),
+            self.unit_price(station, good, amount, false),
+        ))
     }
 
     /// Most units the player can buy: what is on hand.
     #[must_use]
     pub fn max_buy(&self, id: StationId, good: &GoodId) -> u32 {
-        self.checked(id, good)
-            .map_or(0, |station| whole(station.stock[good].amount))
+        self.max_buy_as(id, good, Buyer::Player)
     }
 
     /// Most units the station will take before it is full.
     #[must_use]
     pub fn max_sell(&self, id: StationId, good: &GoodId) -> u32 {
-        self.checked(id, good).map_or(0, |station| {
-            let stock = &station.stock[good];
-            whole(self.rules.stock_cap() * stock.base_target * station.scale() - stock.amount)
-        })
+        self.max_sell_as(id, good, Buyer::Player)
     }
 
     /// What buying `units` costs, each unit priced as the stock drops.
@@ -515,7 +538,45 @@ impl Economy {
     /// # Errors
     /// When the trade is not possible.
     pub fn buy_cost(&self, id: StationId, good: &GoodId, units: u32) -> Result<f64, Refusal> {
-        let station = self.checked(id, good)?;
+        self.buy_cost_as(id, good, units, Buyer::Player)
+    }
+
+    /// What selling `units` pays, each unit priced as the stock rises.
+    ///
+    /// # Errors
+    /// When the trade is not possible.
+    pub fn sell_income(&self, id: StationId, good: &GoodId, units: u32) -> Result<f64, Refusal> {
+        self.sell_income_as(id, good, units, Buyer::Player)
+    }
+
+    /// [`Economy::max_buy`] for either kind of buyer.
+    #[must_use]
+    pub fn max_buy_as(&self, id: StationId, good: &GoodId, by: Buyer) -> u32 {
+        self.checked(id, good, by)
+            .map_or(0, |station| whole(station.stock[good].amount))
+    }
+
+    /// [`Economy::max_sell`] for either kind of buyer.
+    #[must_use]
+    pub fn max_sell_as(&self, id: StationId, good: &GoodId, by: Buyer) -> u32 {
+        self.checked(id, good, by).map_or(0, |station| {
+            let stock = &station.stock[good];
+            whole(self.rules.stock_cap() * stock.base_target * station.scale() - stock.amount)
+        })
+    }
+
+    /// [`Economy::buy_cost`] for either kind of buyer.
+    ///
+    /// # Errors
+    /// When the trade is not possible.
+    pub fn buy_cost_as(
+        &self,
+        id: StationId,
+        good: &GoodId,
+        units: u32,
+        by: Buyer,
+    ) -> Result<f64, Refusal> {
+        let station = self.checked(id, good, by)?;
         let available = whole(station.stock[good].amount);
         if units > available {
             return Err(Refusal::NotEnoughStock(available));
@@ -526,13 +587,19 @@ impl Economy {
             .sum())
     }
 
-    /// What selling `units` pays, each unit priced as the stock rises.
+    /// [`Economy::sell_income`] for either kind of buyer.
     ///
     /// # Errors
     /// When the trade is not possible.
-    pub fn sell_income(&self, id: StationId, good: &GoodId, units: u32) -> Result<f64, Refusal> {
-        let station = self.checked(id, good)?;
-        let room = self.max_sell(id, good);
+    pub fn sell_income_as(
+        &self,
+        id: StationId,
+        good: &GoodId,
+        units: u32,
+        by: Buyer,
+    ) -> Result<f64, Refusal> {
+        let station = self.checked(id, good, by)?;
+        let room = self.max_sell_as(id, good, by);
         if units > room {
             return Err(Refusal::NoRoom(room));
         }

@@ -7,6 +7,7 @@
 
 use crate::dock::{DOCK_RADIUS, Dock, DockError, Player};
 use crate::economy::{Economy, EconomyError};
+use crate::fleets::{self, NpcFleet};
 use crate::system::{StationId, System};
 use alpha_content::prelude::{ContentDb, ShipSpawn};
 use glam::DVec2;
@@ -104,6 +105,8 @@ pub struct Campaign {
     pub player: Player,
     /// The player's ships, with their fitted modules.
     pub ships: Vec<ShipSpawn>,
+    /// Traders, patrols and pirates.
+    pub fleets: Vec<NpcFleet>,
     /// Where the fleet is docked, if it is.
     docked: Option<StationId>,
     /// The speed to go back to when undocking.
@@ -127,6 +130,7 @@ impl Campaign {
                 system.station_position(id, 0.0)
             });
         let economy = Economy::new(db, &system)?;
+        let fleets = fleets::spawn(db, &system, &economy);
         let start = db.campaign_start().ok_or(EconomyError::NoStart)?;
         let mut player = Player::new(start.credits, 0.0);
         for stack in &start.modules {
@@ -145,6 +149,7 @@ impl Campaign {
             economy,
             player,
             ships: start.ships.clone(),
+            fleets,
             docked: None,
             resume: TimeSpeed::Paused,
         })
@@ -185,6 +190,13 @@ impl Campaign {
         }
         self.day += dt;
         self.sync_economy();
+        fleets::advance(
+            &mut self.fleets,
+            &self.system,
+            &mut self.economy,
+            self.day,
+            dt,
+        );
         let fleet = &mut self.fleet;
 
         let desired = if steer.length_squared() > 1e-9 {
