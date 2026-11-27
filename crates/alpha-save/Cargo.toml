@@ -1,0 +1,20 @@
+[package]
+name = "alpha-save"
+description = "Versioned campaign save files for Project Alpha"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+alpha-campaign.workspace = true
+alpha-content.workspace = true
+ron.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+glam.workspace = true
+
+[lints]
+workspace = true

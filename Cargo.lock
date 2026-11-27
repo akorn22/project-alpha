@@ -136,6 +136,7 @@ dependencies = [
  "alpha-content",
  "alpha-sim",
  "glam",
+ "serde",
  "thiserror 2.0.21",
 ]
 
@@ -155,9 +156,22 @@ version = "0.1.0"
 dependencies = [
  "alpha-campaign",
  "alpha-content",
+ "alpha-save",
  "alpha-sim",
  "bevy",
  "serde_json",
+]
+
+[[package]]
+name = "alpha-save"
+version = "0.1.0"
+dependencies = [
+ "alpha-campaign",
+ "alpha-content",
+ "glam",
+ "ron",
+ "serde",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

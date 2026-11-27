@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/alpha-campaign",
     "crates/alpha-content",
+    "crates/alpha-save",
     "crates/alpha-sim",
     "crates/alpha-game",
 ]
@@ -17,6 +18,7 @@ repository = "https://example.invalid/project-alpha"
 [workspace.dependencies]
 alpha-campaign = { path = "crates/alpha-campaign" }
 alpha-content = { path = "crates/alpha-content" }
+alpha-save = { path = "crates/alpha-save" }
 alpha-sim = { path = "crates/alpha-sim" }
 
 glam = { version = "0.33", features = ["serde"] }
