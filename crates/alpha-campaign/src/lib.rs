@@ -5,11 +5,15 @@
 //! are `f64` in compressed system units, with the star at the origin.
 
 pub mod campaign;
+pub mod dock;
+pub mod economy;
 pub mod generate;
 pub mod orbit;
 pub mod system;
 
 pub use campaign::{CRUISE_SPEED, Campaign, Fleet, TimeSpeed};
+pub use dock::{DOCK_RADIUS, Dock, DockError, MarketRow, Player, TradeError};
+pub use economy::{Economy, EconomyError, Refusal};
 pub use generate::{GenError, generate};
 pub use orbit::Orbit;
 pub use system::{Body, BodyId, BodyKind, Station, StationId, System, Well};

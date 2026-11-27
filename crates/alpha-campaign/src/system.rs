@@ -2,7 +2,7 @@
 //! stations orbiting bodies.
 
 use crate::orbit::Orbit;
-use alpha_content::prelude::StationArchetypeId;
+use alpha_content::prelude::{FactionId, StationArchetypeId};
 use glam::DVec2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -52,6 +52,10 @@ pub struct Station {
     pub archetype: StationArchetypeId,
     pub host: BodyId,
     pub orbit: Orbit,
+    /// Multiplier on all the station's flows and stock; differs widely.
+    pub size: f64,
+    /// Who owns the station when the campaign starts.
+    pub faction: FactionId,
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -5,7 +5,10 @@
 //! The player's fleet is one marker that flies at a compressed scale; combat
 //! happens in the separate arena (DECISIONS 0034).
 
+use crate::dock::{DOCK_RADIUS, Dock, DockError, Player};
+use crate::economy::{Economy, EconomyError};
 use crate::system::{StationId, System};
+use alpha_content::prelude::ContentDb;
 use glam::DVec2;
 use std::f64::consts::TAU;
 
@@ -22,7 +25,7 @@ const SPIN_UP_DAYS: f64 = 0.25;
 /// A move order is complete inside this distance.
 const ARRIVE_RADIUS: f64 = 12.0;
 /// How far from a shipyard the fleet starts, in system units.
-const START_OFFSET: f64 = 30.0;
+const START_OFFSET: f64 = 10.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TimeSpeed {
@@ -97,19 +100,32 @@ pub struct Campaign {
     pub day: f64,
     pub speed: TimeSpeed,
     pub fleet: Fleet,
+    pub economy: Economy,
+    pub player: Player,
+    /// Where the fleet is docked, if it is.
+    docked: Option<StationId>,
+    /// The speed to go back to when undocking.
+    resume: TimeSpeed,
 }
 
 impl Campaign {
     /// A new campaign: day 0, the fleet parked beside the system's first
     /// shipyard. Speed starts paused so the player can look first.
-    #[must_use]
-    pub fn new(system: System, shipyard: Option<StationId>) -> Self {
+    ///
+    /// # Errors
+    /// When the content has no economy tuning.
+    pub fn new(
+        db: &ContentDb,
+        system: System,
+        shipyard: Option<StationId>,
+    ) -> Result<Self, EconomyError> {
         let anchor = shipyard
             .or_else(|| system.stations.first().map(|s| s.id))
             .map_or(DVec2::new(CRUISE_SPEED, 0.0), |id| {
                 system.station_position(id, 0.0)
             });
-        Self {
+        let economy = Economy::new(db, &system)?;
+        Ok(Self {
             fleet: Fleet {
                 position: anchor + DVec2::new(START_OFFSET, 0.0),
                 velocity: DVec2::ZERO,
@@ -119,7 +135,11 @@ impl Campaign {
             system,
             day: 0.0,
             speed: TimeSpeed::Paused,
-        }
+            economy,
+            player: Player::default(),
+            docked: None,
+            resume: TimeSpeed::Paused,
+        })
     }
 
     pub fn order_move(&mut self, target: DVec2) {
@@ -135,6 +155,7 @@ impl Campaign {
             return;
         }
         self.day += dt;
+        self.sync_economy();
         let fleet = &mut self.fleet;
 
         let desired = if steer.length_squared() > 1e-9 {
@@ -160,6 +181,85 @@ impl Campaign {
         if fleet.velocity.length() > 1.0 {
             fleet.heading = fleet.velocity.to_angle();
         }
+    }
+
+    /// Run the economy up to the current time, one tick per game hour.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn sync_economy(&mut self) {
+        let due = (self.day * 24.0).floor() as u64;
+        while self.economy.hours < due {
+            self.economy.tick();
+        }
+    }
+
+    /// The nearest station within docking range, open or not.
+    #[must_use]
+    pub fn station_in_range(&self) -> Option<StationId> {
+        self.system
+            .stations
+            .iter()
+            .map(|station| {
+                let distance = self
+                    .system
+                    .station_position(station.id, self.day)
+                    .distance(self.fleet.position);
+                (station.id, distance)
+            })
+            .filter(|(_, distance)| *distance <= DOCK_RADIUS)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(id, _)| id)
+    }
+
+    /// Dock at `station`. The fleet stops and the clock pauses while docked.
+    ///
+    /// # Errors
+    /// When already docked, out of range, or the station is closed to the
+    /// player (hostile owner or abandoned).
+    pub fn dock(&mut self, station: StationId) -> Result<Dock<'_>, DockError> {
+        if self.docked.is_some() {
+            return Err(DockError::AlreadyDocked);
+        }
+        let position = self.system.station_position(station, self.day);
+        if position.distance(self.fleet.position) > DOCK_RADIUS {
+            return Err(DockError::TooFar);
+        }
+        if !self.economy.is_open(station) {
+            return Err(DockError::Closed);
+        }
+        self.docked = Some(station);
+        self.resume = self.speed;
+        self.speed = TimeSpeed::Paused;
+        self.fleet.velocity = DVec2::ZERO;
+        self.fleet.order = None;
+        Ok(Dock::new(self, station))
+    }
+
+    /// The dock handle, if the fleet is docked.
+    pub fn docked(&mut self) -> Option<Dock<'_>> {
+        let station = self.docked?;
+        Some(Dock::new(self, station))
+    }
+
+    #[must_use]
+    pub fn is_docked(&self) -> bool {
+        self.docked.is_some()
+    }
+
+    pub(crate) fn undock(&mut self) {
+        if self.docked.take().is_some() {
+            self.speed = self.resume;
+        }
+    }
+
+    /// Cargo volume the fleet carries.
+    #[must_use]
+    pub fn cargo_volume(&self) -> f64 {
+        self.player
+            .cargo
+            .iter()
+            .map(|(good, units)| self.economy.goods[good].volume * f64::from(*units))
+            // Not `sum`: an empty float sum is -0.0, which prints as "-0".
+            .fold(0.0, |total, volume| total + volume)
     }
 
     /// Distance of the fleet from the star.
@@ -188,7 +288,7 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../alpha-game/assets/mods");
         let db = load_mods(&root).db;
         let system = generate(&db, 5).unwrap();
-        Campaign::new(system, None)
+        Campaign::new(&db, system, None).unwrap()
     }
 
     #[test]

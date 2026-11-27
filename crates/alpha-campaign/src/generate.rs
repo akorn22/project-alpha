@@ -7,7 +7,9 @@
 
 use crate::orbit::Orbit;
 use crate::system::{Body, BodyId, BodyKind, Station, StationId, System, Well};
-use alpha_content::prelude::{ContentDb, GoodId, StarClassDef, StationArchetypeDef, SystemGenDef};
+use alpha_content::prelude::{
+    ContentDb, FactionId, GoodId, Relation, StarClassDef, StationArchetypeDef, SystemGenDef,
+};
 use alpha_sim::rng::Rng;
 use std::f64::consts::TAU;
 
@@ -21,6 +23,8 @@ pub enum GenError {
     NoProducer(GoodId),
     #[error("no station archetype has a shipyard")]
     NoShipyard,
+    #[error("the content set has no factions to own stations")]
+    NoFaction,
     #[error("a station archetype has to be placed but there is no body to host it")]
     NoHost,
 }
@@ -51,7 +55,8 @@ pub fn generate(db: &ContentDb, seed: u64) -> Result<System, GenError> {
     lay_out_bodies(&mut rng, params, class, &name, &mut bodies);
 
     let mut stations = Vec::new();
-    place_stations(&mut rng, db, params, &mut bodies, &mut stations)?;
+    let owners = Owners::new(db, params.hostile_station_chance)?;
+    place_stations(&mut rng, db, params, &owners, &mut bodies, &mut stations)?;
 
     let mut system = System {
         seed,
@@ -201,6 +206,7 @@ fn place_stations(
     rng: &mut Rng,
     db: &ContentDb,
     params: &SystemGenDef,
+    owners: &Owners,
     bodies: &mut [Body],
     stations: &mut Vec<Station>,
 ) -> Result<(), GenError> {
@@ -208,20 +214,34 @@ fn place_stations(
     let mut placer = Placer {
         rng,
         params,
+        owners,
         archetypes,
         bodies,
         stations,
     };
 
-    // A shipyard first, so every system has one.
-    let shipyards: Vec<_> = placer
+    // Some systems have a core world, which is also a shipyard.
+    let cores: Vec<_> = placer
         .archetypes
         .iter()
         .copied()
-        .filter(|a| a.shipyard)
+        .filter(|a| a.core)
         .collect();
-    let shipyard = pick(placer.rng, &shipyards, |a| a.weight).ok_or(GenError::NoShipyard)?;
-    placer.place(shipyards[shipyard])?;
+    if !cores.is_empty() && placer.rng.chance(params.core_chance) {
+        let core = pick(placer.rng, &cores, |a| a.weight).expect("non-empty");
+        placer.place(cores[core])?;
+    }
+    // Every system has a shipyard.
+    if !placer.has_shipyard() {
+        let shipyards: Vec<_> = placer
+            .archetypes
+            .iter()
+            .copied()
+            .filter(|a| a.shipyard && !a.core)
+            .collect();
+        let shipyard = pick(placer.rng, &shipyards, |a| a.weight).ok_or(GenError::NoShipyard)?;
+        placer.place(shipyards[shipyard])?;
+    }
 
     // Random fill on bodies where an archetype fits as it is.
     let target = int(placer.rng, params.station_count) as usize;
@@ -240,7 +260,7 @@ fn place_stations(
             .archetypes
             .iter()
             .copied()
-            .filter(|a| fits(a, &placer.bodies[host]))
+            .filter(|a| !a.core && fits(a, &placer.bodies[host]))
             .collect();
         if crowded || fitting.is_empty() {
             continue;
@@ -267,7 +287,7 @@ fn place_stations(
             .archetypes
             .iter()
             .copied()
-            .filter(|a| a.produces.iter().any(|flow| flow.good == good))
+            .filter(|a| !a.core && a.produces.iter().any(|flow| flow.good == good))
             .collect();
         let choice =
             pick(placer.rng, &producers, |a| a.weight).ok_or(GenError::NoProducer(good))?;
@@ -279,6 +299,7 @@ fn place_stations(
 struct Placer<'a> {
     rng: &'a mut Rng,
     params: &'a SystemGenDef,
+    owners: &'a Owners,
     archetypes: Vec<&'a StationArchetypeDef>,
     bodies: &'a mut [Body],
     stations: &'a mut Vec<Station>,
@@ -322,6 +343,14 @@ impl Placer<'_> {
         Ok(())
     }
 
+    fn has_shipyard(&self) -> bool {
+        self.stations.iter().any(|station| {
+            self.archetypes
+                .iter()
+                .any(|a| a.id == station.archetype && a.shipyard)
+        })
+    }
+
     fn place_on(&mut self, archetype: &StationArchetypeDef, host: usize) {
         let body = &self.bodies[host];
         let radius = body.radius * f64::from(self.rng.range(STATION_ORBIT[0], STATION_ORBIT[1]));
@@ -338,12 +367,23 @@ impl Placer<'_> {
             format!("{base} #{}", twins + 1)
         };
         let orbit = Orbit::circular(radius, angle(self.rng), period);
+        let [size_low, size_high] = archetype.size;
+        // Log-uniform, so small and huge stations are equally likely per decade.
+        let size = f64::from(
+            self.rng
+                .range(size_low.ln(), size_high.ln().max(size_low.ln()))
+                .exp(),
+        );
+        // The first station is the player's start: never hostile.
+        let faction = self.owners.pick(self.rng, self.stations.is_empty());
         self.stations.push(Station {
             id: StationId(index_u16(self.stations.len())),
             name,
             archetype: archetype.id.clone(),
             host: body.id,
             orbit,
+            size,
+            faction,
         });
     }
 
@@ -369,6 +409,51 @@ impl Placer<'_> {
                     .any(|a| a.produces.iter().any(|flow| &flow.good == *good))
             })
             .cloned()
+    }
+}
+
+/// Who can own stations: a main faction, others on good terms, and hostile ones.
+struct Owners {
+    main: FactionId,
+    civil: Vec<FactionId>,
+    hostile: Vec<FactionId>,
+    hostile_chance: f32,
+}
+
+impl Owners {
+    fn new(db: &ContentDb, hostile_chance: f32) -> Result<Self, GenError> {
+        let split = |hostile: bool| -> Vec<FactionId> {
+            db.factions()
+                .filter(|f| (f.relation == Relation::Hostile) == hostile)
+                .map(|f| f.id.clone())
+                .collect()
+        };
+        let (civil, hostile) = (split(false), split(true));
+        let main = civil
+            .first()
+            .or(hostile.first())
+            .cloned()
+            .ok_or(GenError::NoFaction)?;
+        Ok(Self {
+            main,
+            civil,
+            hostile,
+            hostile_chance,
+        })
+    }
+
+    fn pick(&self, rng: &mut Rng, start: bool) -> FactionId {
+        if start {
+            return self.main.clone();
+        }
+        if !self.hostile.is_empty() && rng.chance(self.hostile_chance) {
+            return self.hostile[below(rng, self.hostile.len())].clone();
+        }
+        // Mostly the main faction, sometimes another civil one.
+        if self.civil.len() > 1 && rng.chance(0.2) {
+            return self.civil[below(rng, self.civil.len())].clone();
+        }
+        self.main.clone()
     }
 }
 
@@ -468,6 +553,42 @@ mod tests {
             check_stations(&db, &system, seed);
             check_edge(&system, seed);
         }
+    }
+
+    #[test]
+    fn stations_have_widely_varying_sizes_and_sensible_owners() {
+        let db = content();
+        let (mut smallest, mut largest) = (f64::MAX, 0.0_f64);
+        let (mut cores, mut hostile) = (0, 0);
+        for seed in 0..300 {
+            let system = generate(&db, seed).unwrap();
+            let start = &system.stations[0];
+            assert_eq!(
+                db.faction(&start.faction).unwrap().relation,
+                alpha_content::prelude::Relation::Friendly,
+                "seed {seed}: the first station must not be hostile"
+            );
+            for station in &system.stations {
+                let archetype = db.station_archetype(&station.archetype).unwrap();
+                let [low, high] = archetype.size.map(f64::from);
+                assert!(
+                    station.size >= low * 0.999 && station.size <= high * 1.001,
+                    "seed {seed}: {} size {}",
+                    station.name,
+                    station.size
+                );
+                smallest = smallest.min(station.size);
+                largest = largest.max(station.size);
+                cores += usize::from(archetype.core);
+                hostile += usize::from(
+                    db.faction(&station.faction).unwrap().relation
+                        == alpha_content::prelude::Relation::Hostile,
+                );
+            }
+        }
+        assert!(largest / smallest > 50.0, "sizes {smallest}..{largest}");
+        assert!(cores > 50 && cores < 250, "core worlds in {cores} of 300");
+        assert!(hostile > 0, "no hostile stations in 300 systems");
     }
 
     fn check_orbits(system: &System, params: &SystemGenDef, seed: u64) {

@@ -42,6 +42,9 @@ fn main() {
         );
     }
     for station in &system.stations {
-        println!("  station {:<40} {}", station.name, station.archetype);
+        println!(
+            "  station {:<40} {:<28} size {:>6.1}  {}",
+            station.name, station.archetype, station.size, station.faction
+        );
     }
 }
