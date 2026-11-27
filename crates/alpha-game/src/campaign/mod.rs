@@ -37,6 +37,17 @@ struct Steering(DVec2);
 #[derive(Resource)]
 struct ResumeSpeed(TimeSpeed);
 
+/// Where the quicksave lives: `$ALPHA_SAVES/campaign.ron`, or `saves/campaign.ron`
+/// in the working directory.
+pub(crate) fn save_path() -> std::path::PathBuf {
+    std::env::var_os("ALPHA_SAVES")
+        .map_or_else(
+            || std::path::PathBuf::from("saves"),
+            std::path::PathBuf::from,
+        )
+        .join("campaign.ron")
+}
+
 pub struct CampaignPlugin;
 
 impl Plugin for CampaignPlugin {
@@ -55,7 +66,9 @@ impl Plugin for CampaignPlugin {
             .add_systems(OnEnter(AppState::MainMenu), end_campaign)
             .add_systems(
                 Update,
-                (input, step).chain().run_if(in_state(AppState::Campaign)),
+                (quicksave, input, step)
+                    .chain()
+                    .run_if(in_state(AppState::Campaign)),
             );
     }
 }
@@ -134,6 +147,30 @@ fn leave(mut brightness: ResMut<SkyBrightness>) {
 
 fn end_campaign(mut commands: Commands) {
     commands.remove_resource::<ActiveCampaign>();
+}
+
+/// F6 saves the campaign.
+fn quicksave(
+    keys: Res<ButtonInput<KeyCode>>,
+    campaign: Option<Res<ActiveCampaign>>,
+    content: Option<Res<GameContent>>,
+    time: Res<Time<Real>>,
+    mut notice: ResMut<battle::CampaignNotice>,
+) {
+    if !keys.just_pressed(KeyCode::F6) {
+        return;
+    }
+    let (Some(campaign), Some(content)) = (campaign, content) else {
+        return;
+    };
+    notice.text = match alpha_save::save(content.db(), &campaign.0, &save_path()) {
+        Ok(()) => format!("Saved to {}.", save_path().display()),
+        Err(error) => {
+            error!(%error, "could not save");
+            format!("Could not save: {error}")
+        }
+    };
+    notice.until = time.elapsed_secs() + 6.0;
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]

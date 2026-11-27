@@ -30,7 +30,7 @@ impl Plugin for CampaignHudPlugin {
     }
 }
 
-const HINTS: &str = "WASD fly | RMB move to | E dock | wheel zoom | Tab overview | Space pause | 1/2/3 speed | Esc leave";
+const HINTS: &str = "WASD fly | RMB move to | E dock | wheel zoom | Tab overview | Space pause | 1/2/3 speed | F6 save | Esc leave";
 
 fn spawn(mut commands: Commands) {
     commands

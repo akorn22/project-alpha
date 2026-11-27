@@ -6,6 +6,7 @@ use bevy::prelude::*;
 use super::{
     MenuClick, MenuCursor, confirmed, navigate, spawn_heading, spawn_hint, spawn_root, spawn_row,
 };
+use crate::campaign::{ActiveCampaign, save_path};
 use crate::content::GameContent;
 use crate::state::AppState;
 use crate::ui::kit::{self, DIM, label};
@@ -14,18 +15,33 @@ pub(super) struct MainMenuPlugin;
 
 impl Plugin for MainMenuPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(OnEnter(AppState::MainMenu), setup)
-            .add_systems(Update, update.run_if(in_state(AppState::MainMenu)));
+        app.init_resource::<ContinueMessage>()
+            .add_systems(OnEnter(AppState::MainMenu), setup)
+            .add_systems(
+                Update,
+                (update, show_message)
+                    .chain()
+                    .run_if(in_state(AppState::MainMenu)),
+            );
     }
 }
 
-const ITEMS: [&str; 5] = [
+const ITEMS: [&str; 6] = [
     "New game",
     "Campaign (prototype)",
+    "Continue campaign",
     "Mods",
     "Settings",
     "Quit",
 ];
+
+/// What the last attempt to continue a saved campaign said, shown under the
+/// menu.
+#[derive(Resource, Default)]
+struct ContinueMessage(String);
+
+#[derive(Component)]
+struct ContinueText;
 
 fn setup(
     mut commands: Commands,
@@ -55,9 +71,18 @@ fn setup(
         root.spawn((node, background, outline))
             .with_children(|panel| {
                 for (index, item) in ITEMS.iter().enumerate() {
-                    spawn_row(panel, index, item);
+                    let text = if index == CONTINUE && !save_path().exists() {
+                        format!("{item} (no save)")
+                    } else {
+                        (*item).to_owned()
+                    };
+                    spawn_row(panel, index, &text);
                 }
             });
+        root.spawn((
+            label("", kit::size::SMALL, crate::render::style::WARNING),
+            ContinueText,
+        ));
         root.spawn(label(summary, kit::size::SMALL, DIM));
         spawn_hint(
             root,
@@ -66,12 +91,51 @@ fn setup(
     });
 }
 
+/// The row that loads the saved campaign.
+const CONTINUE: usize = 2;
+
+fn show_message(message: Res<ContinueMessage>, mut text: Query<&mut Text, With<ContinueText>>) {
+    if let Ok(mut text) = text.single_mut()
+        && text.0 != message.0
+    {
+        text.0.clone_from(&message.0);
+    }
+}
+
+/// Load the saved campaign and go to the map, or say why not.
+fn continue_campaign(
+    commands: &mut Commands,
+    content: Option<&GameContent>,
+    message: &mut ContinueMessage,
+    next: &mut NextState<AppState>,
+) {
+    let Some(content) = content else {
+        "No content is loaded.".clone_into(&mut message.0);
+        return;
+    };
+    match alpha_save::load(content.db(), &save_path()) {
+        Ok(mut campaign) => {
+            message.0.clear();
+            // Come back paused, so there is time to look around first.
+            campaign.speed = alpha_campaign::TimeSpeed::Paused;
+            commands.insert_resource(ActiveCampaign(campaign));
+            next.set(AppState::Campaign);
+        }
+        Err(error) => {
+            warn!(%error, "could not load the saved campaign");
+            message.0 = format!("Could not continue: {error}");
+        }
+    }
+}
+
 fn update(
     keys: Res<ButtonInput<KeyCode>>,
     mut cursor: ResMut<MenuCursor>,
     mut click: ResMut<MenuClick>,
     mut next: ResMut<NextState<AppState>>,
     mut commands: Commands,
+    content: Option<Res<GameContent>>,
+    mut message: ResMut<ContinueMessage>,
 ) {
     navigate(&keys, &mut cursor, ITEMS.len());
     if !confirmed(&keys, &mut cursor, &mut click) {
@@ -79,10 +143,14 @@ fn update(
     }
     match cursor.0 {
         0 => next.set(AppState::ScenarioSelect),
-        1 => next.set(AppState::Campaign),
-        2 => next.set(AppState::ModsInfo),
-        3 => next.set(AppState::Settings),
-        4 => {
+        1 => {
+            message.0.clear();
+            next.set(AppState::Campaign);
+        }
+        CONTINUE => continue_campaign(&mut commands, content.as_deref(), &mut message, &mut next),
+        3 => next.set(AppState::ModsInfo),
+        4 => next.set(AppState::Settings),
+        5 => {
             commands.write_message(AppExit::Success);
         }
         _ => {}
