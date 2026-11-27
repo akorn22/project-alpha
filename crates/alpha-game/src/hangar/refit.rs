@@ -6,6 +6,8 @@
 //! Bevy UI dependencies, which keeps the fitting rules testable and makes the
 //! spawn override in `ship/arena.rs` a small, explicit seam.
 
+use std::collections::BTreeMap;
+
 use alpha_content::ContentDb;
 use alpha_content::defs::{
     AutofirePriority, GroupSettingDef, ModuleDef, ModuleKind, MountDef, MountFitting, ScenarioDef,
@@ -69,6 +71,39 @@ pub struct FleetRefit {
     pub ships: Vec<RefitShip>,
     pub selected: usize,
     pub selected_mount: usize,
+    /// In a campaign: how many of each module the player owns in total, fitted
+    /// or spare. Only owned modules can be fitted. `None` offers everything, as
+    /// a scenario refit does.
+    pub inventory: Option<BTreeMap<ModuleId, u32>>,
+    /// In a campaign: cargo volume in the hold, which the fleet's capacity must
+    /// not drop below.
+    pub cargo_volume: f64,
+}
+
+/// Why a refit change was refused.
+#[derive(Debug, Clone)]
+pub enum RefitError {
+    Build(BuildError),
+    /// The player owns none of that module that is not already fitted.
+    NotOwned(ModuleId),
+    /// The change would leave the hold too small for the cargo in it.
+    HoldTooSmall,
+}
+
+impl std::fmt::Display for RefitError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RefitError::Build(error) => write!(f, "{error}"),
+            RefitError::NotOwned(module) => write!(f, "no spare {module}"),
+            RefitError::HoldTooSmall => write!(f, "the hold would be too small for the cargo"),
+        }
+    }
+}
+
+impl From<BuildError> for RefitError {
+    fn from(error: BuildError) -> Self {
+        RefitError::Build(error)
+    }
 }
 
 impl FleetRefit {
@@ -84,7 +119,107 @@ impl FleetRefit {
             ships,
             selected: 0,
             selected_mount: 0,
+            inventory: None,
+            cargo_volume: 0.0,
         }
+    }
+
+    /// A refit of the campaign fleet. `spares` are the modules in the hold;
+    /// together with what is fitted they are everything the player owns.
+    #[must_use]
+    pub fn from_campaign(
+        db: &ContentDb,
+        ships: &[ShipSpawn],
+        spares: &BTreeMap<ModuleId, u32>,
+        cargo_volume: f64,
+    ) -> Self {
+        let mut inventory = spares.clone();
+        for fitting in ships.iter().flat_map(|ship| &ship.loadout) {
+            *inventory.entry(fitting.module.clone()).or_insert(0) += 1;
+        }
+        Self {
+            scenario: None,
+            ships: ships
+                .iter()
+                .enumerate()
+                .map(|(index, spawn)| {
+                    let role = if index == 0 {
+                        RefitRole::Player
+                    } else {
+                        RefitRole::Ally(index - 1)
+                    };
+                    RefitShip::new(db, role, spawn)
+                })
+                .collect(),
+            selected: 0,
+            selected_mount: 0,
+            inventory: Some(inventory),
+            cargo_volume,
+        }
+    }
+
+    fn fitted_count(&self, module: &ModuleId) -> u32 {
+        let fitted = self
+            .ships
+            .iter()
+            .flat_map(|ship| &ship.spawn.loadout)
+            .filter(|fitting| &fitting.module == module)
+            .count();
+        u32::try_from(fitted).unwrap_or(u32::MAX)
+    }
+
+    /// Spare copies of `module`; `None` when the refit has no inventory and
+    /// every module is on offer.
+    #[must_use]
+    pub fn spare(&self, module: &ModuleId) -> Option<u32> {
+        let owned = self.inventory.as_ref()?.get(module).copied().unwrap_or(0);
+        Some(owned.saturating_sub(self.fitted_count(module)))
+    }
+
+    /// Every module's spare count, for writing back to the hold. Empty without
+    /// an inventory.
+    #[must_use]
+    pub fn spares(&self) -> BTreeMap<ModuleId, u32> {
+        self.inventory
+            .iter()
+            .flat_map(|inventory| inventory.keys())
+            .filter_map(|module| Some((module.clone(), self.spare(module)?)))
+            .filter(|(_, count)| *count > 0)
+            .collect()
+    }
+
+    /// Whether `module` can be fitted now. `replacing` is what the mount holds:
+    /// fitting it again is always fine, and fitting something else gives it back.
+    #[must_use]
+    pub fn available(&self, module: &ModuleId, replacing: Option<&ModuleId>) -> bool {
+        replacing == Some(module) || self.spare(module).is_none_or(|spare| spare > 0)
+    }
+
+    /// Cargo volume the fleet would carry with these loadouts.
+    fn capacity(db: &ContentDb, ships: impl Iterator<Item = ShipSpawn>) -> Option<f64> {
+        ships
+            .map(|spawn| {
+                db.build_ship(&spawn)
+                    .ok()
+                    .map(|build| f64::from(build.cargo))
+            })
+            .sum()
+    }
+
+    /// True when a refit with `changed` in place of the selected ship keeps the
+    /// hold big enough for the cargo.
+    fn hold_fits(&self, db: &ContentDb, changed: &ShipSpawn) -> bool {
+        if self.inventory.is_none() {
+            return true;
+        }
+        let ships = self.ships.iter().enumerate().map(|(index, ship)| {
+            if index == self.selected {
+                changed.clone()
+            } else {
+                ship.spawn.clone()
+            }
+        });
+        Self::capacity(db, ships).is_some_and(|capacity| capacity + 1e-6 >= self.cargo_volume)
     }
 
     /// True when this refit belongs to the same scenario slots, hulls and
@@ -155,7 +290,14 @@ impl FleetRefit {
         db: &ContentDb,
         mount: &str,
         module: &ModuleId,
-    ) -> Result<(), BuildError> {
+    ) -> Result<(), RefitError> {
+        let Some(current) = self.ships.get(self.selected) else {
+            return Ok(());
+        };
+        let replacing = loadout_module(&current.spawn, mount).cloned();
+        if !self.available(module, replacing.as_ref()) {
+            return Err(RefitError::NotOwned(module.clone()));
+        }
         let Some(ship) = self.ships.get_mut(self.selected) else {
             return Ok(());
         };
@@ -176,15 +318,32 @@ impl FleetRefit {
         });
         sort_loadout(db, &mut candidate);
         db.build_ship(&candidate)?;
-        ship.spawn = candidate;
+        if !self.hold_fits(db, &candidate) {
+            return Err(RefitError::HoldTooSmall);
+        }
+        if let Some(ship) = self.ships.get_mut(self.selected) {
+            ship.spawn = candidate;
+        }
         Ok(())
     }
 
     /// Empty a mount.
-    pub fn clear(&mut self, mount: &str) {
-        if let Some(ship) = self.ships.get_mut(self.selected) {
-            ship.spawn.loadout.retain(|fitting| fitting.mount != mount);
+    ///
+    /// # Errors
+    /// When the module is a cargo hold the cargo in the hold needs.
+    pub fn clear(&mut self, db: &ContentDb, mount: &str) -> Result<(), RefitError> {
+        let Some(ship) = self.ships.get(self.selected) else {
+            return Ok(());
+        };
+        let mut candidate = ship.spawn.clone();
+        candidate.loadout.retain(|fitting| fitting.mount != mount);
+        if !self.hold_fits(db, &candidate) {
+            return Err(RefitError::HoldTooSmall);
         }
+        if let Some(ship) = self.ships.get_mut(self.selected) {
+            ship.spawn = candidate;
+        }
+        Ok(())
     }
 
     pub fn set_group(&mut self, mount: &str, group: u8) {
@@ -325,23 +484,44 @@ impl FleetRefit {
         }
     }
 
-    /// Restore the selected ship to the scenario's default loadout.
+    /// Restore the selected ship to its default loadout (the scenario's, or the
+    /// campaign fleet's when the refit began). With an inventory, a default
+    /// module another ship has taken since stays off.
     pub fn reset_selected(&mut self) {
-        if let Some(ship) = self.ships.get_mut(self.selected) {
-            ship.spawn.loadout.clone_from(&ship.default_loadout);
-            ship.spawn
-                .group_settings
-                .clone_from(&ship.default_group_settings);
-        }
+        let selected = self.selected;
+        self.restore(&[selected]);
     }
 
-    /// Restore every ship to its scenario default.
+    /// Restore every ship to its default.
     pub fn reset_all(&mut self) {
-        for ship in &mut self.ships {
-            ship.spawn.loadout.clone_from(&ship.default_loadout);
-            ship.spawn
-                .group_settings
-                .clone_from(&ship.default_group_settings);
+        let all: Vec<usize> = (0..self.ships.len()).collect();
+        self.restore(&all);
+    }
+
+    fn restore(&mut self, indices: &[usize]) {
+        for &index in indices {
+            if let Some(ship) = self.ships.get_mut(index) {
+                ship.spawn.loadout.clear();
+                ship.spawn
+                    .group_settings
+                    .clone_from(&ship.default_group_settings);
+            }
+        }
+        // Put the defaults back one fitting at a time, so a module that is no
+        // longer spare is skipped instead of being fitted twice.
+        for &index in indices {
+            let defaults = self
+                .ships
+                .get(index)
+                .map(|ship| ship.default_loadout.clone())
+                .unwrap_or_default();
+            for fitting in defaults {
+                if self.available(&fitting.module, None)
+                    && let Some(ship) = self.ships.get_mut(index)
+                {
+                    ship.spawn.loadout.push(fitting);
+                }
+            }
         }
     }
 }
@@ -550,9 +730,11 @@ pub(super) fn visible_modules(
     ship: &ShipId,
     mount: &MountDef,
     show_all: bool,
+    available: &dyn Fn(&ModuleId) -> bool,
 ) -> Vec<ModuleId> {
     let mut modules: Vec<_> = db
         .modules()
+        .filter(|module| available(&module.id))
         .filter(|module| show_all || db.check_fitting(ship, &mount.id, &module.id).is_ok())
         .collect();
     modules.sort_by_cached_key(|module| {
@@ -701,7 +883,7 @@ mod tests {
         let scenario = default_scenario(&report);
         let mut refit = FleetRefit::from_scenario(&report.db, scenario);
 
-        refit.clear("nose");
+        refit.clear(&report.db, "nose").unwrap();
         assert!(loadout_module(&refit.ships[0].spawn, "nose").is_none());
         refit.reset_selected();
         assert_eq!(refit.ships[0].spawn.loadout, refit.ships[0].default_loadout);
@@ -731,8 +913,12 @@ mod tests {
         let hull = report.db.ship(&refit.ships[0].spawn.ship).unwrap();
         let nose = hull.mounts.iter().find(|mount| mount.id == "nose").unwrap();
 
-        let all = visible_modules(&report.db, &refit.ships[0].spawn.ship, nose, true);
-        let fitting = visible_modules(&report.db, &refit.ships[0].spawn.ship, nose, false);
+        let all = visible_modules(&report.db, &refit.ships[0].spawn.ship, nose, true, &|_| {
+            true
+        });
+        let fitting = visible_modules(&report.db, &refit.ships[0].spawn.ship, nose, false, &|_| {
+            true
+        });
         assert_eq!(all.len(), report.db.stats().modules);
         assert!(fitting.len() < all.len());
         assert!(fitting.contains(&"base.module.pulse_laser".parse().unwrap()));
@@ -765,7 +951,7 @@ mod tests {
             .iter()
             .find(|mount| mount.id == "shield_fore")
             .expect("a large system slot");
-        let listed = visible_modules(db, &bastion, slot, false);
+        let listed = visible_modules(db, &bastion, slot, false, &|_| true);
         let categories: Vec<String> = listed
             .iter()
             .map(|id| module_category(db, &db.module(id).unwrap().def))
@@ -789,5 +975,95 @@ mod tests {
             .collect();
         assert!(batteries.len() >= 3);
         assert!(batteries.windows(2).all(|pair| pair[0] >= pair[1]));
+    }
+
+    /// The campaign's starting fleet and spares, as a refit.
+    fn campaign_refit(report: &alpha_content::LoadReport, cargo_volume: f64) -> FleetRefit {
+        let start = report
+            .db
+            .campaign_start()
+            .expect("base content has a start");
+        let spares = start
+            .modules
+            .iter()
+            .map(|stack| (stack.module.clone(), stack.count))
+            .collect();
+        FleetRefit::from_campaign(&report.db, &start.ships, &spares, cargo_volume)
+    }
+
+    fn hold() -> ModuleId {
+        "base.module.cargo_hold_small".parse().unwrap()
+    }
+
+    #[test]
+    fn a_campaign_refit_counts_what_the_player_owns() {
+        let report = content();
+        let refit = campaign_refit(&report, 0.0);
+        // Four fitted and two spare small holds in all.
+        assert_eq!(refit.inventory.as_ref().unwrap()[&hold()], 6);
+        assert_eq!(refit.spare(&hold()), Some(2));
+        assert_eq!(refit.spares().get(&hold()), Some(&2));
+        // Nothing else is spare, so a laser is not on offer.
+        let pulse: ModuleId = "base.module.pulse_laser".parse().unwrap();
+        assert_eq!(refit.spare(&pulse), Some(0));
+        assert!(!refit.available(&pulse, None));
+        // A scenario refit offers everything.
+        let scenario = default_scenario(&report);
+        let scenario_refit = FleetRefit::from_scenario(&report.db, scenario);
+        assert_eq!(scenario_refit.spare(&pulse), None);
+        assert!(scenario_refit.available(&pulse, None));
+    }
+
+    #[test]
+    fn fitting_uses_spares_and_emptying_returns_them() {
+        let report = content();
+        let mut refit = campaign_refit(&report, 0.0);
+        refit.fit(&report.db, "support_5", &hold()).unwrap();
+        refit.fit(&report.db, "support_6", &hold()).unwrap();
+        assert_eq!(refit.spare(&hold()), Some(0));
+        // None left for a seventh mount.
+        assert!(matches!(
+            refit.fit(&report.db, "shield", &hold()),
+            Err(RefitError::NotOwned(_))
+        ));
+        refit.clear(&report.db, "support_5").unwrap();
+        assert_eq!(refit.spare(&hold()), Some(1));
+        // Swapping one hold for another in the same mount is always fine.
+        refit.fit(&report.db, "support_1", &hold()).unwrap();
+        assert_eq!(refit.spare(&hold()), Some(1));
+    }
+
+    #[test]
+    fn the_hold_cannot_shrink_below_the_cargo_in_it() {
+        let report = content();
+        // 120 volume in all: the tender's 40 and four small holds.
+        let mut refit = campaign_refit(&report, 110.0);
+        assert!(matches!(
+            refit.clear(&report.db, "support_1"),
+            Err(RefitError::HoldTooSmall)
+        ));
+        assert_eq!(
+            refit.spare(&hold()),
+            Some(2),
+            "a refused change changes nothing"
+        );
+        refit.fit(&report.db, "support_5", &hold()).unwrap();
+        // With an extra hold fitted one can go.
+        refit.clear(&report.db, "support_1").unwrap();
+    }
+
+    #[test]
+    fn resetting_never_fits_a_module_twice() {
+        let report = content();
+        let mut refit = campaign_refit(&report, 0.0);
+        // Move a hold to another mount, then reset: the defaults come back and
+        // the extra fitting does not.
+        refit.fit(&report.db, "support_5", &hold()).unwrap();
+        refit.fit(&report.db, "support_6", &hold()).unwrap();
+        refit.reset_selected();
+        assert_eq!(refit.ships[0].spawn.loadout, refit.ships[0].default_loadout);
+        assert_eq!(refit.spare(&hold()), Some(2));
+        refit.reset_all();
+        assert_eq!(refit.spare(&hold()), Some(2));
     }
 }

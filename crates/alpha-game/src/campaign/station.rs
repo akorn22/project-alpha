@@ -6,6 +6,7 @@ use bevy::prelude::*;
 
 use super::ActiveCampaign;
 use crate::content::GameContent;
+use crate::hangar::RefitMode;
 use crate::render::style;
 use crate::state::AppState;
 use crate::ui::kit::{self, DIM, VALUE, label};
@@ -137,11 +138,19 @@ fn screen_input(
     mut campaign: ResMut<ActiveCampaign>,
     mut screen: ResMut<StationScreen>,
     content: Res<GameContent>,
+    mut mode: ResMut<RefitMode>,
+    mut next: ResMut<NextState<AppState>>,
 ) {
     let Some(mut dock) = campaign.0.docked() else {
         return;
     };
     let has_yard = !dock.items().is_empty();
+    // A shipyard refits the fleet with the spare modules in the hold.
+    if keys.just_pressed(KeyCode::KeyR) && has_yard {
+        *mode = RefitMode::Campaign;
+        next.set(AppState::Hangar);
+        return;
+    }
     if keys.just_pressed(KeyCode::Tab) && has_yard {
         screen.tab = match screen.tab {
             Tab::Goods => Tab::Yard,
@@ -341,10 +350,10 @@ fn update_screen(
             Tab::Goods => format!(
                 "Up/Down good | Left/Right quantity ({}) | B buy | S sell | M buy max | A sell all{} | E or Esc undock",
                 STEPS[screen.step],
-                if has_yard { " | Tab shipyard" } else { "" }
+                if has_yard { " | Tab shipyard | R refit" } else { "" }
             ),
             Tab::Yard => {
-                "Up/Down item | B buy (modules go to the hold's spares, hulls join the fleet) | Tab goods | E or Esc undock"
+                "Up/Down item | B buy (modules go to the hold's spares, hulls join the fleet) | Tab goods | R refit | E or Esc undock"
                     .to_owned()
             }
         };

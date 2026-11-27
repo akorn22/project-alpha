@@ -34,6 +34,8 @@ use super::refit::{
     FleetRefit, RefitShip, ShipStats, loadout_differs, loadout_module, visible_modules,
 };
 use super::scene::{CLICK_SLOP, HangarView, Slot};
+use super::{HangarExit, RefitMode};
+use crate::campaign::ActiveCampaign;
 use crate::content::GameContent;
 use crate::ship::{group_color, priority_label};
 use crate::state::{AppState, Paused};
@@ -327,6 +329,8 @@ fn setup_hangar(
     mut virtual_time: ResMut<Time<Virtual>>,
     mut next: ResMut<NextState<AppState>>,
     mut images: ResMut<Assets<Image>>,
+    mode: Res<RefitMode>,
+    campaign: Option<Res<ActiveCampaign>>,
 ) {
     paused.0 = false;
     virtual_time.unpause();
@@ -336,17 +340,30 @@ fn setup_hangar(
         return;
     };
     let db = content.db();
-    let scenario = selected
-        .0
-        .as_ref()
-        .and_then(|id| db.scenario(id))
-        .or_else(|| db.default_scenario());
-    let Some(scenario) = scenario else {
-        next.set(AppState::ScenarioSelect);
-        return;
-    };
-
-    refit.ensure_for(db, scenario);
+    if *mode == RefitMode::Campaign {
+        let Some(campaign) = campaign else {
+            next.set(AppState::MainMenu);
+            return;
+        };
+        let campaign = &campaign.0;
+        *refit = FleetRefit::from_campaign(
+            db,
+            &campaign.ships,
+            &campaign.player.modules,
+            campaign.cargo_volume(),
+        );
+    } else {
+        let scenario = selected
+            .0
+            .as_ref()
+            .and_then(|id| db.scenario(id))
+            .or_else(|| db.default_scenario());
+        let Some(scenario) = scenario else {
+            next.set(AppState::ScenarioSelect);
+            return;
+        };
+        refit.ensure_for(db, scenario);
+    }
     *ui = HangarUi::default();
     // One small hull icon per ship of the fleet.
     let icons: Vec<Handle<Image>> = refit
@@ -392,7 +409,14 @@ fn spawn_hangar_ui(commands: &mut Commands, refit: &FleetRefit, icons: &[Handle<
         .with_children(|root| {
             spawn_fleet_panel(root, refit, icons);
             spawn_side_panel(root);
-            spawn_action_bar(root);
+            spawn_action_bar(
+                root,
+                if refit.inventory.is_some() {
+                    "DONE"
+                } else {
+                    "FINISH"
+                },
+            );
             spawn_legend(root, ACTION_BAR_HEIGHT + 28.0);
             root.spawn((
                 Node {
@@ -420,7 +444,7 @@ const ACTION_BAR_HEIGHT: f32 = 44.0;
 
 /// Bottom bar: leave on the left, layer tabs in the middle, fleet-wide
 /// actions and FINISH on the right.
-fn spawn_action_bar(parent: &mut ChildSpawnerCommands) {
+fn spawn_action_bar(parent: &mut ChildSpawnerCommands, finish_label: &str) {
     parent
         .spawn((
             Node {
@@ -479,7 +503,7 @@ fn spawn_action_bar(parent: &mut ChildSpawnerCommands) {
             spawn_action(bar, "RESET ALL", HangarAction::ResetAll, false);
             spawn_action(bar, "LEGEND", HangarAction::Legend, false);
             spawn_action(bar, "FIRE GROUPS", HangarAction::OpenGroups, false);
-            spawn_action(bar, "FINISH", HangarAction::Finish, true);
+            spawn_action(bar, finish_label, HangarAction::Finish, true);
         });
 }
 
@@ -492,7 +516,7 @@ fn hangar_keys(
     content: Option<Res<GameContent>>,
     mut refit: ResMut<FleetRefit>,
     mut ui: ResMut<HangarUi>,
-    mut next: ResMut<NextState<AppState>>,
+    mut exit: HangarExit,
 ) {
     if keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]) && ui.selection.is_some() {
         apply_selection_action(
@@ -511,7 +535,7 @@ fn hangar_keys(
         } else if ui.selection.is_some() {
             ui.selection = None;
         } else {
-            next.set(AppState::ScenarioSelect);
+            exit.back();
         }
         return;
     }
@@ -523,7 +547,7 @@ fn hangar_keys(
         && ui.confirmation.is_none()
         && !ui.groups_open
     {
-        next.set(AppState::Combat);
+        exit.finish(&refit, content.as_deref().map(GameContent::db));
     }
 }
 

@@ -5,8 +5,8 @@ use super::widgets::{button_background, button_outline, capitalise};
 use super::{
     AppState, AutofirePriority, BackgroundColor, ButtonVisual, CLICK_SLOP, Color, ConfirmAction,
     DetailsToggle, Display, Entity, EntityEvent, FleetRefit, FleetRow, GameContent, GroupAutofire,
-    GroupCard, GroupPriority, HangarAction, HangarUi, HangarView, LayerButton, ModuleKind,
-    ModuleOption, NextState, Node, On, Outline, PointerButton, PointerClick, PointerOut,
+    GroupCard, GroupPriority, HangarAction, HangarExit, HangarUi, HangarView, LayerButton,
+    ModuleKind, ModuleOption, Node, On, Outline, PointerButton, PointerClick, PointerOut,
     PointerOver, Query, Real, Res, ResMut, ResetScope, SelectionAction, Slot, SlotSelection,
     SocketTooltip, SocketTooltipText, State, Text, Time, UiScale, Window, With, format,
     loadout_module, px, visible_modules, warn,
@@ -81,7 +81,7 @@ pub(super) fn on_hangar_click(
     content: Option<Res<GameContent>>,
     mut refit: ResMut<FleetRefit>,
     mut ui: ResMut<HangarUi>,
-    mut next: ResMut<NextState<AppState>>,
+    mut exit: HangarExit,
     actions: Query<&HangarAction>,
     selection_actions: Query<&SelectionAction>,
     confirm_actions: Query<&ConfirmAction>,
@@ -160,8 +160,8 @@ pub(super) fn on_hangar_click(
 
     if let Ok(action) = actions.get(target) {
         match action {
-            HangarAction::Finish => next.set(AppState::Combat),
-            HangarAction::Back => next.set(AppState::ScenarioSelect),
+            HangarAction::Finish => exit.finish(&refit, content.as_deref().map(GameContent::db)),
+            HangarAction::Back => exit.back(),
             HangarAction::ResetShip => ui.confirmation = Some(ResetScope::Ship),
             HangarAction::ResetAll => ui.confirmation = Some(ResetScope::Fleet),
             HangarAction::OpenGroups => {
@@ -259,8 +259,10 @@ pub(super) fn on_hangar_click(
                 return;
             };
             let equipped = loadout_module(&ship.spawn, &mount.id).cloned();
+            let available =
+                |module: &alpha_content::id::ModuleId| refit.available(module, equipped.as_ref());
             let candidate = equipped.clone().or_else(|| {
-                visible_modules(content.db(), &ship.spawn.ship, mount, false)
+                visible_modules(content.db(), &ship.spawn.ship, mount, false, &available)
                     .first()
                     .cloned()
             });
@@ -322,7 +324,10 @@ pub(super) fn apply_selection_action(
             let Some(mount) = hull.mounts.get(selection.mount) else {
                 return;
             };
-            refit.clear(&mount.id);
+            if let Err(error) = refit.clear(db, &mount.id) {
+                warn!("could not empty the mount: {error}");
+                return;
+            }
             ui.selection = None;
         }
         SelectionAction::Close => ui.selection = None,

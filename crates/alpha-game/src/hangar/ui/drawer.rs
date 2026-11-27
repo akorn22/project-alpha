@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use super::compare::{CompareRow, comparison_rows};
 use super::values::{module_summary, slot_summary};
 use super::widgets::{
@@ -109,7 +111,9 @@ pub(super) fn spawn_selection_overlay(
         .and_then(|id| db.module(id))
         .map(|module| &module.def);
     // Only what fits, grouped by category with the biggest first.
-    let options = visible_modules(db, &ship.spawn.ship, mount, false);
+    let available = |module: &ModuleId| refit.available(module, selection.equipped.as_ref());
+    let options = visible_modules(db, &ship.spawn.ship, mount, false, &available);
+    let spares = refit.inventory.as_ref().map(|_| refit.spares());
     let rows = comparison_rows(db, ship, mount, candidate, equipped);
     let split = rows
         .iter()
@@ -144,7 +148,7 @@ pub(super) fn spawn_selection_overlay(
         .with_children(|drawer| {
             spawn_drawer_header(drawer, mount);
 
-            spawn_option_list(drawer, db, selection, &options);
+            spawn_option_list(drawer, db, selection, &options, spares.as_ref());
             drawer.spawn(divider());
 
             spawn_drawer_table(
@@ -316,6 +320,7 @@ pub(super) fn spawn_option_list(
     db: &ContentDb,
     selection: &SlotSelection,
     options: &[ModuleId],
+    spares: Option<&BTreeMap<ModuleId, u32>>,
 ) {
     parent
         .spawn((
@@ -334,7 +339,15 @@ pub(super) fn spawn_option_list(
         ))
         .with_children(|list| {
             if options.is_empty() {
-                list.spawn(label("Nothing fits this mount.", 11.0, DIM));
+                list.spawn(label(
+                    if spares.is_some() {
+                        "Nothing you own fits this mount."
+                    } else {
+                        "Nothing fits this mount."
+                    },
+                    11.0,
+                    DIM,
+                ));
             }
             let mut group = String::new();
             for id in options {
@@ -345,7 +358,8 @@ pub(super) fn spawn_option_list(
                         group = category;
                     }
                 }
-                spawn_module_option(list, db, id, selection);
+                let spare = spares.map(|spares| spares.get(id).copied().unwrap_or(0));
+                spawn_module_option(list, db, id, selection, spare);
             }
         });
 }
@@ -355,6 +369,7 @@ pub(super) fn spawn_module_option(
     db: &ContentDb,
     id: &ModuleId,
     selection: &SlotSelection,
+    spare: Option<u32>,
 ) {
     let Some(module) = db.module(id) else {
         return;
@@ -399,6 +414,8 @@ pub(super) fn spawn_module_option(
             });
             if is_equipped {
                 row.spawn(label("EQUIPPED", 9.5, GOOD));
+            } else if let Some(spare) = spare {
+                row.spawn(label(format!("x{spare}"), 10.5, ACCENT));
             }
         });
 }

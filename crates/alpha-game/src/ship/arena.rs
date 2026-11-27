@@ -207,7 +207,7 @@ mod tests {
             .expect("the base skirmish ships with the game");
 
         let mut refit = FleetRefit::from_scenario(&report.db, scenario);
-        refit.clear("nose");
+        refit.clear(&report.db, "nose").unwrap();
 
         let player = effective_spawn(&scenario.player, Some(&refit), 0);
         assert!(

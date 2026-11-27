@@ -28,15 +28,80 @@ mod refit;
 mod scene;
 mod ui;
 
+use alpha_content::ContentDb;
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
+use crate::campaign::ActiveCampaign;
+use crate::state::AppState;
+
 pub use refit::FleetRefit;
+
+/// What the refit screen is editing and where it goes back to.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RefitMode {
+    /// A scenario's fleet, with every module on offer; Finish launches combat.
+    #[default]
+    Scenario,
+    /// The campaign fleet, with the modules the player owns; Finish applies the
+    /// changes and goes back to the station, Back discards them.
+    Campaign,
+}
 
 pub struct HangarPlugin;
 
 impl Plugin for HangarPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<FleetRefit>()
+            .init_resource::<RefitMode>()
+            .add_systems(
+                OnEnter(AppState::ScenarioSelect),
+                |mut mode: ResMut<RefitMode>| {
+                    *mode = RefitMode::Scenario;
+                },
+            )
             .add_plugins((scene::HangarScenePlugin, ui::HangarUiPlugin));
+    }
+}
+
+/// Leaving the refit screen, whichever refit it was.
+#[derive(SystemParam)]
+pub(crate) struct HangarExit<'w> {
+    mode: Res<'w, RefitMode>,
+    campaign: Option<ResMut<'w, ActiveCampaign>>,
+    next: ResMut<'w, NextState<AppState>>,
+}
+
+impl HangarExit<'_> {
+    /// The player is done: launch the scenario, or put the new loadouts into
+    /// the campaign and return to the station.
+    pub(crate) fn finish(&mut self, refit: &FleetRefit, db: Option<&ContentDb>) {
+        match *self.mode {
+            RefitMode::Scenario => self.next.set(AppState::Combat),
+            RefitMode::Campaign => {
+                if let (Some(campaign), Some(db)) = (self.campaign.as_deref_mut(), db) {
+                    apply_to_campaign(refit, campaign, db);
+                }
+                self.next.set(AppState::Campaign);
+            }
+        }
+    }
+
+    /// Leave without applying anything.
+    pub(crate) fn back(&mut self) {
+        match *self.mode {
+            RefitMode::Scenario => self.next.set(AppState::ScenarioSelect),
+            RefitMode::Campaign => self.next.set(AppState::Campaign),
+        }
+    }
+}
+
+/// Write a campaign refit back: the ships, the spare modules and the hold.
+fn apply_to_campaign(refit: &FleetRefit, campaign: &mut ActiveCampaign, db: &ContentDb) {
+    let campaign = &mut campaign.0;
+    campaign.ships = refit.ships.iter().map(|ship| ship.spawn.clone()).collect();
+    campaign.player.modules = refit.spares();
+    if let Err(error) = campaign.refresh_capacity(db) {
+        warn!(%error, "the refitted fleet does not build; the hold was not recomputed");
     }
 }

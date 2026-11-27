@@ -48,6 +48,7 @@ impl Plugin for CampaignPlugin {
             ))
             .add_systems(OnEnter(AppState::Campaign), start)
             .add_systems(OnExit(AppState::Campaign), leave)
+            .add_systems(OnEnter(AppState::MainMenu), end_campaign)
             .add_systems(
                 Update,
                 (input, step).chain().run_if(in_state(AppState::Campaign)),
@@ -71,10 +72,15 @@ fn choose_seed() -> u64 {
 
 fn start(
     mut commands: Commands,
+    existing: Option<Res<ActiveCampaign>>,
     content: Option<Res<GameContent>>,
     mut next: ResMut<NextState<AppState>>,
     mut clock: ResMut<StepClock>,
 ) {
+    // Coming back from the refit screen: carry on with the same campaign.
+    if existing.is_some() {
+        return;
+    }
     let Some(content) = content else {
         next.set(AppState::MainMenu);
         return;
@@ -108,9 +114,14 @@ fn start(
     }
 }
 
-fn leave(mut commands: Commands, mut brightness: ResMut<SkyBrightness>) {
-    commands.remove_resource::<ActiveCampaign>();
+/// Leaving the map (for the refit screen or the menu): the sky goes back to
+/// normal. The campaign itself stays until the player returns to the menu.
+fn leave(mut brightness: ResMut<SkyBrightness>) {
     brightness.0 = 1.0;
+}
+
+fn end_campaign(mut commands: Commands) {
+    commands.remove_resource::<ActiveCampaign>();
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
