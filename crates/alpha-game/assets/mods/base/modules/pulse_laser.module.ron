@@ -7,5 +7,7 @@
     tags: ["laser", "energy"],
     mass: 1.2,
     health: 25.0,
+    recipe: [Good(good: "base.good.components", qty: 4), Good(good: "base.good.metal", qty: 6), Family(family: "electronics", min_grade: 1, qty: 2)],
+    tier: 0,
     effect: ( type: "weapon", weapon: "base.weapon.pulse_laser" ),
 )

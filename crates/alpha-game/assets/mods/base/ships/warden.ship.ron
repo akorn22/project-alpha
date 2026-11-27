@@ -6,6 +6,9 @@
     class: frigate,
     hull: 2000.0,
     mass: 150.0,
+    cargo: 15.0,
+    recipe: [Good(good: "base.good.components", qty: 300), Good(good: "base.good.metal", qty: 1200), Family(family: "ship_parts", min_grade: 1, qty: 100), Family(family: "electronics", min_grade: 1, qty: 50)],
+    tier: 1,
     length: 130.0,
     width: 76.0,
     armor_regions: [

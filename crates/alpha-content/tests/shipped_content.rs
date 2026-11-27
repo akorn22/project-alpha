@@ -477,3 +477,80 @@ fn campaign_content_is_self_consistent() {
         }
     }
 }
+
+#[test]
+fn every_base_item_can_be_built_somewhere() {
+    use alpha_content::defs::Ingredient;
+    let report = load_mods(&mods_root());
+    let db = &report.db;
+    let base = |id: &str| id.starts_with("base.");
+    let mut recipes = Vec::new();
+    for module in db.modules().filter(|m| base(m.id.as_str())) {
+        recipes.push((module.id.to_string(), &module.recipe, module.tier));
+    }
+    for ship in db.ships().filter(|s| base(s.id.as_str())) {
+        recipes.push((ship.id.to_string(), &ship.recipe, ship.tier));
+    }
+    for (id, recipe, tier) in recipes {
+        assert!(!recipe.is_empty(), "{id} has no recipe");
+        assert!(tier <= 2);
+        for ingredient in recipe {
+            // Some archetype must make the good, or a good of the family at
+            // that grade, or the item could never be built.
+            let makes = |good: &alpha_content::prelude::GoodId| {
+                db.station_archetypes()
+                    .any(|a| a.produces.iter().any(|flow| &flow.good == good))
+            };
+            let possible = match ingredient {
+                Ingredient::Good { good, .. } => makes(good),
+                Ingredient::Family {
+                    family, min_grade, ..
+                } => db.goods().any(|good| {
+                    good.family.as_deref() == Some(family)
+                        && good.grade >= *min_grade
+                        && makes(&good.id)
+                }),
+            };
+            assert!(possible, "{id}: nothing makes {ingredient:?}");
+        }
+    }
+    // Cargo: the hull has some, the holds add some, and the tender is a hauler.
+    let tender = db.ship(&"base.ship.tender".parse().unwrap()).unwrap();
+    assert!(tender.cargo >= 40.0);
+    assert!(
+        db.module(&"base.module.cargo_hold_large".parse().unwrap())
+            .is_some()
+    );
+}
+
+#[test]
+fn cargo_holds_add_to_the_hulls_own_cargo() {
+    use alpha_content::defs::{MountFitting, ShipSpawn};
+    let report = load_mods(&mods_root());
+    let db = &report.db;
+    let spawn = |holds: usize| ShipSpawn {
+        ship: "base.ship.tender".parse().unwrap(),
+        name: None,
+        loadout: (1..=holds)
+            .map(|index| MountFitting {
+                mount: format!("support_{index}"),
+                module: "base.module.cargo_hold_small".parse().unwrap(),
+                group: None,
+                autofire: None,
+            })
+            .collect(),
+        position: glam::Vec2::ZERO,
+        heading: 0.0,
+        faction: None,
+        ai: None,
+        group_settings: Vec::new(),
+    };
+    let bare = db.build_ship(&spawn(0)).unwrap().cargo;
+    let loaded = db.build_ship(&spawn(3)).unwrap().cargo;
+    assert!((bare - 40.0).abs() < 1e-3, "bare tender carries {bare}");
+    assert!(
+        (loaded - bare - 60.0).abs() < 1e-3,
+        "three small holds add 60, got {}",
+        loaded - bare
+    );
+}

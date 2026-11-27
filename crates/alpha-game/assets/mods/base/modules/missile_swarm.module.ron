@@ -7,5 +7,7 @@
     tags: ["kinetic", "missile"],
     mass: 2.5,
     health: 30.0,
+    recipe: [Good(good: "base.good.components", qty: 4), Good(good: "base.good.metal", qty: 6), Family(family: "electronics", min_grade: 1, qty: 2)],
+    tier: 0,
     effect: (type: "weapon", weapon: "base.weapon.missile_swarm"),
 )

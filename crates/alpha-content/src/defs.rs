@@ -17,8 +17,8 @@
 //! bump [`crate::CONTENT_API_VERSION`] only for breaking changes.
 
 use crate::id::{
-    CombatId, EconomyId, FactionId, GoodId, ModuleId, ScenarioId, ShipId, StationArchetypeId,
-    SystemGenId, WeaponId,
+    CampaignStartId, CombatId, EconomyId, FactionId, GoodId, ModuleId, ScenarioId, ShipId,
+    StationArchetypeId, SystemGenId, WeaponId,
 };
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
@@ -65,6 +65,7 @@ pub enum Definition {
     StationArchetype(StationArchetypeDef),
     SystemGen(SystemGenDef),
     Economy(EconomyDef),
+    CampaignStart(CampaignStartDef),
 }
 
 impl Definition {
@@ -82,6 +83,7 @@ impl Definition {
             Definition::StationArchetype(def) => DefinitionKey::StationArchetype(def.id.clone()),
             Definition::SystemGen(def) => DefinitionKey::SystemGen(def.id.clone()),
             Definition::Economy(def) => DefinitionKey::Economy(def.id.clone()),
+            Definition::CampaignStart(def) => DefinitionKey::CampaignStart(def.id.clone()),
         }
     }
 
@@ -98,6 +100,7 @@ impl Definition {
             Definition::StationArchetype(_) => "station_archetype",
             Definition::SystemGen(_) => "system_gen",
             Definition::Economy(_) => "economy",
+            Definition::CampaignStart(_) => "campaign_start",
         }
     }
 }
@@ -114,6 +117,7 @@ pub enum DefinitionKey {
     StationArchetype(StationArchetypeId),
     SystemGen(SystemGenId),
     Economy(EconomyId),
+    CampaignStart(CampaignStartId),
 }
 
 impl std::fmt::Display for DefinitionKey {
@@ -129,6 +133,7 @@ impl std::fmt::Display for DefinitionKey {
             DefinitionKey::StationArchetype(id) => write!(f, "station archetype `{id}`"),
             DefinitionKey::SystemGen(id) => write!(f, "system generation `{id}`"),
             DefinitionKey::Economy(id) => write!(f, "economy `{id}`"),
+            DefinitionKey::CampaignStart(id) => write!(f, "campaign start `{id}`"),
         }
     }
 }
@@ -149,6 +154,15 @@ pub struct ShipDef {
     /// Base mass in tons; modules add to it (and future physics uses it).
     #[serde(default = "default_mass")]
     pub mass: f32,
+    /// Cargo volume the hull carries by itself; cargo holds add to it.
+    #[serde(default)]
+    pub cargo: f32,
+    /// What a shipyard needs to build one. Empty: not sold in a campaign.
+    #[serde(default)]
+    pub recipe: Vec<Ingredient>,
+    /// Reputation tier needed to buy it (see [`ModuleDef::tier`]).
+    #[serde(default)]
+    pub tier: u8,
     /// Length of the hull mesh in world units.
     #[serde(default = "default_length")]
     pub length: f32,
@@ -714,6 +728,13 @@ pub struct ModuleDef {
     /// kind (see [`ModuleDef::grid_dependence`]).
     #[serde(default)]
     pub grid_dependence: Option<f32>,
+    /// What a shipyard needs to build one. Empty: not sold in a campaign.
+    #[serde(default)]
+    pub recipe: Vec<Ingredient>,
+    /// Reputation tier needed to buy it: 0 and 1 for neutral standing, 2 only
+    /// for friendly.
+    #[serde(default)]
+    pub tier: u8,
     pub effect: ModuleKind,
 }
 
@@ -888,6 +909,8 @@ pub enum UtilityEffect {
     Afterburner { boost_bonus: f32 },
     /// Adds to the angular drag, so the ship stops spinning sooner.
     InertialDampers { angular_drag_add: f32 },
+    /// Adds cargo volume to the ship.
+    Cargo { capacity: f32 },
 }
 
 impl UtilityEffect {
@@ -904,6 +927,7 @@ impl UtilityEffect {
             UtilityEffect::GyroStabiliser { .. } => "gyro stabiliser",
             UtilityEffect::Afterburner { .. } => "afterburner",
             UtilityEffect::InertialDampers { .. } => "inertial dampers",
+            UtilityEffect::Cargo { .. } => "cargo hold",
         }
     }
 }
@@ -947,6 +971,29 @@ pub struct FactionDef {
     pub color: [u8; 3],
     #[serde(default)]
     pub relation: Relation,
+}
+
+/// One ingredient of a module or hull recipe.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Ingredient {
+    /// A specific good: `Good(good: "base.good.metal", qty: 6)`.
+    Good { good: GoodId, qty: u32 },
+    /// Any good of a family at `min_grade` or better; the cheaper one on offer
+    /// is used: `Family(family: "ship_parts", min_grade: 2, qty: 3)`.
+    Family {
+        family: String,
+        min_grade: u8,
+        qty: u32,
+    },
+}
+
+impl Ingredient {
+    #[must_use]
+    pub fn qty(&self) -> u32 {
+        match self {
+            Ingredient::Good { qty, .. } | Ingredient::Family { qty, .. } => *qty,
+        }
+    }
 }
 
 /// A tradable commodity. Item prices (modules, hulls) derive from goods.
@@ -1100,6 +1147,30 @@ pub struct StarClassDef {
     pub habitable_zone: [f32; 2],
 }
 
+/// How a new campaign begins.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CampaignStartDef {
+    pub id: CampaignStartId,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    pub credits: i64,
+    /// The player's fleet. Positions and AI orders are ignored.
+    pub ships: Vec<ShipSpawn>,
+    /// Spare modules in the hold.
+    #[serde(default)]
+    pub modules: Vec<ModuleStack>,
+}
+
+/// A number of the same module.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModuleStack {
+    pub module: ModuleId,
+    pub count: u32,
+}
+
 /// Economy tuning. Rates and sizes live on goods and station archetypes; this
 /// holds the rules that apply to every market. See `docs/ECONOMY.md`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1130,6 +1201,20 @@ pub struct EconomyDef {
     pub starving_ratio: f32,
     /// A station whose population fraction falls below this is abandoned.
     pub abandon_below: f32,
+    /// Share of the ingredient cost a shipyard adds to an item's price.
+    #[serde(default = "default_build_fee")]
+    pub build_fee: f32,
+    /// Multiplier on the spread at stations owned by a friendly faction.
+    #[serde(default = "default_friendly_spread")]
+    pub friendly_spread: f32,
+}
+
+fn default_build_fee() -> f32 {
+    0.25
+}
+
+fn default_friendly_spread() -> f32 {
+    0.7
 }
 
 pub const DEFAULT_FACTION_COLOR: [u8; 3] = [200, 200, 200];
@@ -1479,7 +1564,7 @@ fn default_ion_profile() -> DamageProfileDef {
 }
 
 /// A ship plus the modules fitted to it and where it starts.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ShipSpawn {
     pub ship: ShipId,

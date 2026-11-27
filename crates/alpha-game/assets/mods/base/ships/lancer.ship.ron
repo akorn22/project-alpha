@@ -6,6 +6,9 @@
     class: corvette,
     hull: 1350.0,
     mass: 72.0,
+    cargo: 12.0,
+    recipe: [Good(good: "base.good.components", qty: 120), Good(good: "base.good.metal", qty: 480), Family(family: "ship_parts", min_grade: 1, qty: 40), Family(family: "electronics", min_grade: 1, qty: 20)],
+    tier: 0,
     length: 92.0,
     width: 60.0,
     armor_regions: [

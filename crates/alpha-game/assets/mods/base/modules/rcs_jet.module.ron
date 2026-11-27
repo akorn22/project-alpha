@@ -7,5 +7,7 @@
     tags: ["thruster"],
     mass: 0.8,
     health: 25.0,
+    recipe: [Good(good: "base.good.components", qty: 3), Good(good: "base.good.metal", qty: 6), Family(family: "ship_parts", min_grade: 1, qty: 2)],
+    tier: 0,
     effect: (type: "thruster", thrust: 28.0),
 )

@@ -9,8 +9,9 @@
 //! the log points at a file a modder can open.
 
 use crate::defs::{
-    CombatDef, DefinitionKey, EconomyDef, FactionDef, GoodDef, ModuleDef, ModuleKind, ScenarioDef,
-    ShipDef, StationArchetypeDef, SystemGenDef, UtilityEffect, WeaponDef,
+    CampaignStartDef, CombatDef, DefinitionKey, EconomyDef, FactionDef, GoodDef, Ingredient,
+    ModuleDef, ModuleKind, ScenarioDef, ShipDef, StationArchetypeDef, SystemGenDef, UtilityEffect,
+    WeaponDef,
 };
 use crate::error::ContentError;
 use crate::registry::{ContentDb, Sourced};
@@ -158,12 +159,16 @@ pub(crate) fn validate(db: &ContentDb) -> Vec<ContentError> {
 
     for ship in db.ships() {
         check_ship(&mut problems, ship);
+        let key = DefinitionKey::Ship(ship.id.clone());
+        check_recipe(&mut problems, db, ship, &key, &ship.recipe, ship.tier);
     }
     for weapon in db.weapons() {
         check_weapon(&mut problems, weapon);
     }
     for module in db.modules() {
         check_module(&mut problems, db, module);
+        let key = DefinitionKey::Module(module.id.clone());
+        check_recipe(&mut problems, db, module, &key, &module.recipe, module.tier);
     }
     for faction in db.factions() {
         check_faction(&mut problems, faction);
@@ -179,6 +184,9 @@ pub(crate) fn validate(db: &ContentDb) -> Vec<ContentError> {
     }
     for system_gen in db.system_gens() {
         check_system_gen(&mut problems, system_gen);
+    }
+    for start in db.campaign_starts() {
+        check_campaign_start(&mut problems, db, start);
     }
     for economy in db.economies() {
         check_economy(&mut problems, db, economy);
@@ -751,6 +759,7 @@ fn check_module(problems: &mut Vec<ContentError>, db: &ContentDb, module: &Sourc
                     capacity.min(regen),
                     non_negative(capacity) && non_negative(regen),
                 ),
+                UtilityEffect::Cargo { capacity } => ("capacity", capacity, positive(capacity)),
             };
             if !ok {
                 problems.push(invalid(
@@ -794,6 +803,80 @@ fn check_good(problems: &mut Vec<ContentError>, good: &Sourced<GoodDef>) {
         problems.push(invalid(good, key.clone(), "grade must be 1 or more"));
     }
     if let Some(problem) = prefix_problem(good, key, good.id.as_str()) {
+        problems.push(problem);
+    }
+}
+
+/// Recipes name known goods and families, with positive quantities, and the
+/// tier is one the reputation bands know.
+fn check_recipe<T>(
+    problems: &mut Vec<ContentError>,
+    db: &ContentDb,
+    item: &Sourced<T>,
+    key: &DefinitionKey,
+    recipe: &[Ingredient],
+    tier: u8,
+) {
+    let mut bad = |message: String| problems.push(invalid(item, key.clone(), message));
+    if tier > 2 {
+        bad(format!("tier must be 0, 1 or 2, got {tier}"));
+    }
+    for ingredient in recipe {
+        if ingredient.qty() == 0 {
+            bad("a recipe ingredient has quantity 0".into());
+        }
+        match ingredient {
+            Ingredient::Good { good, .. } => {
+                if db.good(good).is_none() {
+                    bad(format!("recipe references unknown good `{good}`"));
+                }
+            }
+            Ingredient::Family {
+                family, min_grade, ..
+            } => {
+                let known = db
+                    .goods()
+                    .any(|good| good.family.as_deref() == Some(family) && good.grade >= *min_grade);
+                if !known {
+                    bad(format!(
+                        "recipe needs family `{family}` at grade {min_grade}, which no good provides"
+                    ));
+                }
+            }
+        }
+    }
+}
+
+fn check_campaign_start(
+    problems: &mut Vec<ContentError>,
+    db: &ContentDb,
+    start: &Sourced<CampaignStartDef>,
+) {
+    let key = DefinitionKey::CampaignStart(start.id.clone());
+    let mut bad = |message: String| problems.push(invalid(start, key.clone(), message));
+    if start.name.trim().is_empty() {
+        bad("name is empty".into());
+    }
+    if start.credits < 0 {
+        bad(format!("credits must be >= 0, got {}", start.credits));
+    }
+    if start.ships.is_empty() {
+        bad("a campaign needs at least one ship".into());
+    }
+    for (index, ship) in start.ships.iter().enumerate() {
+        if let Err(error) = db.build_ship(ship) {
+            bad(format!("ship #{} does not build: {error}", index + 1));
+        }
+    }
+    for stack in &start.modules {
+        if db.module(&stack.module).is_none() {
+            bad(format!("modules lists unknown module `{}`", stack.module));
+        }
+        if stack.count == 0 {
+            bad(format!("modules lists 0 of `{}`", stack.module));
+        }
+    }
+    if let Some(problem) = prefix_problem(start, key.clone(), start.id.as_str()) {
         problems.push(problem);
     }
 }

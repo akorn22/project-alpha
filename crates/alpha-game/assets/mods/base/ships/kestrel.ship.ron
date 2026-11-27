@@ -6,6 +6,9 @@
     class: interceptor,
     hull: 540.0,
     mass: 24.0,
+    cargo: 5.0,
+    recipe: [Good(good: "base.good.components", qty: 30), Good(good: "base.good.metal", qty: 120), Family(family: "ship_parts", min_grade: 1, qty: 10), Family(family: "electronics", min_grade: 1, qty: 5)],
+    tier: 0,
     length: 56.0,
     width: 40.0,
     armor_regions: [

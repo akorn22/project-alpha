@@ -169,6 +169,10 @@ define_id!(
     EconomyId
 );
 define_id!(
+    /// How a new campaign begins: credits, ships and spare modules.
+    CampaignStartId
+);
+define_id!(
     /// A mod package identifier.
     ModId
 );

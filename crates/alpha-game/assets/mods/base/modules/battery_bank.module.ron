@@ -7,5 +7,7 @@
     tags: ["battery"],
     mass: 1.5,
     health: 30.0,
+    recipe: [Good(good: "base.good.components", qty: 4), Good(good: "base.good.metal", qty: 6), Family(family: "electronics", min_grade: 1, qty: 1)],
+    tier: 0,
     effect: ( type: "battery", capacity: 120.0 ),
 )

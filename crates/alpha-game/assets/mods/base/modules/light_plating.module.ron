@@ -7,6 +7,8 @@
     tags: ["plating"],
     mass: 2.5,
     health: 80.0,
+    recipe: [Good(good: "base.good.metal", qty: 14), Family(family: "ship_parts", min_grade: 1, qty: 3)],
+    tier: 0,
     effect: (
     type: "armor",
     armor_bonus: 3.0,

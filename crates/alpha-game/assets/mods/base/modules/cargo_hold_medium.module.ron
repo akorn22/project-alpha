@@ -1,0 +1,15 @@
+(
+    kind: "module",
+    id: "base.module.cargo_hold_medium",
+    name: "Cargo Hold (Medium)",
+    short_name: "Hold M",
+    description: "Pressurised cargo space: +60 volume.",
+    size: medium,
+    tags: ["cargo"],
+    mass: 10.0,
+    health: 40.0,
+    grid_dependence: 0.0,
+    recipe: [Good(good: "base.good.components", qty: 6), Good(good: "base.good.metal", qty: 24)],
+    tier: 0,
+    effect: (type: "utility", effect: (type: "cargo", capacity: 60.0)),
+)

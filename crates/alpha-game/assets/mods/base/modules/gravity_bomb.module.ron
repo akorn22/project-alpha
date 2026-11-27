@@ -8,5 +8,7 @@
     tags: ["bomb", "explosive"],
     mass: 5.0,
     health: 50.0,
+    recipe: [Good(good: "base.good.components", qty: 12), Good(good: "base.good.metal", qty: 18), Family(family: "electronics", min_grade: 2, qty: 6)],
+    tier: 2,
     effect: (type: "weapon", weapon: "base.weapon.gravity_bomb"),
 )

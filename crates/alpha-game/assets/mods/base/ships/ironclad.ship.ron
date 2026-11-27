@@ -6,6 +6,9 @@
     class: battleship,
     hull: 8500.0,
     mass: 600.0,
+    cargo: 60.0,
+    recipe: [Good(good: "base.good.components", qty: 1800), Good(good: "base.good.metal", qty: 7200), Family(family: "ship_parts", min_grade: 2, qty: 600), Family(family: "electronics", min_grade: 2, qty: 300)],
+    tier: 2,
     length: 260.0,
     width: 140.0,
     armor_regions: [

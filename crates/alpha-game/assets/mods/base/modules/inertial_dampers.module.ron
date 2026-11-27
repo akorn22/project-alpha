@@ -9,5 +9,7 @@
     mass: 3.5,
     health: 35.0,
     grid_dependence: 0.4,
+    recipe: [Good(good: "base.good.components", qty: 4), Good(good: "base.good.metal", qty: 4), Family(family: "electronics", min_grade: 1, qty: 2)],
+    tier: 0,
     effect: (type: "utility", effect: (type: "inertial_dampers", angular_drag_add: 0.4)),
 )

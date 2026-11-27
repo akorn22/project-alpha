@@ -10,13 +10,13 @@
 //! definition came from so those warnings can name the file.
 
 use crate::defs::{
-    ArmorRegionDef, CombatDef, Definition, DefinitionKey, EconomyDef, FactionDef, GoodDef,
-    GroupSettingDef, HandlingDef, ModManifest, ModuleDef, ModuleKind, MountDef, MountFitting,
-    MountKind, MountSize, ScenarioDef, ShipClass, ShipDef, ShipSpawn, StationArchetypeDef,
-    SystemGenDef, UtilityEffect, WeaponClass, WeaponDef,
+    ArmorRegionDef, CampaignStartDef, CombatDef, Definition, DefinitionKey, EconomyDef, FactionDef,
+    GoodDef, GroupSettingDef, HandlingDef, ModManifest, ModuleDef, ModuleKind, MountDef,
+    MountFitting, MountKind, MountSize, ScenarioDef, ShipClass, ShipDef, ShipSpawn,
+    StationArchetypeDef, SystemGenDef, UtilityEffect, WeaponClass, WeaponDef,
 };
 use crate::id::{
-    CombatId, EconomyId, FactionId, GoodId, ModId, ModuleId, ScenarioId, ShipId,
+    CampaignStartId, CombatId, EconomyId, FactionId, GoodId, ModId, ModuleId, ScenarioId, ShipId,
     StationArchetypeId, SystemGenId, WeaponId,
 };
 use std::collections::BTreeMap;
@@ -65,6 +65,7 @@ pub struct ContentDb {
     station_archetypes: BTreeMap<StationArchetypeId, Sourced<StationArchetypeDef>>,
     system_gens: BTreeMap<SystemGenId, Sourced<SystemGenDef>>,
     economies: BTreeMap<EconomyId, Sourced<EconomyDef>>,
+    campaign_starts: BTreeMap<CampaignStartId, Sourced<CampaignStartDef>>,
     mods: Vec<ModInfo>,
 }
 
@@ -167,6 +168,16 @@ impl ContentDb {
         self.economies.values().next()
     }
 
+    /// How a new campaign begins. The lowest ID wins.
+    #[must_use]
+    pub fn campaign_start(&self) -> Option<&Sourced<CampaignStartDef>> {
+        self.campaign_starts.values().next()
+    }
+
+    pub fn campaign_starts(&self) -> impl Iterator<Item = &Sourced<CampaignStartDef>> {
+        self.campaign_starts.values()
+    }
+
     pub fn economies(&self) -> impl Iterator<Item = &Sourced<EconomyDef>> {
         self.economies.values()
     }
@@ -207,6 +218,7 @@ impl ContentDb {
             class: ship.class,
             hull: ship.hull,
             mass: ship.mass,
+            cargo: ship.cargo,
             length: ship.length,
             width,
             armor_regions: ship.armor_regions.clone(),
@@ -384,6 +396,11 @@ impl ContentDb {
                 build.shield_boost += capacity;
                 build.shield_boost_regen += regen;
             }
+            ModuleKind::Utility {
+                effect: UtilityEffect::Cargo { capacity },
+            } => {
+                build.cargo += capacity;
+            }
             ModuleKind::Thruster { .. } | ModuleKind::Utility { .. } => {}
         }
 
@@ -444,6 +461,7 @@ impl ContentDb {
             Definition::StationArchetype(def) => store!(self.station_archetypes, def),
             Definition::SystemGen(def) => store!(self.system_gens, def),
             Definition::Economy(def) => store!(self.economies, def),
+            Definition::CampaignStart(def) => store!(self.campaign_starts, def),
         }
     }
 }
@@ -469,6 +487,8 @@ pub struct ShipBuild {
     pub inertia: f32,
     pub handling: HandlingDef,
     pub fitted: Vec<FittedModule>,
+    /// Cargo volume: the hull's own plus every fitted hold.
+    pub cargo: f32,
     pub shield: f32,
     pub shield_regen: f32,
     pub shield_upkeep: f32,
