@@ -161,6 +161,10 @@ define_id!(
     StationArchetypeId
 );
 define_id!(
+    /// The parameters system generation draws from.
+    SystemGenId
+);
+define_id!(
     /// A mod package identifier.
     ModId
 );

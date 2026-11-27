@@ -12,11 +12,12 @@
 use crate::defs::{
     ArmorRegionDef, CombatDef, Definition, DefinitionKey, FactionDef, GoodDef, GroupSettingDef,
     HandlingDef, ModManifest, ModuleDef, ModuleKind, MountDef, MountFitting, MountKind, MountSize,
-    ScenarioDef, ShipClass, ShipDef, ShipSpawn, StationArchetypeDef, UtilityEffect, WeaponClass,
-    WeaponDef,
+    ScenarioDef, ShipClass, ShipDef, ShipSpawn, StationArchetypeDef, SystemGenDef, UtilityEffect,
+    WeaponClass, WeaponDef,
 };
 use crate::id::{
-    CombatId, FactionId, GoodId, ModId, ModuleId, ScenarioId, ShipId, StationArchetypeId, WeaponId,
+    CombatId, FactionId, GoodId, ModId, ModuleId, ScenarioId, ShipId, StationArchetypeId,
+    SystemGenId, WeaponId,
 };
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -62,6 +63,7 @@ pub struct ContentDb {
     combats: BTreeMap<CombatId, Sourced<CombatDef>>,
     goods: BTreeMap<GoodId, Sourced<GoodDef>>,
     station_archetypes: BTreeMap<StationArchetypeId, Sourced<StationArchetypeDef>>,
+    system_gens: BTreeMap<SystemGenId, Sourced<SystemGenDef>>,
     mods: Vec<ModInfo>,
 }
 
@@ -148,6 +150,17 @@ impl ContentDb {
 
     pub fn goods(&self) -> impl Iterator<Item = &Sourced<GoodDef>> {
         self.goods.values()
+    }
+
+    /// The system generation parameters. The lowest ID wins, so a mod
+    /// overrides by reusing the base ID.
+    #[must_use]
+    pub fn system_gen(&self) -> Option<&Sourced<SystemGenDef>> {
+        self.system_gens.values().next()
+    }
+
+    pub fn system_gens(&self) -> impl Iterator<Item = &Sourced<SystemGenDef>> {
+        self.system_gens.values()
     }
 
     pub fn station_archetypes(&self) -> impl Iterator<Item = &Sourced<StationArchetypeDef>> {
@@ -417,6 +430,7 @@ impl ContentDb {
             Definition::Combat(def) => store!(self.combats, def),
             Definition::Good(def) => store!(self.goods, def),
             Definition::StationArchetype(def) => store!(self.station_archetypes, def),
+            Definition::SystemGen(def) => store!(self.system_gens, def),
         }
     }
 }

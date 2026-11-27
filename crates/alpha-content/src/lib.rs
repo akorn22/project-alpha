@@ -45,7 +45,7 @@ pub mod prelude {
     pub use crate::error::ContentError;
     pub use crate::id::{
         CombatId, FactionId, GoodId, IdError, ModId, ModuleId, ScenarioId, ShipId,
-        StationArchetypeId, WeaponId, validate_id,
+        StationArchetypeId, SystemGenId, WeaponId, validate_id,
     };
     pub use crate::mods::{LoadReport, load_mods};
     pub use crate::registry::{

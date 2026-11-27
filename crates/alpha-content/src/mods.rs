@@ -433,6 +433,32 @@ mod tests {
     }
 
     #[test]
+    fn system_gen_orbits_must_not_be_able_to_overlap() {
+        let root = scratch_dir("system-gen");
+        write_test_mod(&root, "test", "");
+        let def = |ratio: &str| {
+            format!(
+                r#"(kind: "system_gen", id: "test.system_gen.x", name: "X",
+                star_names: ["A"],
+                star_classes: [(id: "g", name: "G", weight: 1.0, color: [255, 255, 255], radius: 30.0, frost_line: 1000.0, habitable_zone: [400.0, 800.0])],
+                planet_count: [3, 5], belt_chance: 0.2, moon_chance: 0.5, max_moons: 2,
+                inner_orbit: 200.0, orbit_ratio: {ratio}, max_eccentricity: 0.12,
+                inner_period_days: 20.0, satellite_period_days: 0.5, moon_zone_fraction: 0.12,
+                rocky_radius: [5.0, 9.0], giant_radius: [14.0, 22.0], station_count: [4, 6],
+                edge_factor: [2.0, 3.0], darkening_fraction: 0.5)"#
+            )
+        };
+        write(&root.join("test/systems/x.ron"), &def("[1.45, 1.9]"));
+        let report = load_mods(&root);
+        assert!(report.errors.is_empty(), "{:#?}", report.errors);
+        assert!(report.db.system_gen().is_some());
+
+        write(&root.join("test/systems/x.ron"), &def("[1.2, 1.9]"));
+        let report = load_mods(&root);
+        assert_eq!(report.errors.len(), 1, "{:#?}", report.errors);
+    }
+
+    #[test]
     fn loads_a_valid_mod() {
         let root = scratch_dir("valid");
         write_test_mod(&root, "test", "");

@@ -1,6 +1,6 @@
 # Campaign plan
 
-Status: **accepted in DECISIONS 0034; C0 done, C1 next.**
+Status: **accepted in DECISIONS 0034; C0 and C1 done, C2 next.**
 
 This plan covers the campaign layer, starting from the smallest playable point:
 **one generated star system** the player's fleet can fly around in, in real time
@@ -246,7 +246,7 @@ Each is testable alone and keeps scenarios working.
 | | Scope | Exit check |
 |---|---|---|
 | C0 (done) | DECISIONS 0034; empty `alpha-campaign` crate; content defs and validation for goods and station archetypes. Star, body and name tables arrive with C1 and fleet templates with C5, when their fields are known | `alpha-validate` loads good campaign content and rejects bad |
-| C1 | System model, orbits, generation (parts 1 and 2), `alpha-campaign` only | determinism, no-overlap, dead-end and 1000-seed tests pass; a debug bin prints a system |
+| C1 (done) | System model, orbits, generation (parts 1 and 2), `alpha-campaign` only; see "As built" | determinism, no-overlap, dead-end and 1000-seed tests pass; a debug bin prints a system |
 | C2 | `Campaign` state in `alpha-game`: render the system, clock with pause and speeds, fly the player marker | open a seed, watch bodies orbit, fly to a station and back, pause freezes everything, fly past the barrier and see the background darken with no wall |
 | C3 | `docs/ECONOMY.md`, then goods, markets, production and price ticks, docking and trade UI | long-run stability test passes; dock, buy, sell, watch prices move |
 | C4 | Items, inventory, `ItemSource` in the refit picker, shipyard, reputation bands | refit in a campaign shows only owned and local items; money moves correctly |
@@ -262,6 +262,31 @@ C1, the pure parts of C3, and C5 are `alpha-campaign` only and can be handed off
 as mechanical tasks once their interfaces are fixed (see the agent-delegation
 notes). C2, C4 and C6 touch Bevy state and the refit code, so those stay
 hands-on.
+
+## As built (C0, C1)
+
+Where the code differs from the parts above:
+
+* One `Well` (a star), not a list; binaries are later.
+* `BodyKind` is `Rocky`, `Giant` or `Belt`; a moon is a body with a `parent`.
+  A belt is one body on a circular orbit plus an `inner`/`outer` radius.
+* Stations anchor to a host body (orbiting it). Lagrange and free-floating
+  anchors are not built.
+* Faction ownership of stations is not assigned yet; it arrives with the economy
+  and NPC fleets.
+* The system stores `edge_radius` and `darkening_span`. The debris band of the
+  shell is drawn by the renderer from the system seed, not stored.
+* Generation parameters are one `system_gen` content definition (lowest id wins,
+  like `combat`), with star classes and name table inside it. Orbit spacing is
+  validated so slots and belts can never overlap.
+* Station placement: a shipyard first, a random fill that only uses archetypes
+  whose `site_tags` fit the host, then a supply-closure pass that adds a producer
+  for every consumed good. If no body fits a needed archetype, its tags are
+  granted to a random planet (marked as a shortcut in the code).
+* The fill is not balanced yet: untagged archetypes fit any body and so
+  dominate (several refineries per system). Fix with the economy pass (C3).
+* `cargo run -p alpha-campaign --bin alpha-system -- <mods dir> [seed]` prints
+  a system.
 
 ## Risks
 

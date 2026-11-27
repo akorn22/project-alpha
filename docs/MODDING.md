@@ -39,6 +39,7 @@ assets/mods/
 │   ├── factions/*.ron
 │   ├── goods/*.ron          campaign: tradable goods
 │   ├── stations/*.ron       campaign: station archetypes
+│   ├── systems/*.ron        campaign: system generation parameters
 │   └── scenarios/*.ron
 └── example/                 another package, depends on base
 ```

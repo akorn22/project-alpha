@@ -10,7 +10,7 @@
 
 use crate::defs::{
     CombatDef, DefinitionKey, FactionDef, GoodDef, ModuleDef, ModuleKind, ScenarioDef, ShipDef,
-    StationArchetypeDef, UtilityEffect, WeaponDef,
+    StationArchetypeDef, SystemGenDef, UtilityEffect, WeaponDef,
 };
 use crate::error::ContentError;
 use crate::registry::{ContentDb, Sourced};
@@ -176,6 +176,9 @@ pub(crate) fn validate(db: &ContentDb) -> Vec<ContentError> {
     }
     for good in db.goods() {
         check_good(&mut problems, good);
+    }
+    for system_gen in db.system_gens() {
+        check_system_gen(&mut problems, system_gen);
     }
     for archetype in db.station_archetypes() {
         check_station_archetype(&mut problems, db, archetype);
@@ -785,6 +788,93 @@ fn check_good(problems: &mut Vec<ContentError>, good: &Sourced<GoodDef>) {
         }
     }
     if let Some(problem) = prefix_problem(good, key, good.id.as_str()) {
+        problems.push(problem);
+    }
+}
+
+fn check_system_gen(problems: &mut Vec<ContentError>, gen_def: &Sourced<SystemGenDef>) {
+    let key = DefinitionKey::SystemGen(gen_def.id.clone());
+    let mut bad = |message: String| problems.push(invalid(gen_def, key.clone(), message));
+    if gen_def.name.trim().is_empty() {
+        bad("name is empty".into());
+    }
+    if gen_def.star_names.is_empty() {
+        bad("star_names is empty".into());
+    }
+    if gen_def.star_classes.is_empty() {
+        bad("star_classes is empty".into());
+    }
+    for class in &gen_def.star_classes {
+        let [low, high] = class.habitable_zone;
+        if !positive(class.weight) || !positive(class.radius) || !positive(class.frost_line) {
+            bad(format!(
+                "star class `{}`: weight, radius and frost_line must be > 0",
+                class.id
+            ));
+        }
+        if !(non_negative(low) && high >= low && high.is_finite()) {
+            bad(format!(
+                "star class `{}`: habitable_zone is not ordered",
+                class.id
+            ));
+        }
+    }
+    for (field, [low, high]) in [
+        ("planet_count", gen_def.planet_count),
+        ("station_count", gen_def.station_count),
+    ] {
+        if low == 0 || high < low {
+            bad(format!(
+                "{field} must be an ordered range starting at 1 or more"
+            ));
+        }
+    }
+    for (field, [low, high]) in [
+        ("rocky_radius", gen_def.rocky_radius),
+        ("giant_radius", gen_def.giant_radius),
+    ] {
+        if !(positive(low) && high >= low && high.is_finite()) {
+            bad(format!("{field} must be an ordered range above 0"));
+        }
+    }
+    for (field, value) in [
+        ("belt_chance", gen_def.belt_chance),
+        ("moon_chance", gen_def.moon_chance),
+    ] {
+        if !(0.0..=1.0).contains(&value) {
+            bad(format!("{field} must be in 0..=1, got {value}"));
+        }
+    }
+    let ecc = gen_def.max_eccentricity;
+    if !(0.0..0.5).contains(&ecc) {
+        bad(format!("max_eccentricity must be in 0..0.5, got {ecc}"));
+    }
+    // Neighbouring orbits must never cross, even at their extremes.
+    let [ratio_low, ratio_high] = gen_def.orbit_ratio;
+    if !(ratio_low > (1.0 + ecc) / (1.0 - ecc) * 1.1 && ratio_high >= ratio_low) {
+        bad(format!(
+            "orbit_ratio must be ordered and at least 1.1 x (1 + e) / (1 - e) = {:.2} so orbits and belts never overlap",
+            (1.0 + ecc) / (1.0 - ecc) * 1.1
+        ));
+    }
+    let [edge_low, edge_high] = gen_def.edge_factor;
+    if !(edge_low > 1.0 && edge_high >= edge_low && edge_high.is_finite()) {
+        bad("edge_factor must be an ordered range above 1".into());
+    }
+    if !(0.0..0.3).contains(&gen_def.moon_zone_fraction) {
+        bad("moon_zone_fraction must be in 0..0.3".into());
+    }
+    for (field, value) in [
+        ("inner_orbit", gen_def.inner_orbit),
+        ("inner_period_days", gen_def.inner_period_days),
+        ("satellite_period_days", gen_def.satellite_period_days),
+        ("darkening_fraction", gen_def.darkening_fraction),
+    ] {
+        if !positive(value) {
+            bad(format!("{field} must be > 0, got {value}"));
+        }
+    }
+    if let Some(problem) = prefix_problem(gen_def, key.clone(), gen_def.id.as_str()) {
         problems.push(problem);
     }
 }

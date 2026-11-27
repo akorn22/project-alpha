@@ -17,7 +17,8 @@
 //! bump [`crate::CONTENT_API_VERSION`] only for breaking changes.
 
 use crate::id::{
-    CombatId, FactionId, GoodId, ModuleId, ScenarioId, ShipId, StationArchetypeId, WeaponId,
+    CombatId, FactionId, GoodId, ModuleId, ScenarioId, ShipId, StationArchetypeId, SystemGenId,
+    WeaponId,
 };
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
@@ -62,6 +63,7 @@ pub enum Definition {
     Combat(CombatDef),
     Good(GoodDef),
     StationArchetype(StationArchetypeDef),
+    SystemGen(SystemGenDef),
 }
 
 impl Definition {
@@ -77,6 +79,7 @@ impl Definition {
             Definition::Combat(def) => DefinitionKey::Combat(def.id.clone()),
             Definition::Good(def) => DefinitionKey::Good(def.id.clone()),
             Definition::StationArchetype(def) => DefinitionKey::StationArchetype(def.id.clone()),
+            Definition::SystemGen(def) => DefinitionKey::SystemGen(def.id.clone()),
         }
     }
 
@@ -91,6 +94,7 @@ impl Definition {
             Definition::Combat(_) => "combat",
             Definition::Good(_) => "good",
             Definition::StationArchetype(_) => "station_archetype",
+            Definition::SystemGen(_) => "system_gen",
         }
     }
 }
@@ -105,6 +109,7 @@ pub enum DefinitionKey {
     Combat(CombatId),
     Good(GoodId),
     StationArchetype(StationArchetypeId),
+    SystemGen(SystemGenId),
 }
 
 impl std::fmt::Display for DefinitionKey {
@@ -118,6 +123,7 @@ impl std::fmt::Display for DefinitionKey {
             DefinitionKey::Combat(id) => write!(f, "combat `{id}`"),
             DefinitionKey::Good(id) => write!(f, "good `{id}`"),
             DefinitionKey::StationArchetype(id) => write!(f, "station archetype `{id}`"),
+            DefinitionKey::SystemGen(id) => write!(f, "system generation `{id}`"),
         }
     }
 }
@@ -997,6 +1003,65 @@ pub struct GoodFlow {
     pub good: GoodId,
     /// Units per game day.
     pub rate: f32,
+}
+
+/// Parameters for generating a star system. Distances are in system units
+/// (compressed, not realistic); times are in game days. Orbits are laid out
+/// outward from `inner_orbit`, each at `orbit_ratio` times the previous one.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SystemGenDef {
+    pub id: SystemGenId,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// Names the star (and so its planets and stations) is drawn from.
+    pub star_names: Vec<String>,
+    pub star_classes: Vec<StarClassDef>,
+    /// Inclusive range of orbit slots (planets and belts).
+    pub planet_count: [u32; 2],
+    /// Chance that an orbit slot is an asteroid belt instead of a planet.
+    pub belt_chance: f32,
+    /// Chance that a planet has moons, and the most it can have.
+    pub moon_chance: f32,
+    pub max_moons: u32,
+    /// Radius of the innermost orbit slot.
+    pub inner_orbit: f32,
+    /// Range of the radius ratio between neighbouring orbit slots.
+    pub orbit_ratio: [f32; 2],
+    /// Planet orbits get an eccentricity in `[0, max_eccentricity]`.
+    pub max_eccentricity: f32,
+    /// Period of an orbit at `inner_orbit`; others follow Kepler's third law.
+    pub inner_period_days: f32,
+    /// Period of a satellite orbiting at one body radius.
+    pub satellite_period_days: f32,
+    /// Moons stay within this fraction of their planet's orbit radius.
+    pub moon_zone_fraction: f32,
+    pub rocky_radius: [f32; 2],
+    pub giant_radius: [f32; 2],
+    /// Inclusive range of stations placed before missing supplies are added.
+    pub station_count: [u32; 2],
+    /// The outer shell sits at this multiple of the farthest reach.
+    pub edge_factor: [f32; 2],
+    /// Beyond the shell the background fades to black over this fraction of the
+    /// shell radius.
+    pub darkening_fraction: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StarClassDef {
+    pub id: String,
+    pub name: String,
+    pub weight: f32,
+    /// RGB of the star.
+    pub color: [u8; 3],
+    /// Drawn radius.
+    pub radius: f32,
+    /// Orbits beyond this radius tend to be gas giants.
+    pub frost_line: f32,
+    /// Orbit radii where rocky planets can be habitable.
+    pub habitable_zone: [f32; 2],
 }
 
 pub const DEFAULT_FACTION_COLOR: [u8; 3] = [200, 200, 200];
