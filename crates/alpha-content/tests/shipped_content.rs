@@ -554,3 +554,27 @@ fn cargo_holds_add_to_the_hulls_own_cargo() {
         loaded - bare
     );
 }
+
+#[test]
+fn every_fleet_role_has_a_template() {
+    use alpha_content::defs::FleetRole;
+    let report = load_mods(&mods_root());
+    let db = &report.db;
+    for role in [FleetRole::Trader, FleetRole::Patrol, FleetRole::Pirate] {
+        assert!(
+            db.fleet_templates().any(|template| template.role == role),
+            "no template for {role:?}"
+        );
+    }
+    // Pirates belong to a hostile faction, so the player is not welcome with them.
+    for template in db.fleet_templates().filter(|t| t.role == FleetRole::Pirate) {
+        let faction = template.ships[0]
+            .faction
+            .as_ref()
+            .expect("pirates name a faction");
+        assert_eq!(
+            db.faction(faction).unwrap().relation,
+            alpha_content::defs::Relation::Hostile
+        );
+    }
+}

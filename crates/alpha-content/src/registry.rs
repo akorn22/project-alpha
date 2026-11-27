@@ -11,13 +11,13 @@
 
 use crate::defs::{
     ArmorRegionDef, CampaignStartDef, CombatDef, Definition, DefinitionKey, EconomyDef, FactionDef,
-    GoodDef, GroupSettingDef, HandlingDef, ModManifest, ModuleDef, ModuleKind, MountDef,
-    MountFitting, MountKind, MountSize, ScenarioDef, ShipClass, ShipDef, ShipSpawn,
+    FleetTemplateDef, GoodDef, GroupSettingDef, HandlingDef, ModManifest, ModuleDef, ModuleKind,
+    MountDef, MountFitting, MountKind, MountSize, ScenarioDef, ShipClass, ShipDef, ShipSpawn,
     StationArchetypeDef, SystemGenDef, UtilityEffect, WeaponClass, WeaponDef,
 };
 use crate::id::{
-    CampaignStartId, CombatId, EconomyId, FactionId, GoodId, ModId, ModuleId, ScenarioId, ShipId,
-    StationArchetypeId, SystemGenId, WeaponId,
+    CampaignStartId, CombatId, EconomyId, FactionId, FleetTemplateId, GoodId, ModId, ModuleId,
+    ScenarioId, ShipId, StationArchetypeId, SystemGenId, WeaponId,
 };
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -66,6 +66,7 @@ pub struct ContentDb {
     system_gens: BTreeMap<SystemGenId, Sourced<SystemGenDef>>,
     economies: BTreeMap<EconomyId, Sourced<EconomyDef>>,
     campaign_starts: BTreeMap<CampaignStartId, Sourced<CampaignStartDef>>,
+    fleet_templates: BTreeMap<FleetTemplateId, Sourced<FleetTemplateDef>>,
     mods: Vec<ModInfo>,
 }
 
@@ -172,6 +173,10 @@ impl ContentDb {
     #[must_use]
     pub fn campaign_start(&self) -> Option<&Sourced<CampaignStartDef>> {
         self.campaign_starts.values().next()
+    }
+
+    pub fn fleet_templates(&self) -> impl Iterator<Item = &Sourced<FleetTemplateDef>> {
+        self.fleet_templates.values()
     }
 
     pub fn campaign_starts(&self) -> impl Iterator<Item = &Sourced<CampaignStartDef>> {
@@ -462,6 +467,7 @@ impl ContentDb {
             Definition::SystemGen(def) => store!(self.system_gens, def),
             Definition::Economy(def) => store!(self.economies, def),
             Definition::CampaignStart(def) => store!(self.campaign_starts, def),
+            Definition::FleetTemplate(def) => store!(self.fleet_templates, def),
         }
     }
 }

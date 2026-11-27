@@ -17,8 +17,8 @@
 //! bump [`crate::CONTENT_API_VERSION`] only for breaking changes.
 
 use crate::id::{
-    CampaignStartId, CombatId, EconomyId, FactionId, GoodId, ModuleId, ScenarioId, ShipId,
-    StationArchetypeId, SystemGenId, WeaponId,
+    CampaignStartId, CombatId, EconomyId, FactionId, FleetTemplateId, GoodId, ModuleId, ScenarioId,
+    ShipId, StationArchetypeId, SystemGenId, WeaponId,
 };
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
@@ -66,6 +66,7 @@ pub enum Definition {
     SystemGen(SystemGenDef),
     Economy(EconomyDef),
     CampaignStart(CampaignStartDef),
+    FleetTemplate(FleetTemplateDef),
 }
 
 impl Definition {
@@ -84,6 +85,7 @@ impl Definition {
             Definition::SystemGen(def) => DefinitionKey::SystemGen(def.id.clone()),
             Definition::Economy(def) => DefinitionKey::Economy(def.id.clone()),
             Definition::CampaignStart(def) => DefinitionKey::CampaignStart(def.id.clone()),
+            Definition::FleetTemplate(def) => DefinitionKey::FleetTemplate(def.id.clone()),
         }
     }
 
@@ -101,6 +103,7 @@ impl Definition {
             Definition::SystemGen(_) => "system_gen",
             Definition::Economy(_) => "economy",
             Definition::CampaignStart(_) => "campaign_start",
+            Definition::FleetTemplate(_) => "fleet_template",
         }
     }
 }
@@ -118,6 +121,7 @@ pub enum DefinitionKey {
     SystemGen(SystemGenId),
     Economy(EconomyId),
     CampaignStart(CampaignStartId),
+    FleetTemplate(FleetTemplateId),
 }
 
 impl std::fmt::Display for DefinitionKey {
@@ -134,6 +138,7 @@ impl std::fmt::Display for DefinitionKey {
             DefinitionKey::SystemGen(id) => write!(f, "system generation `{id}`"),
             DefinitionKey::Economy(id) => write!(f, "economy `{id}`"),
             DefinitionKey::CampaignStart(id) => write!(f, "campaign start `{id}`"),
+            DefinitionKey::FleetTemplate(id) => write!(f, "fleet template `{id}`"),
         }
     }
 }
@@ -1129,6 +1134,13 @@ pub struct SystemGenDef {
     /// Chance that a station belongs to a hostile faction.
     #[serde(default)]
     pub hostile_station_chance: f32,
+    /// Inclusive ranges of NPC fleets placed at the start of a campaign.
+    #[serde(default)]
+    pub traders: [u32; 2],
+    #[serde(default)]
+    pub patrols: [u32; 2],
+    #[serde(default)]
+    pub pirates: [u32; 2],
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1145,6 +1157,36 @@ pub struct StarClassDef {
     pub frost_line: f32,
     /// Orbit radii where rocky planets can be habitable.
     pub habitable_zone: [f32; 2],
+}
+
+/// What an NPC fleet does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FleetRole {
+    /// Buys goods where they are cheap and sells them where they are dear.
+    Trader,
+    /// Loops between its faction's stations.
+    Patrol,
+    /// Waits at an asteroid belt.
+    Pirate,
+}
+
+/// A kind of NPC fleet that system generation can place.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FleetTemplateDef {
+    pub id: FleetTemplateId,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    pub role: FleetRole,
+    /// The fleet's ships. Positions and AI orders are ignored.
+    pub ships: Vec<ShipSpawn>,
+    /// Cruise speed in system units per game day.
+    pub speed: f32,
+    /// Relative chance of being picked among the templates of its role.
+    #[serde(default = "default_weight")]
+    pub weight: f32,
 }
 
 /// How a new campaign begins.

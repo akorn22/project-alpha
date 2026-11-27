@@ -31,4 +31,7 @@
     darkening_fraction: 0.6,
     core_chance: 0.5,
     hostile_station_chance: 0.1,
+    traders: [4, 7],
+    patrols: [1, 2],
+    pirates: [1, 2],
 )

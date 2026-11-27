@@ -9,9 +9,9 @@
 //! the log points at a file a modder can open.
 
 use crate::defs::{
-    CampaignStartDef, CombatDef, DefinitionKey, EconomyDef, FactionDef, GoodDef, Ingredient,
-    ModuleDef, ModuleKind, ScenarioDef, ShipDef, StationArchetypeDef, SystemGenDef, UtilityEffect,
-    WeaponDef,
+    CampaignStartDef, CombatDef, DefinitionKey, EconomyDef, FactionDef, FleetRole,
+    FleetTemplateDef, GoodDef, Ingredient, ModuleDef, ModuleKind, ScenarioDef, ShipDef,
+    StationArchetypeDef, SystemGenDef, UtilityEffect, WeaponDef,
 };
 use crate::error::ContentError;
 use crate::registry::{ContentDb, Sourced};
@@ -184,6 +184,9 @@ pub(crate) fn validate(db: &ContentDb) -> Vec<ContentError> {
     }
     for system_gen in db.system_gens() {
         check_system_gen(&mut problems, system_gen);
+    }
+    for template in db.fleet_templates() {
+        check_fleet_template(&mut problems, db, template);
     }
     for start in db.campaign_starts() {
         check_campaign_start(&mut problems, db, start);
@@ -847,6 +850,37 @@ fn check_recipe<T>(
     }
 }
 
+fn check_fleet_template(
+    problems: &mut Vec<ContentError>,
+    db: &ContentDb,
+    template: &Sourced<FleetTemplateDef>,
+) {
+    let key = DefinitionKey::FleetTemplate(template.id.clone());
+    let mut bad = |message: String| problems.push(invalid(template, key.clone(), message));
+    if template.name.trim().is_empty() {
+        bad("name is empty".into());
+    }
+    if !positive(template.speed) || !positive(template.weight) {
+        bad("speed and weight must be > 0".into());
+    }
+    if template.ships.is_empty() {
+        bad("a fleet needs at least one ship".into());
+    }
+    let mut cargo = 0.0;
+    for (index, ship) in template.ships.iter().enumerate() {
+        match db.build_ship(ship) {
+            Ok(build) => cargo += build.cargo,
+            Err(error) => bad(format!("ship #{} does not build: {error}", index + 1)),
+        }
+    }
+    if template.role == FleetRole::Trader && cargo <= 0.0 {
+        bad("a trader needs cargo space".into());
+    }
+    if let Some(problem) = prefix_problem(template, key.clone(), template.id.as_str()) {
+        problems.push(problem);
+    }
+}
+
 fn check_campaign_start(
     problems: &mut Vec<ContentError>,
     db: &ContentDb,
@@ -950,6 +984,15 @@ fn check_system_gen(problems: &mut Vec<ContentError>, gen_def: &Sourced<SystemGe
                 "star class `{}`: habitable_zone is not ordered",
                 class.id
             ));
+        }
+    }
+    for (field, [low, high]) in [
+        ("traders", gen_def.traders),
+        ("patrols", gen_def.patrols),
+        ("pirates", gen_def.pirates),
+    ] {
+        if high < low {
+            bad(format!("{field} must be an ordered range"));
         }
     }
     for (field, [low, high]) in [

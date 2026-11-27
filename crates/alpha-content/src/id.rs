@@ -173,6 +173,10 @@ define_id!(
     CampaignStartId
 );
 define_id!(
+    /// A kind of NPC fleet: its ships, role and speed.
+    FleetTemplateId
+);
+define_id!(
     /// A mod package identifier.
     ModId
 );
