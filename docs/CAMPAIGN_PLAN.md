@@ -168,7 +168,8 @@ check.
 
 ### 4. Economy planning
 
-Gets its own design pass (`docs/ECONOMY.md`) before milestone C3. Open points:
+The design lives in `docs/ECONOMY.md` (draft, decisions pending). Summary of
+the open points it answers:
 
 * Production consumes inputs from the first version, with a short chain (raw,
   refined, component). Free production makes every route equally good.
@@ -188,8 +189,8 @@ Gets its own design pass (`docs/ECONOMY.md`) before milestone C3. Open points:
 * Traders pick the best profit between stations in this system and carry stock
   between markets; that couples the markets to each other. Patrols loop between
   faction stations. Pirates wait at a belt or Lagrange point.
-* Spawning is budgeted per faction (fleet points refilled from station output),
-  so a faction cannot grow without limit and losses cost something.
+* Fleets are built from goods at faction yards (see `docs/ECONOMY.md`), so a
+  faction cannot grow without limit and losses cost real stock.
 * Encounters: when the player and an NPC fleet come within contact range and
   relations allow it, build a combat scenario from both `ShipSpawn` sets and
   enter the combat state. Results (losses, loot, survivors) write back into the
@@ -248,7 +249,7 @@ Each is testable alone and keeps scenarios working.
 | C0 (done) | DECISIONS 0034; empty `alpha-campaign` crate; content defs and validation for goods and station archetypes. Star, body and name tables arrive with C1 and fleet templates with C5, when their fields are known | `alpha-validate` loads good campaign content and rejects bad |
 | C1 (done) | System model, orbits, generation (parts 1 and 2), `alpha-campaign` only; see "As built" | determinism, no-overlap, dead-end and 1000-seed tests pass; a debug bin prints a system |
 | C2 (done) | `Campaign` state in `alpha-game`: render the system, clock with pause and speeds, fly the player marker | open a seed, watch bodies orbit, fly to a station and back, pause freezes everything, fly past the barrier and see the background darken with no wall |
-| C3 | `docs/ECONOMY.md`, then goods, markets, production and price ticks, docking and trade UI | long-run stability test passes; dock, buy, sell, watch prices move |
+| C3 | Per `docs/ECONOMY.md`: station size, population and faction ownership, markets with dynamic prices, goods grades, production, docking and trade UI (no balancing yet) | soundness, conservation and determinism tests pass; dock, buy, sell, watch prices move; starve a station and its population falls |
 | C4 | Items, inventory, `ItemSource` in the refit picker, shipyard, reputation bands | refit in a campaign shows only owned and local items; money moves correctly |
 | C5 | NPC fleets: traders, patrols, miners, pirates, budgets | markets visibly couple; same seed and time give the same fleets |
 | C6 | Encounters into the combat state, results and loot written back | fight a pirate, lose a ship, return and see it gone |
@@ -284,7 +285,9 @@ Where the code differs from the parts above:
   for every consumed good. If no body fits a needed archetype, its tags are
   granted to a random planet (marked as a shortcut in the code).
 * The fill is not balanced yet: untagged archetypes fit any body and so
-  dominate (several refineries per system). Fix with the economy pass (C3).
+  dominate (several refineries per system). Left as is: specialised and
+  lopsided systems are intended, and balancing waits for the global model
+  (`docs/ECONOMY.md`).
 * `cargo run -p alpha-campaign --bin alpha-system -- <mods dir> [seed]` prints
   a system.
 
