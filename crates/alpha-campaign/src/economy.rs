@@ -5,7 +5,9 @@
 //! Prices are only a signal derived from stock; no money lives in the world.
 
 use crate::system::{StationId, System};
-use alpha_content::prelude::{ContentDb, EconomyDef, FactionId, GoodId, Relation};
+use alpha_content::prelude::{
+    ContentDb, EconomyDef, FactionId, GoodId, Ingredient, ModuleId, Relation, ShipId,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 const HOURS_PER_DAY: u64 = 24;
@@ -27,6 +29,10 @@ pub struct Rules {
     pub fed_ratio: f64,
     pub starving_ratio: f64,
     pub abandon_below: f64,
+    /// Share of the ingredient cost a shipyard adds to an item's price.
+    pub build_fee: f64,
+    /// Multiplier on the spread at stations owned by a friendly faction.
+    pub friendly_spread: f64,
 }
 
 impl Rules {
@@ -44,6 +50,8 @@ impl Rules {
             fed_ratio: f64::from(def.fed_ratio),
             starving_ratio: f64::from(def.starving_ratio),
             abandon_below: f64::from(def.abandon_below),
+            build_fee: f64::from(def.build_fee),
+            friendly_spread: f64::from(def.friendly_spread),
         }
     }
 
@@ -67,6 +75,44 @@ impl Rules {
 pub struct GoodInfo {
     pub base_value: f64,
     pub volume: f64,
+    pub family: Option<String>,
+    pub grade: u8,
+}
+
+/// Something a shipyard can build.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Item {
+    Module(ModuleId),
+    Hull(ShipId),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ItemInfo {
+    pub recipe: Vec<Ingredient>,
+    pub tier: u8,
+    /// Cargo volume a hull brings by itself (0 for modules).
+    pub cargo: f64,
+}
+
+/// What an item costs here and which goods building it uses up.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ItemQuote {
+    pub price: f64,
+    pub goods: Vec<(GoodId, u32)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ItemRefusal {
+    #[error("this is not sold anywhere")]
+    NotSold,
+    #[error("this station has no shipyard")]
+    NoShipyard,
+    #[error("the station is closed to you")]
+    Closed,
+    #[error("the station will not sell this to you yet")]
+    TierTooHigh,
+    #[error("the yard lacks {0}")]
+    Missing(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -91,6 +137,8 @@ pub struct StationState {
     /// Fraction of the station's capacity that is populated, `0..=1`.
     pub population: f64,
     pub abandoned: bool,
+    /// Builds and sells hulls and modules.
+    pub shipyard: bool,
     /// Efficiency of the last production tick, `0..=1`.
     pub efficiency: f64,
     produces: Vec<Flow>,
@@ -212,6 +260,36 @@ pub enum Refusal {
 pub enum EconomyError {
     #[error("the content set has no economy tuning")]
     NoEconomy,
+    #[error("the content set has no campaign start")]
+    NoStart,
+    #[error("the campaign start is invalid: {0}")]
+    BadStart(String),
+}
+
+/// Every hull and module a shipyard could build.
+fn catalogue(db: &ContentDb) -> BTreeMap<Item, ItemInfo> {
+    let mut items = BTreeMap::new();
+    for module in db.modules().filter(|module| !module.recipe.is_empty()) {
+        items.insert(
+            Item::Module(module.id.clone()),
+            ItemInfo {
+                recipe: module.recipe.clone(),
+                tier: module.tier,
+                cargo: 0.0,
+            },
+        );
+    }
+    for ship in db.ships().filter(|ship| !ship.recipe.is_empty()) {
+        items.insert(
+            Item::Hull(ship.id.clone()),
+            ItemInfo {
+                recipe: ship.recipe.clone(),
+                tier: ship.tier,
+                cargo: f64::from(ship.cargo),
+            },
+        );
+    }
+    items
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -220,6 +298,9 @@ pub struct Economy {
     pub goods: BTreeMap<GoodId, GoodInfo>,
     pub stations: Vec<StationState>,
     hostile: BTreeSet<FactionId>,
+    friendly: BTreeSet<FactionId>,
+    /// Every hull and module with a recipe.
+    pub items: BTreeMap<Item, ItemInfo>,
     /// Game hours simulated so far.
     pub hours: u64,
 }
@@ -244,6 +325,8 @@ impl Economy {
                     GoodInfo {
                         base_value: f64::from(good.base_value),
                         volume: f64::from(good.volume),
+                        family: good.family.clone(),
+                        grade: good.grade,
                     },
                 )
             })
@@ -300,6 +383,7 @@ impl Economy {
                     size: station.size,
                     population: 1.0,
                     abandoned: false,
+                    shipyard: archetype.shipyard,
                     efficiency: 1.0,
                     produces,
                     consumes,
@@ -312,11 +396,19 @@ impl Economy {
             .filter(|faction| faction.relation == Relation::Hostile)
             .map(|faction| faction.id.clone())
             .collect();
+        let friendly = db
+            .factions()
+            .filter(|faction| faction.relation == Relation::Friendly)
+            .map(|faction| faction.id.clone())
+            .collect();
+        let items = catalogue(db);
         Ok(Self {
             rules,
             goods,
             stations,
             hostile,
+            friendly,
+            items,
             hours: 0,
         })
     }
@@ -356,7 +448,14 @@ impl Economy {
         } else {
             1.0
         };
-        let half_spread = self.rules.spread / 2.0;
+        let friendly = self.friendly.contains(&station.owner);
+        let half_spread = self.rules.spread
+            * if friendly {
+                self.rules.friendly_spread
+            } else {
+                1.0
+            }
+            / 2.0;
         let side = if buying {
             1.0 + half_spread
         } else {
@@ -443,11 +542,84 @@ impl Economy {
             .sum())
     }
 
+    /// Highest item tier the station's owner lets the player buy.
+    fn max_tier(&self, owner: &FactionId) -> u8 {
+        if self.friendly.contains(owner) { 2 } else { 1 }
+    }
+
+    /// The cheapest good of `family` at `min_grade` or better that the yard has
+    /// at least `qty` of.
+    fn cheapest_of_family(
+        &self,
+        id: StationId,
+        family: &str,
+        min_grade: u8,
+        qty: u32,
+    ) -> Result<GoodId, ItemRefusal> {
+        self.goods
+            .iter()
+            .filter(|(_, info)| info.family.as_deref() == Some(family) && info.grade >= min_grade)
+            .filter_map(|(good, _)| Some((good, self.buy_cost(id, good, qty).ok()?)))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(good, _)| good.clone())
+            .ok_or_else(|| ItemRefusal::Missing(format!("{family} of grade {min_grade}")))
+    }
+
+    /// What `item` would cost at the station and which goods it would use up.
+    ///
+    /// The price is the cost of buying the ingredients here (so it moves with
+    /// stock) plus the build fee.
+    ///
+    /// # Errors
+    /// When the station cannot or will not sell it.
+    pub fn item_quote(&self, id: StationId, item: &Item) -> Result<ItemQuote, ItemRefusal> {
+        if !self.is_open(id) {
+            return Err(ItemRefusal::Closed);
+        }
+        let station = self.station(id);
+        if !station.shipyard {
+            return Err(ItemRefusal::NoShipyard);
+        }
+        let info = self.items.get(item).ok_or(ItemRefusal::NotSold)?;
+        if info.tier > self.max_tier(&station.owner) {
+            return Err(ItemRefusal::TierTooHigh);
+        }
+        let mut need: BTreeMap<GoodId, u32> = BTreeMap::new();
+        for ingredient in &info.recipe {
+            let good = match ingredient {
+                Ingredient::Good { good, .. } => good.clone(),
+                Ingredient::Family {
+                    family,
+                    min_grade,
+                    qty,
+                } => self.cheapest_of_family(id, family, *min_grade, *qty)?,
+            };
+            *need.entry(good).or_insert(0) += ingredient.qty();
+        }
+        let mut cost = 0.0;
+        for (good, qty) in &need {
+            cost += self
+                .buy_cost(id, good, *qty)
+                .map_err(|_| ItemRefusal::Missing(good.to_string()))?;
+        }
+        Ok(ItemQuote {
+            price: cost * (1.0 + self.rules.build_fee),
+            goods: need.into_iter().collect(),
+        })
+    }
+
     /// Take `units` out of the station's stock. The caller has checked
     /// [`Economy::buy_cost`] first.
     pub(crate) fn remove_stock(&mut self, id: StationId, good: &GoodId, units: u32) {
         if let Some(stock) = self.stations[usize::from(id.0)].stock.get_mut(good) {
             stock.amount = (stock.amount - f64::from(units)).max(0.0);
+        }
+    }
+
+    /// Use up the ingredients of a quoted item.
+    pub(crate) fn take_goods(&mut self, id: StationId, goods: &[(GoodId, u32)]) {
+        for (good, units) in goods {
+            self.remove_stock(id, good, *units);
         }
     }
 
@@ -648,6 +820,101 @@ mod tests {
         }
         let p = economy.station(StationId(0)).population;
         assert!(p > 0.6 && p <= 1.0, "population {p}");
+    }
+
+    /// A one-station economy whose station is a shipyard (the hub or core).
+    fn yard(db: &ContentDb) -> Economy {
+        let (system, mut economy) = economy(db, 4);
+        let index = economy
+            .stations
+            .iter()
+            .position(|station| station.shipyard)
+            .expect("seed 4 has a shipyard");
+        let _ = system;
+        let station = economy.stations[index].clone();
+        economy.stations = vec![station];
+        economy
+    }
+
+    fn module(name: &str) -> Item {
+        Item::Module(format!("base.module.{name}").parse().unwrap())
+    }
+
+    #[test]
+    fn item_prices_come_from_the_ingredients_plus_the_fee() {
+        let db = db();
+        let economy = yard(&db);
+        let quote = economy
+            .item_quote(StationId(0), &module("cargo_hold_small"))
+            .unwrap();
+        // Two components and eight metal.
+        let expected = (economy
+            .buy_cost(StationId(0), &id("components"), 2)
+            .unwrap()
+            + economy.buy_cost(StationId(0), &id("metal"), 8).unwrap())
+            * (1.0 + economy.rules.build_fee);
+        assert!((quote.price - expected).abs() < 1e-9);
+        assert_eq!(quote.goods, vec![(id("components"), 2), (id("metal"), 8)]);
+    }
+
+    #[test]
+    fn grades_gate_what_a_yard_can_build_and_standing_gates_tiers() {
+        let db = db();
+        let mut economy = yard(&db);
+        let spinal = module("spinal_mass_driver"); // tier 2, grade 2 parts
+        assert!(economy.item_quote(StationId(0), &spinal).is_ok());
+
+        // Without grade 2 goods in stock the yard cannot build it...
+        let mut poor = economy.clone();
+        for good in ["advanced_electronics", "pristine_ship_parts"] {
+            poor.stations[0].stock.get_mut(&id(good)).unwrap().amount = 0.0;
+        }
+        assert!(matches!(
+            poor.item_quote(StationId(0), &spinal),
+            Err(ItemRefusal::Missing(_))
+        ));
+        // ...but a grade 1 item is unaffected.
+        assert!(
+            poor.item_quote(StationId(0), &module("pulse_laser"))
+                .is_ok()
+        );
+
+        // A yard whose owner is not friendly will not sell tier 2.
+        let owner = economy.stations[0].owner.clone();
+        economy.friendly.remove(&owner);
+        assert_eq!(
+            economy.item_quote(StationId(0), &spinal),
+            Err(ItemRefusal::TierTooHigh)
+        );
+        assert!(economy.item_quote(StationId(0), &module("railgun")).is_ok());
+    }
+
+    #[test]
+    fn a_family_ingredient_takes_the_cheaper_grade_on_offer() {
+        let db = db();
+        let mut economy = yard(&db);
+        let item = module("pulse_laser"); // electronics of grade 1 or better
+        let quote = economy.item_quote(StationId(0), &item).unwrap();
+        assert!(
+            quote
+                .goods
+                .iter()
+                .any(|(good, _)| good == &id("electronics"))
+        );
+        // Make plain electronics scarce and advanced ones a glut: the yard
+        // should now take the advanced ones, which stand in for plain ones.
+        economy.stations[0]
+            .stock
+            .get_mut(&id("electronics"))
+            .unwrap()
+            .amount = 0.0;
+        let quote = economy.item_quote(StationId(0), &item).unwrap();
+        assert!(
+            quote
+                .goods
+                .iter()
+                .any(|(good, _)| good == &id("advanced_electronics"))
+        );
     }
 
     #[test]

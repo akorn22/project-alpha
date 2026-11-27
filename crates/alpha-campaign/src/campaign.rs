@@ -8,7 +8,7 @@
 use crate::dock::{DOCK_RADIUS, Dock, DockError, Player};
 use crate::economy::{Economy, EconomyError};
 use crate::system::{StationId, System};
-use alpha_content::prelude::ContentDb;
+use alpha_content::prelude::{ContentDb, ShipSpawn};
 use glam::DVec2;
 use std::f64::consts::TAU;
 
@@ -25,7 +25,7 @@ const SPIN_UP_DAYS: f64 = 0.25;
 /// A move order is complete inside this distance.
 const ARRIVE_RADIUS: f64 = 12.0;
 /// How far from a shipyard the fleet starts, in system units.
-const START_OFFSET: f64 = 10.0;
+const START_OFFSET: f64 = 2.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TimeSpeed {
@@ -102,6 +102,8 @@ pub struct Campaign {
     pub fleet: Fleet,
     pub economy: Economy,
     pub player: Player,
+    /// The player's ships, with their fitted modules.
+    pub ships: Vec<ShipSpawn>,
     /// Where the fleet is docked, if it is.
     docked: Option<StationId>,
     /// The speed to go back to when undocking.
@@ -125,6 +127,11 @@ impl Campaign {
                 system.station_position(id, 0.0)
             });
         let economy = Economy::new(db, &system)?;
+        let start = db.campaign_start().ok_or(EconomyError::NoStart)?;
+        let mut player = Player::new(start.credits, 0.0);
+        for stack in &start.modules {
+            *player.modules.entry(stack.module.clone()).or_insert(0) += stack.count;
+        }
         Ok(Self {
             fleet: Fleet {
                 position: anchor + DVec2::new(START_OFFSET, 0.0),
@@ -136,10 +143,32 @@ impl Campaign {
             day: 0.0,
             speed: TimeSpeed::Paused,
             economy,
-            player: Player::default(),
+            player,
+            ships: start.ships.clone(),
             docked: None,
             resume: TimeSpeed::Paused,
         })
+        .and_then(|mut campaign| {
+            campaign.refresh_capacity(db)?;
+            Ok(campaign)
+        })
+    }
+
+    /// Recompute the hold's capacity from the fleet's hulls and fitted holds.
+    /// Call it after any refit.
+    ///
+    /// # Errors
+    /// When a ship no longer builds.
+    pub fn refresh_capacity(&mut self, db: &ContentDb) -> Result<(), EconomyError> {
+        let mut capacity = 0.0;
+        for ship in &self.ships {
+            let build = db
+                .build_ship(ship)
+                .map_err(|error| EconomyError::BadStart(error.to_string()))?;
+            capacity += f64::from(build.cargo);
+        }
+        self.player.capacity = capacity;
+        Ok(())
     }
 
     pub fn order_move(&mut self, target: DVec2) {

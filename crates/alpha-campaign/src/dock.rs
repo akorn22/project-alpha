@@ -5,22 +5,22 @@
 
 use crate::campaign::Campaign;
 use crate::economy::Refusal;
+use crate::economy::{Item, ItemQuote, ItemRefusal};
 use crate::system::StationId;
-use alpha_content::prelude::GoodId;
+use alpha_content::prelude::{GoodId, ModuleId, ShipSpawn};
 use std::collections::BTreeMap;
 
 /// The fleet can dock at a station this close, in system units.
 pub const DOCK_RADIUS: f64 = 25.0;
-/// Placeholder start: hulls and cargo holds replace these in C4.
-pub const START_CREDITS: i64 = 2_000;
-pub const START_CAPACITY: f64 = 60.0;
 
 /// What the player owns. The only money in the simulation.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Player {
     pub credits: i64,
     pub cargo: BTreeMap<GoodId, u32>,
-    /// Cargo volume the fleet can carry.
+    /// Spare modules, not fitted to any ship.
+    pub modules: BTreeMap<ModuleId, u32>,
+    /// Cargo volume the fleet can carry, from its hulls and fitted holds.
     pub capacity: f64,
     /// Credits the player's trades have created (sales) and destroyed
     /// (purchases) so far: the faucet and drain the balance work will tune.
@@ -28,12 +28,14 @@ pub struct Player {
     pub spent: i64,
 }
 
-impl Default for Player {
-    fn default() -> Self {
+impl Player {
+    #[must_use]
+    pub fn new(credits: i64, capacity: f64) -> Self {
         Self {
-            credits: START_CREDITS,
+            credits,
             cargo: BTreeMap::new(),
-            capacity: START_CAPACITY,
+            modules: BTreeMap::new(),
+            capacity,
             earned: 0,
             spent: 0,
         }
@@ -60,6 +62,21 @@ pub enum TradeError {
     NoCargoSpace(u32),
     #[error("you are carrying only {0}")]
     NotCarrying(u32),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ItemError {
+    #[error(transparent)]
+    Refused(#[from] ItemRefusal),
+    #[error("you cannot afford {0} credits")]
+    CannotAfford(i64),
+}
+
+/// One thing the shipyard builds, with what it would cost the player now.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ItemRow {
+    pub item: Item,
+    pub quote: Result<ItemQuote, ItemRefusal>,
 }
 
 /// One line of a station's market, as the player sees it.
@@ -114,6 +131,71 @@ impl<'a> Dock<'a> {
                 })
             })
             .collect()
+    }
+
+    /// What the shipyard builds, cheapest first among those it can build. Empty
+    /// at a station without a shipyard.
+    #[must_use]
+    pub fn items(&self) -> Vec<ItemRow> {
+        let economy = &self.campaign.economy;
+        if !economy.station(self.station).shipyard {
+            return Vec::new();
+        }
+        let mut rows: Vec<ItemRow> = economy
+            .items
+            .keys()
+            .map(|item| ItemRow {
+                item: item.clone(),
+                quote: economy.item_quote(self.station, item),
+            })
+            .collect();
+        // Buildable first, by price; the rest keep their catalogue order.
+        rows.sort_by(|a, b| match (&a.quote, &b.quote) {
+            (Ok(x), Ok(y)) => x.price.total_cmp(&y.price),
+            (Ok(_), Err(_)) => std::cmp::Ordering::Less,
+            (Err(_), Ok(_)) => std::cmp::Ordering::Greater,
+            (Err(_), Err(_)) => std::cmp::Ordering::Equal,
+        });
+        rows
+    }
+
+    /// Buy an item from the shipyard, returning what it cost. A module goes
+    /// into the hold's spare modules; a hull joins the fleet, bare.
+    ///
+    /// # Errors
+    /// When the yard cannot or will not build it, or the player is short of
+    /// credits. Nothing changes then.
+    pub fn buy_item(&mut self, item: &Item) -> Result<i64, ItemError> {
+        let campaign = &mut *self.campaign;
+        let quote = campaign.economy.item_quote(self.station, item)?;
+        let cost = to_credits(quote.price);
+        if cost > campaign.player.credits {
+            return Err(ItemError::CannotAfford(cost));
+        }
+        campaign.economy.take_goods(self.station, &quote.goods);
+        campaign.player.credits -= cost;
+        campaign.player.spent += cost;
+        match item {
+            Item::Module(module) => {
+                *campaign.player.modules.entry(module.clone()).or_insert(0) += 1;
+            }
+            Item::Hull(ship) => {
+                let cargo = campaign.economy.items[item].cargo;
+                let faction = campaign.ships.first().and_then(|ship| ship.faction.clone());
+                campaign.ships.push(ShipSpawn {
+                    ship: ship.clone(),
+                    name: None,
+                    loadout: Vec::new(),
+                    position: glam::Vec2::ZERO,
+                    heading: 0.0,
+                    faction,
+                    ai: None,
+                    group_settings: Vec::new(),
+                });
+                campaign.player.capacity += cargo;
+            }
+        }
+        Ok(cost)
     }
 
     /// Cargo volume in use.
@@ -406,6 +488,113 @@ mod tests {
         );
         assert!(dock.buy(&good, most).is_ok(), "max_buy must be buyable");
         assert_eq!(dock.max_buy(&good), 0, "nothing more fits or is affordable");
+    }
+
+    #[test]
+    fn a_new_campaign_starts_from_the_content() {
+        let db = db();
+        let campaign = campaign(&db, 4);
+        let start = db.campaign_start().unwrap();
+        assert_eq!(campaign.player.credits, start.credits);
+        assert_eq!(campaign.ships, start.ships);
+        assert_eq!(campaign.player.modules["base.module.cargo_hold_small"], 2);
+        // The tender carries 40 by itself and four small holds add 80.
+        assert!((campaign.player.capacity - 120.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn buying_a_module_uses_up_the_yards_goods_and_raises_the_next_price() {
+        let db = db();
+        let mut campaign = campaign(&db, 4);
+        let mut dock = campaign.dock(StationId(0)).unwrap();
+        let hold: Item = Item::Module("base.module.cargo_hold_small".parse().unwrap());
+        let quote = dock
+            .campaign()
+            .economy
+            .item_quote(StationId(0), &hold)
+            .unwrap();
+        let stock_of = |dock: &Dock<'_>, good: &GoodId| {
+            dock.rows()
+                .into_iter()
+                .find(|row| &row.good == good)
+                .unwrap()
+                .stock
+        };
+        let before: Vec<f64> = quote
+            .goods
+            .iter()
+            .map(|(g, _)| stock_of(&dock, g))
+            .collect();
+        let credits = dock.campaign().player.credits;
+
+        let cost = dock.buy_item(&hold).unwrap();
+        #[allow(clippy::cast_possible_truncation)]
+        let expected = quote.price.round() as i64;
+        assert_eq!(cost, expected);
+        assert_eq!(dock.campaign().player.credits, credits - cost);
+        assert_eq!(
+            dock.campaign().player.modules["base.module.cargo_hold_small"],
+            3
+        );
+        for ((good, units), was) in quote.goods.iter().zip(before) {
+            assert!((stock_of(&dock, good) - (was - f64::from(*units))).abs() < 1e-6);
+        }
+        let again = dock
+            .campaign()
+            .economy
+            .item_quote(StationId(0), &hold)
+            .unwrap();
+        assert!(again.price > quote.price, "ingredients are scarcer now");
+    }
+
+    #[test]
+    fn buying_a_hull_adds_a_bare_ship_and_its_cargo() {
+        let db = db();
+        let mut campaign = campaign(&db, 4);
+        campaign.player.credits = 10_000_000;
+        let mut dock = campaign.dock(StationId(0)).unwrap();
+        let hull = Item::Hull("base.ship.hornet".parse().unwrap());
+        let ships = dock.campaign().ships.len();
+        let capacity = dock.campaign().player.capacity;
+        dock.buy_item(&hull).unwrap();
+        let after = dock.campaign();
+        assert_eq!(after.ships.len(), ships + 1);
+        assert_eq!(after.ships.last().unwrap().loadout, Vec::new());
+        assert!(
+            (after.player.capacity - capacity - 4.0).abs() < 1e-3,
+            "a hornet carries 4"
+        );
+    }
+
+    #[test]
+    fn items_cannot_be_bought_without_money_or_a_yard() {
+        let db = db();
+        let mut campaign = campaign(&db, 4);
+        campaign.player.credits = 5;
+        let mut dock = campaign.dock(StationId(0)).unwrap();
+        let hold = Item::Module("base.module.cargo_hold_small".parse().unwrap());
+        let snapshot = dock.campaign().clone();
+        assert!(matches!(
+            dock.buy_item(&hold),
+            Err(ItemError::CannotAfford(_))
+        ));
+        assert_eq!(*dock.campaign(), snapshot);
+        assert_ne!(dock.items().len(), 0);
+        dock.undock();
+
+        // A station without a yard sells nothing.
+        let mut campaign = self::campaign(&db, 4);
+        let plain = (0..campaign.system.stations.len())
+            .map(|index| StationId(u16::try_from(index).unwrap()))
+            .find(|id| !campaign.economy.station(*id).shipyard && campaign.economy.is_open(*id))
+            .expect("a system has a station without a yard");
+        campaign.fleet.position = campaign.system.station_position(plain, 0.0);
+        let mut dock = campaign.dock(plain).unwrap();
+        assert_eq!(dock.items().len(), 0);
+        assert_eq!(
+            dock.buy_item(&hold),
+            Err(ItemError::Refused(ItemRefusal::NoShipyard))
+        );
     }
 
     #[test]

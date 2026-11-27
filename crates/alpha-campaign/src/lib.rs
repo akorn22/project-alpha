@@ -12,8 +12,8 @@ pub mod orbit;
 pub mod system;
 
 pub use campaign::{CRUISE_SPEED, Campaign, Fleet, TimeSpeed};
-pub use dock::{DOCK_RADIUS, Dock, DockError, MarketRow, Player, TradeError};
-pub use economy::{Economy, EconomyError, Refusal};
+pub use dock::{DOCK_RADIUS, Dock, DockError, ItemError, ItemRow, MarketRow, Player, TradeError};
+pub use economy::{Economy, EconomyError, Item, ItemQuote, ItemRefusal, Refusal};
 pub use generate::{GenError, generate};
 pub use orbit::Orbit;
 pub use system::{Body, BodyId, BodyKind, Station, StationId, System, Well};
