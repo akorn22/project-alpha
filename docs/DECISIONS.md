@@ -821,3 +821,45 @@ is restored; during development that is the intended trade for never loading
 inconsistent state. Save slots, autosave and a "load anyway" for modders can be
 added without changing the format.
 
+
+## 0036 — Fights are encounters of rounds; damage persists; standing replaces fixed relations
+
+**Context:** campaign fights end only in victory or defeat, survivors come out
+fully repaired and every ship joins every fight. Fights have no lasting cost, the
+player cannot keep logistics or damaged ships out, and nothing moves a faction's
+attitude. Reputation was decided in 0034 but never built.
+
+**Decision:**
+
+* Ships keep a **condition** (structure, armour per region, destroyed modules)
+  across fights and saves. Repairs at a shipyard use up the missing share of the
+  hull's recipe goods from the yard's stock, plus the build fee. This is the first
+  sink for both credits and goods. NPC fleets repair for free at their own
+  faction's stations for now.
+* A contact starts an **encounter**: a pre-battle screen, then one or more
+  rounds. Either side can start one; the player starts one with an engage order.
+  The flow is the same in both directions, and the phases are typestates.
+* Before each round each side picks the ships that take part; the rest wait in
+  reserve and can be deployed during the round at the side's own edge (the AI
+  does this by a strength rule).
+* A ship **retreats** by reaching the arena edge behind its start while its main
+  engine still gives forward thrust (the player confirms a prompt). The fleet
+  retreat order flies there. When a side has no ships left in the round and at
+  least one retreated, the encounter returns to the pre-battle screen.
+* From the pre-battle screen a side can re-engage or try to **flee**. The odds
+  come from the fleeing side's slowest ship against the pursuer's fastest, minus
+  fatigue. Success leaves the pursuer stunned on the map for a few seconds.
+  Failure starts a breakaway round: the fleeing ships deploy by the pursuer's
+  edge with the retreat order set.
+* **Fatigue** builds on every side with each re-engage and breakaway round. Each
+  level cuts thrust, weapon recharge and shield regeneration by a few percent,
+  and it decays over game days.
+* Per-faction **standing** replaces the static `relation` in every campaign check
+  (tiers, spread, docking, interception), banded hostile, neutral and friendly.
+  Trade raises it; attacking or destroying a faction's fleets lowers it.
+* Saving is not possible during an encounter.
+
+**Consequences:** the encounter becomes campaign state with its own phases, and
+the battle result reports ships individually. The enemy AI does not decide to
+retreat by itself yet. All numbers (flee odds, fatigue, stun, standing swings,
+repair share) are placeholders in content.

@@ -1,7 +1,6 @@
 # Campaign plan
 
-Status: **accepted in DECISIONS 0034 and 0035; All of C0 to C7 are built; what remains is the follow-ups in `docs/ECONOMY.md` (fleeing a fight, permanent damage, balance). An isolated system starves until
-C5 traders exist (accepted, see `docs/ECONOMY.md`).**
+Status: **accepted in DECISIONS 0034, 0035 and 0036. C0 to C7 are built; Stage 2 (C8 to C11, see the end of this file) is planned.**
 
 This plan covers the campaign layer, starting from the smallest playable point:
 **one generated star system** the player's fleet can fly around in, in real time
@@ -327,3 +326,58 @@ Starts paused beside the first shipyard. Docking and stations' contents are C3.
    rare easter egg)? The plan says no for now.
 3. Do you want DECISIONS 0034 written now (scope, two scales, edge rule), or
    after C0 starts?
+
+## Stage 2 (C8 to C11)
+
+Accepted in DECISIONS 0036 (C8). Order chosen: consequences, contracts, a second
+system, then the economy balance pass. Combat balance stays deferred.
+
+| | Scope | Exit check |
+|---|---|---|
+| C8a | Persistent ship condition (structure, armour regions, destroyed modules) for player and NPC ships; repairs at a yard that use up recipe goods plus the build fee | take damage, see it at the next fight, repair, credits fall and yard stock drops |
+| C8b | Encounter flow: engage order, pre-battle screen with ship selection, reserves deployed mid-fight, retreat at your own edge, flee with breakaway rounds, fatigue | deploy only the warship and bring the Tender in later; retreat and re-engage with fatigue; flee (one breakaway, one escape); engage a trader that tries to flee |
+| C8c | Per-faction standing replacing static relations in every campaign check | attack a neutral trader, become hostile, get refused at its station and chased by its patrols |
+| C9 | Contracts generated from state: deliveries from short stations, bounties on nearby hostile fleets; a job board tab | complete a delivery and a bounty; let one expire and lose standing |
+| C10 | `Galaxy` with lanes, jumps from beyond the shell (a `Jumping` phase), traders between systems, a save per system | leave, trade elsewhere, come back to prices that moved for a reason |
+| C11 | Generator sizes producers against demand (including imports over lanes); credits created and destroyed per day | at least 90% of stations alive at day 600 over 40 seeds, as a test |
+
+### C8 design notes
+
+* **Order.** Damage comes first because ships carry their condition between the
+  rounds of one encounter.
+* **Condition.** Campaign ships become a hull spawn plus a condition, in the
+  campaign, the snapshot and the refit hand-off. The game reads the combat health
+  of every player ship at the end of a round and applies the condition at the
+  next spawn. A destroyed module stays fitted but cannot fire until repaired or
+  swapped.
+* **Encounter model.** Pure, in `alpha-campaign`. Two sides (attacker, defender);
+  each ship is in reserve, deployed, retreated or destroyed; each side has a
+  fatigue level. Phases are typestates (pre-battle, round, resolved). The round
+  result reports every ship's outcome and condition; salvage and loot are applied
+  once, when the encounter resolves.
+* **Pre-battle screen.** Both fleets with each ship's condition. The player picks
+  who takes part and chooses engage, re-engage (after a full retreat) or flee. The
+  AI deploys its combat ships and keeps cargo-only hulls back; traders try to
+  flee, patrols and pirates fight.
+* **Reserves.** Listed in the tactical overlay, deployed with a click at the
+  side's own starting edge. The AI deploys one when its deployed hull value falls
+  below the other side's.
+* **Retreat.** The edge behind each side's start. A ship is eligible while its
+  main engine gives forward thrust. The flown ship gets a prompt at the edge; the
+  fleet retreat order flies AI ships there and they leave on arrival. When the
+  flown ship is out, control moves to another deployed ship, or the tactical view
+  if none is left. The enemy choosing to retreat by itself is deferred.
+* **Flee.** Odds from the slowest fleeing ship against the fastest pursuer, minus
+  fatigue. Success: no fight, the pursuer is stunned on the map for a few seconds
+  and the leave-alone cooldown applies. Failure: a breakaway round, the fleeing
+  ships deploy by the pursuer's edge with the retreat order set. An NPC the
+  player engaged flees by the same rule.
+* **Fatigue.** Plus one per re-engage and per breakaway round, for every side.
+  Each level cuts thrust, weapon recharge and shield regeneration by a few
+  percent; it decays over game days and is stored per fleet.
+* **Standing.** An integer per faction, seeded from the faction's relation and
+  banded hostile, neutral, friendly. Trade raises it (capped per day); engaging a
+  non-hostile fleet lowers it at once; destroying a fleet lowers it more with its
+  faction and raises it a little with the factions hostile to it.
+* **Saves.** Each milestone adds its fields with defaults and bumps the save
+  version with an upgrade step. Saving is refused during an encounter.
