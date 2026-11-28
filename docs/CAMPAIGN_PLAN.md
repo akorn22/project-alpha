@@ -381,3 +381,29 @@ system, then the economy balance pass. Combat balance stays deferred.
   faction and raises it a little with the factions hostile to it.
 * **Saves.** Each milestone adds its fields with defaults and bumps the save
   version with an upgrade step. Saving is refused during an encounter.
+
+### As built (C8a)
+
+* The condition is an optional field on `ShipSpawn` (`ShipCondition`: structure
+  share, armour share per region, damaged modules by mount and module id), not a
+  separate campaign ship type. Player ships, NPC fleets, saves and the refit
+  hand-off all carry it without changes, and a scenario could author a damaged
+  ship. An undamaged ship writes no `condition` in a save, so older saves load
+  as they are and the save version stays 1.
+* The game reads every surviving ship's condition at the end of each frame of a
+  campaign fight and writes it back with the result; a ship spawns from its
+  condition (modules first, so offline plating has dropped its bonus before the
+  region's share is applied). Shields are not part of it.
+* Repairs are a third station tab at yards (Goods, Shipyard, Repair): one
+  ship at a time, fully. The price is the damaged share of each part's recipe
+  (hull share for structure and armour together, module share for each damaged
+  module) bought as one order at the yard, plus the build fee. The tier gate
+  does not apply to repairs.
+* The refit refuses to unfit or replace a damaged module (spare modules have no
+  condition, so that would repair it for free).
+* NPC fleets are repaired for free while docked at a station of their own
+  faction (marked as a shortcut). Pirates never dock, so they stay damaged.
+* Measured: with seed 4 a Tender at 55% hull damage plus one heavy thruster
+  down costs about 71,700 to repair, against a new Tender hull at 114,000 and a
+  starting purse of 2,000. Item prices themselves are the balance question
+  (C11).
