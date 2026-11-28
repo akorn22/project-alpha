@@ -3,7 +3,7 @@
 //! system's marker on the side it left; near a system's marker it can jump in,
 //! arriving just inside that system's shell on the side it came from. Systems
 //! move on galactic orbits, so the trip between two of them grows and shrinks:
-//! [`Campaign::window`] tells how long it takes now and when it is shortest.
+//! [`Campaign::trip_days`] tells how long it takes now.
 
 use crate::campaign::{CRUISE_SPEED, Campaign};
 use crate::system::{BodyId, Location, System, SystemId};
@@ -28,16 +28,6 @@ pub enum JumpError {
     Busy,
     #[error("your fleet is still recovering")]
     Stunned,
-}
-
-/// How long the trip to a system takes, now and at its best.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Window {
-    /// Game days the trip takes if the fleet leaves now.
-    pub now: f64,
-    /// The shortest trip within the coming days, and how long to wait for it.
-    pub best: f64,
-    pub wait: f64,
 }
 
 /// A fleet jumping out appears this multiple of the entry radius from the
@@ -81,9 +71,6 @@ pub(crate) fn crossing_days(
     let crossing = transit_days(space, marker, to_id, depart + leave, speed * pace);
     leave + crossing + to.edge_radius * ENTER_INSET / speed
 }
-
-/// Days ahead [`Campaign::window`] looks for the best departure.
-const WINDOW_HORIZON_DAYS: u32 = 180;
 
 impl Campaign {
     /// Cruise speed where the fleet is.
@@ -171,28 +158,19 @@ impl Campaign {
         Ok(location)
     }
 
-    /// The trip to `system` from where the fleet is: from its system's marker
-    /// when in a system, from its position in interstellar space.
+    /// Game days the trip to `system` takes if the fleet leaves now, from
+    /// where it is: from its system's marker when in a system, from its
+    /// position in interstellar space.
     #[must_use]
-    pub fn window(&self, system: SystemId) -> Option<Window> {
-        let from_at = |day: f64| -> Option<DVec2> {
-            match self.here.location {
-                Location::System(id) => self.galactic(id, day),
-                Location::Interstellar => Some(self.fleet.position),
-            }
+    pub fn trip_days(&self, system: SystemId) -> Option<f64> {
+        let from = match self.here.location {
+            Location::System(id) => self.galactic(id, self.day)?,
+            Location::Interstellar => self.fleet.position,
         };
-        let speed = CRUISE_SPEED * f64::from(self.galaxy.interstellar_speed);
+        self.galactic(system, self.day)?;
         let space = &self.place(Location::Interstellar)?.system;
-        let trip = |depart: f64| -> Option<f64> {
-            let from = from_at(depart)?;
-            self.galactic(system, depart)?;
-            Some(transit_days(space, from, system, depart, speed))
-        };
-        let now = trip(self.day)?;
-        let (wait, best) = (0..=WINDOW_HORIZON_DAYS)
-            .filter_map(|wait| Some((f64::from(wait), trip(self.day + f64::from(wait))?)))
-            .min_by(|a, b| a.1.total_cmp(&b.1))?;
-        Some(Window { now, best, wait })
+        let speed = CRUISE_SPEED * f64::from(self.galaxy.interstellar_speed);
+        Some(transit_days(space, from, system, self.day, speed))
     }
 }
 
@@ -234,8 +212,7 @@ mod tests {
 
         // Fly to another system's marker and enter it.
         let target = SystemId(1);
-        let window = campaign.window(target).unwrap();
-        assert!(window.best <= window.now && window.now > 0.0);
+        assert!(campaign.trip_days(target).unwrap() > 0.0);
         let marker = campaign.galactic(target, campaign.day).unwrap();
         campaign.fleet.position = marker + DVec2::new(0.0, 100.0);
         assert_eq!(campaign.jump_target(), Some(JumpTarget::In(target)));

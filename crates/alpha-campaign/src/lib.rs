@@ -30,7 +30,7 @@ pub use encounter::{
 pub use fleets::{FleetId, NpcFleet, Plan, Presence};
 pub use galaxy::{Galaxy, generate_galaxy};
 pub use generate::{GenError, generate};
-pub use jump::{JumpError, JumpTarget, Window};
+pub use jump::{JumpError, JumpTarget};
 pub use orbit::Orbit;
 pub use snapshot::{RestoreError, Snapshot, StationSnapshot};
 pub use standing::Band;

@@ -121,8 +121,8 @@ fn jump_prompt(campaign: &alpha_campaign::Campaign) -> Option<String> {
 }
 
 /// On the interstellar map: how long the trip to the system under `cursor`
-/// takes now, and when it is shortest.
-fn window_readout(campaign: &alpha_campaign::Campaign, cursor: Vec2, reach: f32) -> Option<String> {
+/// takes if the fleet sets out now.
+fn trip_readout(campaign: &alpha_campaign::Campaign, cursor: Vec2, reach: f32) -> Option<String> {
     if campaign.location() != Location::Interstellar {
         return None;
     }
@@ -140,15 +140,7 @@ fn window_readout(campaign: &alpha_campaign::Campaign, cursor: Vec2, reach: f32)
         .filter(|(_, _, distance)| *distance <= reach)
         .min_by(|a, b| a.2.total_cmp(&b.2))
         .map(|(id, name, _)| (id, name))?;
-    let window = campaign.window(id)?;
-    Some(if window.wait < 1.0 || window.now - window.best < 0.1 {
-        format!("{name}: {:.1} days, as short as it gets", window.now)
-    } else {
-        format!(
-            "{name}: {:.1} days now, {:.1} days if you leave in {:.0} days",
-            window.now, window.best, window.wait
-        )
-    })
+    Some(format!("{name}: {:.1} days", campaign.trip_days(id)?))
 }
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // the clock is never negative
@@ -199,7 +191,7 @@ fn update(
                     _ => 1.0,
                 };
                 cursor_world(window, camera, transform)
-                    .and_then(|cursor| window_readout(campaign, cursor, 40.0 * scale))
+                    .and_then(|cursor| trip_readout(campaign, cursor, 40.0 * scale))
             }
             _ => None,
         };

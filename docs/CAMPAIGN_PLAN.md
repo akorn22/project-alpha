@@ -607,21 +607,16 @@ Added after playing step 5.
   each marker coloured by the standing of the faction holding most of its
   stations. The HUD shows `J: enter <system>` or `J: jump to interstellar
   space` as a prompt.
-* Launch windows: `Campaign::window(system)` returns the trip length now, the
-  shortest trip within 180 days and how long to wait for it. Hovering a system
-  on the interstellar map reads out e.g. `Ostara: 6.6 days, as short as it
-  gets` or `Calyx: 24.5 days now, 21.2 days if you leave in 180 days`.
+* Launch windows: the trip between two systems grows and shrinks as they
+  orbit. `Campaign::trip_days(system)` returns the trip length if the fleet
+  leaves now; hovering a system on the interstellar map reads out e.g.
+  `Ostara: 6.6 days`. (A first version also searched 180 days ahead for the
+  best departure; waiting that long is not play, so it was dropped.)
 * Checked in play: jumping out and back in. A right-click move order that
   seemed not to work was the starscape moving under the fleet, not a bug.
 * Known gaps:
-  * When the best departure falls at the end of the 180-day horizon the trip is
-    still getting shorter, and "if you leave in 180 days" misleads.
   * A Raider can wait beside the starting shipyard (seeds 11 and 12) and
     attacks right after undocking; this is generator behaviour from C5/C6.
-  * Delivery contracts have time limits too short to buy the goods after
-    accepting them; you need the goods first (C9 issue).
-  * C10d (traders between systems) is not built, so away systems still starve
-    or flourish on their own stock.
 
 ### As built (C10d: traders and deliveries across the galaxy)
 
@@ -646,6 +641,5 @@ Added after playing step 5.
   can be fetched after accepting it. A station asks only if some open station
   has the goods.
 * Known gaps: traders know every market at once; a trader destroyed in transit
-  is not rebuilt; the other C10b items (readout at the horizon, pirates beside
-  the start yard) stand.
+  is not rebuilt; the pirate beside the start yard stands.
 
