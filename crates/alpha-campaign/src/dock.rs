@@ -7,7 +7,7 @@ use crate::campaign::Campaign;
 use crate::economy::Refusal;
 use crate::economy::{Item, ItemQuote, ItemRefusal};
 use crate::system::StationId;
-use alpha_content::prelude::{GoodId, ModuleId, ShipSpawn};
+use alpha_content::prelude::{FactionId, GoodId, ModuleId, ShipSpawn};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -31,6 +31,14 @@ pub struct Player {
     /// days (DECISIONS 0036).
     #[serde(default)]
     pub fatigue: f64,
+    /// Standing with each faction (see `Campaign::standing`).
+    #[serde(default)]
+    pub standing: BTreeMap<FactionId, f64>,
+    /// Standing trade has earned today with each faction, and the day it counts.
+    #[serde(default)]
+    pub traded_standing: BTreeMap<FactionId, f64>,
+    #[serde(default)]
+    pub trade_day: u64,
 }
 
 impl Player {
@@ -44,6 +52,9 @@ impl Player {
             earned: 0,
             spent: 0,
             fatigue: 0.0,
+            standing: BTreeMap::new(),
+            traded_standing: BTreeMap::new(),
+            trade_day: 0,
         }
     }
 }
@@ -302,6 +313,7 @@ impl<'a> Dock<'a> {
         campaign.player.credits -= cost;
         campaign.player.spent += cost;
         *campaign.player.cargo.entry(good.clone()).or_insert(0) += units;
+        campaign.standing_from_trade(self.station, cost);
         Ok(cost)
     }
 
@@ -325,6 +337,7 @@ impl<'a> Dock<'a> {
         } else {
             campaign.player.cargo.insert(good.clone(), carrying - units);
         }
+        campaign.standing_from_trade(self.station, income);
         Ok(income)
     }
 

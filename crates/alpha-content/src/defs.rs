@@ -1249,6 +1249,50 @@ pub struct EconomyDef {
     /// Multiplier on the spread at stations owned by a friendly faction.
     #[serde(default = "default_friendly_spread")]
     pub friendly_spread: f32,
+    /// How the player's standing with each faction starts, moves and is banded
+    /// (DECISIONS 0036). Placeholders.
+    #[serde(default)]
+    pub standing: StandingDef,
+}
+
+/// Per-faction standing of the player: where it starts, what moves it, and the
+/// bands that decide docking, interception, spread and the item tier gate.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct StandingDef {
+    /// Starting standing with factions whose relation is hostile, neutral and
+    /// friendly.
+    pub start: [f32; 3],
+    /// Below this the faction is hostile.
+    pub hostile_below: f32,
+    /// From this on the faction is friendly.
+    pub friendly_from: f32,
+    /// Standing gained per credit traded at a faction's stations.
+    pub per_credit_traded: f32,
+    /// Most standing trade can earn with one faction in a game day.
+    pub trade_cap_per_day: f32,
+    /// Lost at once for attacking a fleet of a faction that is not hostile.
+    pub attack_penalty: f32,
+    /// Lost per ship destroyed of a faction that is not hostile.
+    pub kill_penalty: f32,
+    /// Gained with every faction that is not hostile, per ship destroyed of a
+    /// hostile faction.
+    pub kill_reward: f32,
+}
+
+impl Default for StandingDef {
+    fn default() -> Self {
+        Self {
+            start: [-50.0, 0.0, 30.0],
+            hostile_below: -20.0,
+            friendly_from: 25.0,
+            per_credit_traded: 0.001,
+            trade_cap_per_day: 2.0,
+            attack_penalty: 15.0,
+            kill_penalty: 10.0,
+            kill_reward: 1.0,
+        }
+    }
 }
 
 fn default_build_fee() -> f32 {

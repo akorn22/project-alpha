@@ -176,6 +176,8 @@ impl Campaign {
             docked: snapshot.docked,
             resume: snapshot.resume,
         };
+        // Older saves have no standing yet; they start from the relations.
+        campaign.seed_standing(db);
         campaign.refresh_capacity(db)?;
         Ok(campaign)
     }

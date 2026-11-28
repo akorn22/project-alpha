@@ -7,6 +7,7 @@
 use crate::system::{StationId, System};
 use alpha_content::prelude::{
     ContentDb, EconomyDef, FactionId, GoodId, Ingredient, ModuleId, Relation, ShipId, ShipSpawn,
+    StandingDef,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -33,6 +34,8 @@ pub struct Rules {
     pub build_fee: f64,
     /// Multiplier on the spread at stations owned by a friendly faction.
     pub friendly_spread: f64,
+    /// How the player's standing with factions starts and moves.
+    pub standing: StandingDef,
 }
 
 impl Rules {
@@ -52,6 +55,7 @@ impl Rules {
             abandon_below: f64::from(def.abandon_below),
             build_fee: f64::from(def.build_fee),
             friendly_spread: f64::from(def.friendly_spread),
+            standing: def.standing,
         }
     }
 
@@ -751,6 +755,23 @@ impl Economy {
     #[must_use]
     pub fn is_hostile(&self, faction: &FactionId) -> bool {
         self.hostile.contains(faction)
+    }
+
+    /// Whether `faction` is friendly to the player.
+    #[must_use]
+    pub fn is_friendly(&self, faction: &FactionId) -> bool {
+        self.friendly.contains(faction)
+    }
+
+    /// Which factions are hostile and friendly to the player, from the player's
+    /// standing (see `Campaign::standing`).
+    pub(crate) fn set_bands(
+        &mut self,
+        hostile: BTreeSet<FactionId>,
+        friendly: BTreeSet<FactionId>,
+    ) {
+        self.hostile = hostile;
+        self.friendly = friendly;
     }
 
     /// Take `units` out of the station's stock. The caller has checked

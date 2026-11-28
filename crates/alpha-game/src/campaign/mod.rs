@@ -41,6 +41,19 @@ struct Steering(DVec2);
 #[derive(Resource)]
 struct ResumeSpeed(TimeSpeed);
 
+/// The player's standing with `faction` and its band, e.g. `standing 12 (neutral)`.
+pub(super) fn standing_text(
+    campaign: &Campaign,
+    faction: &alpha_content::prelude::FactionId,
+) -> String {
+    let band = match campaign.band(faction) {
+        alpha_campaign::Band::Hostile => "hostile",
+        alpha_campaign::Band::Neutral => "neutral",
+        alpha_campaign::Band::Friendly => "friendly",
+    };
+    format!("standing {:.0} ({band})", campaign.standing(faction))
+}
+
 /// Where the quicksave lives: `$ALPHA_SAVES/campaign.ron`, or `saves/campaign.ron`
 /// in the working directory.
 pub(crate) fn save_path() -> std::path::PathBuf {

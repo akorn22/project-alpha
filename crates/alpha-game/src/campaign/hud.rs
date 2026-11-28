@@ -91,7 +91,14 @@ fn dock_prompt(campaign: &alpha_campaign::Campaign) -> Option<String> {
 fn engage_prompt(campaign: &alpha_campaign::Campaign) -> Option<String> {
     let id = campaign.engage_target()?;
     let fleet = campaign.fleets.iter().find(|fleet| fleet.id == id)?;
-    Some(format!("G: engage {}", fleet.name))
+    Some(if campaign.economy.is_hostile(&fleet.faction) {
+        format!("G: engage {}", fleet.name)
+    } else {
+        format!(
+            "G: engage {} (they are not hostile: it costs standing)",
+            fleet.name
+        )
+    })
 }
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // the clock is never negative

@@ -210,10 +210,10 @@ fn spawn_map(
             .db()
             .station_archetype(&station.archetype)
             .is_some_and(|archetype| archetype.shipyard);
-        let hostile = content
-            .db()
-            .faction(&station.faction)
-            .is_some_and(|faction| faction.relation == alpha_content::prelude::Relation::Hostile);
+        let hostile = campaign
+            .0
+            .economy
+            .is_hostile(&campaign.0.economy.station(station.id).owner);
         let color = if hostile {
             DANGER
         } else if shipyard {
@@ -240,7 +240,7 @@ fn spawn_map(
         );
     }
     for fleet in &campaign.0.fleets {
-        spawn_fleet(&mut commands, &assets, content.db(), fleet);
+        spawn_fleet(&mut commands, &assets, &campaign.0.economy, fleet);
     }
     commands.spawn((
         Name::new("fleet"),
@@ -270,14 +270,16 @@ fn spawn_map(
 fn spawn_fleet(
     commands: &mut Commands,
     assets: &FxAssets,
-    db: &alpha_content::ContentDb,
+    economy: &alpha_campaign::Economy,
     fleet: &alpha_campaign::NpcFleet,
 ) {
-    let relation = db.faction(&fleet.faction).map(|faction| faction.relation);
-    let color = match relation {
-        Some(alpha_content::prelude::Relation::Hostile) => DANGER,
-        Some(alpha_content::prelude::Relation::Friendly) => Color::srgb(0.4, 0.7, 0.85),
-        _ => Color::srgb(0.7, 0.7, 0.72),
+    // The colour follows the player's standing with the fleet's faction.
+    let color = if economy.is_hostile(&fleet.faction) {
+        DANGER
+    } else if economy.is_friendly(&fleet.faction) {
+        Color::srgb(0.4, 0.7, 0.85)
+    } else {
+        Color::srgb(0.7, 0.7, 0.72)
     };
     commands.spawn((
         Name::new(fleet.name.clone()),
@@ -304,7 +306,6 @@ fn spawn_fleet(
 fn sync_fleets(
     mut commands: Commands,
     campaign: Res<ActiveCampaign>,
-    content: Res<GameContent>,
     assets: Option<Res<FxAssets>>,
     markers: Query<(Entity, &Marker)>,
     labels: Query<(Entity, &MapLabel)>,
@@ -332,7 +333,7 @@ fn sync_fleets(
             .iter()
             .any(|(_, marker)| matches!(marker, Marker::Npc { id } if *id == fleet.id));
         if !shown {
-            spawn_fleet(&mut commands, &assets, content.db(), fleet);
+            spawn_fleet(&mut commands, &assets, &campaign.0.economy, fleet);
         }
     }
 }

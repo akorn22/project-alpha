@@ -365,10 +365,11 @@ fn update_screen(
 
     if let Ok(mut text) = texts.p0().single_mut() {
         text.0 = format!(
-            "{}   ({owner_name}, size {:.1}, population {:.0}%)",
+            "{}   ({owner_name}, size {:.1}, population {:.0}%)   {}",
             station.name,
             state.size,
-            state.population * 100.0
+            state.population * 100.0,
+            super::standing_text(campaign, &state.owner)
         );
     }
     if let Ok(mut text) = texts.p1().single_mut() {

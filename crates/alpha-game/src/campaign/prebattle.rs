@@ -302,7 +302,12 @@ fn update_screen(
     }
     lines.push((String::new(), DIM));
     lines.push((
-        format!("{} ({faction}){}", enemy.name, fatigue(Side::Enemy)),
+        format!(
+            "{} ({faction}, {}){}",
+            enemy.name,
+            super::standing_text(campaign, &enemy.faction),
+            fatigue(Side::Enemy)
+        ),
         DIM,
     ));
     for (ship, status) in enemy.ships.iter().zip(encounter.enemy()) {

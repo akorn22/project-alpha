@@ -176,6 +176,7 @@ impl Campaign {
             resume: TimeSpeed::Paused,
         })
         .and_then(|mut campaign| {
+            campaign.seed_standing(db);
             campaign.refresh_capacity(db)?;
             Ok(campaign)
         })

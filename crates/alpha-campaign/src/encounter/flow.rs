@@ -421,8 +421,9 @@ impl Campaign {
             .find(|f| f.id == fleet)
             .filter(|f| f.position.distance(self.fleet.position) <= ENGAGE_RADIUS)
             .ok_or(EngageError::TooFar)?;
-        let enemy = target.ships.len();
+        let (enemy, faction) = (target.ships.len(), target.faction.clone());
         self.open_encounter(fleet, true, enemy);
+        self.standing_from_attack(&faction);
         Ok(())
     }
 
@@ -672,13 +673,22 @@ impl Campaign {
                 .collect()
         };
         self.encounter = None;
-        self.resolve_battle(
+        let faction = self
+            .fleets
+            .iter()
+            .find(|f| f.id == core.fleet)
+            .map(|f| f.faction.clone());
+        let after = self.resolve_battle(
             core.fleet,
             &BattleResult {
                 player_alive: alive(&core.player),
                 enemy_alive: alive(&core.enemy),
             },
-        )
+        );
+        if let Some(faction) = faction {
+            self.standing_from_kills(&faction, after.enemy_ships_destroyed);
+        }
+        after
     }
 }
 

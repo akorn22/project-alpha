@@ -329,7 +329,7 @@ Starts paused beside the first shipyard. Docking and stations' contents are C3.
 
 ## Stage 2 (C8 to C11)
 
-Accepted in DECISIONS 0036 (C8). C8a and C8b are built (see the notes below). Order chosen: consequences, contracts, a second
+Accepted in DECISIONS 0036 (C8). All of C8 is built (see the notes below). Order chosen: consequences, contracts, a second
 system, then the economy balance pass. Combat balance stays deferred.
 
 | | Scope | Exit check |
@@ -508,3 +508,29 @@ Added after playing step 5.
   selection, firing and player input all skip them, and a pulsing ring marks
   them. The motion is scripted (`campaign::transit`) and applied after the
   flight step, so the arena border cannot push them about.
+
+### As built (C8c: standing)
+
+* `Player.standing` holds a number per faction, seeded on a new game (and on
+  loading an older save) from the faction's relation: `start` in the
+  economy definition's `standing` block (-50 hostile, 0 neutral, 30
+  friendly). Below `hostile_below` (-20) a faction is hostile, from
+  `friendly_from` (25) friendly.
+* The bands feed the economy's hostile and friendly sets, so every existing
+  check follows standing with no change of its own: docking refusal, NPC
+  interception, the friendly spread and the item tier gate. Map colours of
+  stations and fleets follow the band too.
+* What moves it (`alpha_campaign::standing`, numbers in the `standing` block):
+  buying or selling goods at a station raises standing with its owner by
+  `per_credit_traded` per credit, up to `trade_cap_per_day` a day; attacking a
+  fleet that is not hostile costs `attack_penalty` at once; each of its ships
+  destroyed costs `kill_penalty`; each destroyed ship of a hostile faction
+  earns `kill_reward` with every faction that is not hostile.
+* The station screen, the pre-battle screen and the engage prompt show the
+  standing ("standing 12 (neutral)"); the engage prompt warns when the target
+  is not hostile.
+* Item purchases, repairs and contracts do not move standing yet.
+* Follow-up: relations between factions. Destroying a faction's ships should
+  raise standing with that faction's enemies, which replaces the `kill_reward`
+  stand-in and gives a player everyone hates a way back (fighting one side
+  earns favour with its enemies) without a special case for pirates.
