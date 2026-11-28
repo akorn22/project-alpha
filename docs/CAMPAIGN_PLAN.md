@@ -329,7 +329,7 @@ Starts paused beside the first shipyard. Docking and stations' contents are C3.
 
 ## Stage 2 (C8 to C11)
 
-Accepted in DECISIONS 0036 (C8) and 0037 (C10). C8 and C9 are built (see the notes below). After C11: visibility (sensors, signature, running dark, smuggling) on the interstellar map; supply and fuel by distance. Order chosen: consequences, contracts, a second
+The UI pass over all of it is designed in `docs/CAMPAIGN_UX.md` (DECISIONS 0040). Accepted in DECISIONS 0036 (C8) and 0037 (C10). C8 and C9 are built (see the notes below). After C11: visibility (sensors, signature, running dark, smuggling) on the interstellar map; supply and fuel by distance. Order chosen: consequences, contracts, a second
 system, then the economy balance pass. Combat balance stays deferred.
 
 | | Scope | Exit check |

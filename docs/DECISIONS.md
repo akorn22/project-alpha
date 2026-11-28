@@ -942,3 +942,19 @@ with before balancing, and only cores and exchanges keep it in proportion.
 Core worlds are smaller (6 to 20). Details and measurements in
 `docs/ECONOMY.md` (C11).
 
+## 0040 — A UX pass over the campaign
+
+**Context:** the campaign UI is still the C2 prototype and the Stage 2 features
+(fights, contracts, the galaxy, traders) have outgrown it.
+
+**Decision:** nine milestones (U1 to U9), designed in `docs/CAMPAIGN_UX.md`:
+click-to-fly interaction without interaction radii (touching only interacts
+when selected or wanted by the other party; manual steering only pauses
+auto-flight), a free and strategic map, a persistent log and a cleaner HUD, a
+hail before every fight and an after-battle report, an inventory-style station
+screen where yards also buy the items they want, an escape menu with save
+slots, and an intel screen with pins. J stays a button for leaving a system.
+
+**Consequences:** the save format bumps once (version 4, with the slots);
+older saves are refused as usual.
+
