@@ -11,7 +11,7 @@ use crate::fleets;
 use crate::galaxy::{Galaxy, generate_galaxy};
 use crate::state::SystemState;
 use crate::system::{Location, StationId, System, SystemId};
-use alpha_content::prelude::{ContentDb, EncounterRulesDef, ShipSpawn};
+use alpha_content::prelude::{ContentDb, EncounterRulesDef, GalaxyDef, ShipSpawn};
 use glam::DVec2;
 use serde::{Deserialize, Serialize};
 use std::f64::consts::TAU;
@@ -100,6 +100,13 @@ pub struct Fleet {
     pub stunned_until: f64,
 }
 
+/// The galaxy rules of the loaded content, or the defaults.
+pub(crate) fn galaxy_rules(db: &ContentDb) -> GalaxyDef {
+    db.system_gen()
+        .map(|params| params.galaxy)
+        .unwrap_or_default()
+}
+
 /// The encounter rules of the loaded content, or the defaults.
 pub(crate) fn encounter_rules(db: &ContentDb) -> EncounterRulesDef {
     db.combat()
@@ -129,6 +136,8 @@ pub struct Campaign {
     pub(crate) encounter: Option<crate::encounter::EncounterState>,
     /// Fleeing and fatigue rules, from the content.
     pub(crate) rules: EncounterRulesDef,
+    /// Interstellar travel rules, from the content.
+    pub(crate) galaxy: GalaxyDef,
     /// The id the next contract gets.
     pub(crate) next_contract: u32,
     /// The game day the boards were last refreshed.
@@ -238,6 +247,7 @@ impl Campaign {
             ships: start.ships.clone(),
             encounter: None,
             rules: encounter_rules(db),
+            galaxy: galaxy_rules(db),
             next_contract: 0,
             contracts_day: 0,
             news: Vec::new(),
@@ -318,6 +328,7 @@ impl Campaign {
                 fleet.fatigue = (fleet.fatigue - decay).max(0.0);
             }
         }
+        let cruise = self.cruise_speed();
         let fleet = &mut self.fleet;
         if self.day < fleet.stunned_until {
             fleet.velocity = DVec2::ZERO;
@@ -326,7 +337,7 @@ impl Campaign {
 
         let desired = if steer.length_squared() > 1e-9 {
             fleet.order = None;
-            steer.normalize() * CRUISE_SPEED
+            steer.normalize() * cruise
         } else if let Some(target) = fleet.order {
             let to_target = target - fleet.position;
             let distance = to_target.length();
@@ -335,13 +346,13 @@ impl Campaign {
                 DVec2::ZERO
             } else {
                 // Slow down on the approach so the fleet stops at the target.
-                to_target / distance * CRUISE_SPEED.min(distance / SPIN_UP_DAYS * 0.5)
+                to_target / distance * cruise.min(distance / SPIN_UP_DAYS * 0.5)
             }
         } else {
             DVec2::ZERO
         };
 
-        let max_change = CRUISE_SPEED / SPIN_UP_DAYS * dt;
+        let max_change = cruise / SPIN_UP_DAYS * dt;
         fleet.velocity += (desired - fleet.velocity).clamp_length_max(max_change);
         fleet.position += fleet.velocity * dt;
         if fleet.velocity.length() > 1.0 {

@@ -259,6 +259,7 @@ impl Campaign {
             ships: snapshot.ships,
             encounter: None,
             rules: crate::campaign::encounter_rules(db),
+            galaxy: crate::campaign::galaxy_rules(db),
             next_contract: snapshot.next_contract,
             contracts_day: snapshot.contracts_day,
             news: Vec::new(),

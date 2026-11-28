@@ -1,9 +1,12 @@
 //! The campaign HUD: system name, date, time speed and the controls.
 
+use alpha_campaign::{BodyKind, JumpTarget, Location};
 use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
 
 use super::ActiveCampaign;
 use super::battle::CampaignNotice;
+use crate::ship::flight::cursor_world;
 use crate::state::AppState;
 use crate::ui::kit::{self, DIM, VALUE, label};
 
@@ -30,7 +33,7 @@ impl Plugin for CampaignHudPlugin {
     }
 }
 
-const HINTS: &str = "WASD fly | RMB move to | E dock | G engage | wheel zoom | Tab overview | Space pause | 1/2/3 speed | F6 save | Esc leave";
+const HINTS: &str = "WASD fly | RMB move to | E dock | G engage | J jump | wheel zoom | Tab overview | Space pause | 1/2/3 speed | F6 save | Esc leave";
 
 fn spawn(mut commands: Commands) {
     commands
@@ -101,12 +104,61 @@ fn engage_prompt(campaign: &alpha_campaign::Campaign) -> Option<String> {
     })
 }
 
+/// Where J would take the fleet.
+fn jump_prompt(campaign: &alpha_campaign::Campaign) -> Option<String> {
+    if campaign.is_docked() || campaign.encounter().is_some() {
+        return None;
+    }
+    Some(match campaign.jump_target()? {
+        JumpTarget::Out => "J: jump to interstellar space".to_owned(),
+        JumpTarget::In(id) => {
+            let name = campaign
+                .place(Location::System(id))
+                .map_or("the system", |state| state.system.name.as_str());
+            format!("J: enter {name}")
+        }
+    })
+}
+
+/// On the interstellar map: how long the trip to the system under `cursor`
+/// takes now, and when it is shortest.
+fn window_readout(campaign: &alpha_campaign::Campaign, cursor: Vec2, reach: f32) -> Option<String> {
+    if campaign.location() != Location::Interstellar {
+        return None;
+    }
+    let space = &campaign.here.system;
+    let (id, name) = space
+        .bodies
+        .iter()
+        .filter_map(|body| match body.kind {
+            BodyKind::StarSystem(id) => {
+                let at = space.body_position(body.id, campaign.day).as_vec2();
+                Some((id, &body.name, at.distance(cursor)))
+            }
+            _ => None,
+        })
+        .filter(|(_, _, distance)| *distance <= reach)
+        .min_by(|a, b| a.2.total_cmp(&b.2))
+        .map(|(id, name, _)| (id, name))?;
+    let window = campaign.window(id)?;
+    Some(if window.wait < 1.0 || window.now - window.best < 0.1 {
+        format!("{name}: {:.1} days, as short as it gets", window.now)
+    } else {
+        format!(
+            "{name}: {:.1} days now, {:.1} days if you leave in {:.0} days",
+            window.now, window.best, window.wait
+        )
+    })
+}
+
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // the clock is never negative
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn update(
     campaign: Res<ActiveCampaign>,
     notice: Res<CampaignNotice>,
     time: Res<Time<Real>>,
+    window: Query<&Window, With<PrimaryWindow>>,
+    camera: Query<(&Camera, &GlobalTransform, &Projection), With<Camera2d>>,
     mut status: Query<&mut Text, (With<StatusText>, Without<WarningText>, Without<PurseText>)>,
     mut purse: Query<&mut Text, (With<PurseText>, Without<WarningText>, Without<StatusText>)>,
     mut warning: Query<&mut Text, (With<WarningText>, Without<StatusText>, Without<PurseText>)>,
@@ -140,12 +192,27 @@ fn update(
     }
     if let Ok(mut text) = warning.single_mut() {
         let beyond = campaign.distance_from_star() > campaign.here.system.edge_radius;
+        let readout = match (window.single(), camera.single()) {
+            (Ok(window), Ok((camera, transform, projection))) => {
+                let scale = match projection {
+                    Projection::Orthographic(ortho) => ortho.scale,
+                    _ => 1.0,
+                };
+                cursor_world(window, camera, transform)
+                    .and_then(|cursor| window_readout(campaign, cursor, 40.0 * scale))
+            }
+            _ => None,
+        };
         let line = if time.elapsed_secs() < notice.until {
             notice.text.clone()
-        } else if let Some(prompt) = dock_prompt(campaign).or_else(|| engage_prompt(campaign)) {
+        } else if let Some(prompt) = dock_prompt(campaign)
+            .or_else(|| jump_prompt(campaign))
+            .or_else(|| engage_prompt(campaign))
+            .or(readout)
+        {
             prompt
         } else if beyond {
-            "Beyond the system edge. There is nothing out here.".to_owned()
+            "Beyond the edge of the galaxy. There is nothing out here.".to_owned()
         } else {
             String::new()
         };

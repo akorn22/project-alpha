@@ -43,6 +43,9 @@ pub struct MapView {
     pub scale: f32,
     /// Show the whole system centred on the star.
     pub overview: bool,
+    /// The place the map's markers were made for; after a jump the map waits
+    /// for its rebuild instead of looking up the old place's bodies.
+    pub built_for: Option<alpha_campaign::Location>,
 }
 
 impl Default for MapView {
@@ -50,8 +53,13 @@ impl Default for MapView {
         Self {
             scale: DEFAULT_SCALE,
             overview: false,
+            built_for: None,
         }
     }
+}
+
+fn map_current(campaign: Option<Res<ActiveCampaign>>, view: Res<MapView>) -> bool {
+    campaign.is_some_and(|campaign| view.built_for == Some(campaign.0.location()))
 }
 
 impl MapView {
@@ -124,9 +132,34 @@ impl Plugin for MapPlugin {
                     .chain()
                     .after(super::step)
                     .run_if(in_state(AppState::Campaign))
-                    .run_if(resource_exists::<ActiveCampaign>),
+                    .run_if(resource_exists::<ActiveCampaign>)
+                    .run_if(map_current),
             );
     }
+}
+
+/// On the interstellar map, a system's marker shows how the faction owning
+/// most of its stations regards the player.
+fn system_color(campaign: &alpha_campaign::Campaign, body: &Body) -> Option<Color> {
+    let BodyKind::StarSystem(id) = body.kind else {
+        return None;
+    };
+    let economy = &campaign
+        .place(alpha_campaign::Location::System(id))?
+        .economy;
+    let mut owners: std::collections::BTreeMap<&alpha_content::prelude::FactionId, usize> =
+        std::collections::BTreeMap::new();
+    for station in economy.stations.iter().filter(|station| !station.abandoned) {
+        *owners.entry(&station.owner).or_insert(0) += 1;
+    }
+    let (owner, _) = owners.into_iter().max_by_key(|(_, count)| *count)?;
+    Some(if economy.is_hostile(owner) {
+        DANGER
+    } else if economy.is_friendly(owner) {
+        Color::srgb(0.5, 0.8, 0.95)
+    } else {
+        Color::srgb(0.92, 0.9, 1.0)
+    })
 }
 
 fn body_color(body: &Body) -> Color {
@@ -153,7 +186,10 @@ fn spawn_map(
     let Some(assets) = assets else {
         return;
     };
-    *view = MapView::default();
+    *view = MapView {
+        built_for: Some(campaign.0.location()),
+        ..MapView::default()
+    };
     let system = &campaign.0.here.system;
     let disc = assets.soft_disc.clone();
     let sprite = |color: Color| Sprite {
@@ -193,7 +229,10 @@ fn spawn_map(
                 radius: body.radius as f32,
                 min_px,
             },
-            sprite(glow(body_color(body), 1.2)),
+            sprite(glow(
+                system_color(&campaign.0, body).unwrap_or_else(|| body_color(body)),
+                1.2,
+            )),
             Transform::from_xyz(0.0, 0.0, 0.4),
             DespawnOnExit(AppState::Campaign),
         ));

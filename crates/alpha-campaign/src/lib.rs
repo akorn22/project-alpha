@@ -12,6 +12,7 @@ pub mod encounter;
 pub mod fleets;
 pub mod galaxy;
 pub mod generate;
+pub mod jump;
 pub mod orbit;
 pub mod snapshot;
 pub mod standing;
@@ -28,6 +29,7 @@ pub use encounter::{
 pub use fleets::{FleetId, NpcFleet, Plan, Presence};
 pub use galaxy::{Galaxy, generate_galaxy};
 pub use generate::{GenError, generate};
+pub use jump::{JumpError, JumpTarget, Window};
 pub use orbit::Orbit;
 pub use snapshot::{RestoreError, Snapshot, StationSnapshot};
 pub use standing::Band;

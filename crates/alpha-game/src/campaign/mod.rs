@@ -251,6 +251,17 @@ fn input(
     {
         info!(%error, "cannot engage");
     }
+    if keys.just_pressed(KeyCode::KeyJ) && campaign.jump_target().is_some() {
+        match campaign.jump() {
+            Ok(location) => {
+                info!(?location, "jumped");
+                // Entering the state again rebuilds the map for the new place.
+                next.set(AppState::Campaign);
+                return;
+            }
+            Err(error) => info!(%error, "cannot jump"),
+        }
+    }
 
     if keys.just_pressed(KeyCode::Space) {
         if campaign.speed == TimeSpeed::Paused {
