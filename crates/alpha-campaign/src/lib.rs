@@ -18,6 +18,7 @@ pub mod snapshot;
 pub mod standing;
 pub mod state;
 pub mod system;
+mod trade;
 
 pub use campaign::{CRUISE_SPEED, Campaign, Fleet, TimeSpeed};
 pub use dock::{DOCK_RADIUS, Dock, DockError, ItemError, ItemRow, MarketRow, Player, TradeError};

@@ -1,14 +1,16 @@
 //! Contracts stations post for the player (C9). They come from the state of the
 //! system, not from authored content: a station short of a good it consumes
-//! asks for a delivery, and a station with a fleet hostile to the player
+//! asks for a delivery (the goods may be in another system, and the time
+//! allowed covers the flight there and back), and a station with a fleet hostile to the player
 //! nearby posts a bounty on it. Boards are refreshed once a game day: offers
 //! and taken contracts past their deadline go, and stations fill their boards
 //! again. A completed contract pays credits and standing with the issuer's
 //! faction; one that runs out costs standing.
 
-use crate::campaign::Campaign;
+use crate::campaign::{CRUISE_SPEED, Campaign};
 use crate::dock::Dock;
 use crate::fleets::FleetId;
+use crate::jump::crossing_days;
 use crate::system::{Location, StationId};
 use alpha_content::prelude::{FactionId, GoodId};
 use serde::{Deserialize, Serialize};
@@ -132,9 +134,10 @@ impl Campaign {
             ) {
                 continue;
             }
-            let Some(distance) = self.nearest_source(station, &good, qty) else {
+            let Some(days) = self.nearest_source(station, &good, qty) else {
                 continue;
             };
+            let distance = days * CRUISE_SPEED;
             let value = self
                 .here
                 .economy
@@ -150,7 +153,7 @@ impl Campaign {
                 &owner,
                 Task::Delivery { good, qty },
                 reward,
-                rules.delivery_days,
+                f64::from(rules.delivery_days) + f64::from(rules.delivery_slack) * 2.0 * days,
             );
             room -= 1;
         }
@@ -192,7 +195,7 @@ impl Campaign {
                 &owner,
                 Task::Bounty { fleet, name },
                 reward,
-                rules.bounty_days,
+                f64::from(rules.bounty_days),
             );
             room -= 1;
         }
@@ -208,33 +211,55 @@ impl Campaign {
             .any(|c| c.issuer == station && c.system == self.here.location && same(&c.task))
     }
 
-    /// Distance to the nearest other open station holding at least `qty` of
-    /// `good`.
+    /// Days the player's fleet needs to fly from `station` to the nearest
+    /// other open station of the galaxy holding at least `qty` of `good`.
     fn nearest_source(&self, station: StationId, good: &GoodId, qty: u32) -> Option<f64> {
+        let Location::System(home) = self.here.location else {
+            return None;
+        };
+        let space = &self.place(Location::Interstellar)?.system;
         let here = self.here.system.station_position(station, self.day);
-        self.here
-            .system
-            .stations
-            .iter()
-            .filter(|other| other.id != station)
-            .filter(|other| {
-                let state = self.here.economy.station(other.id);
-                !state.abandoned
-                    && state
-                        .stock
-                        .get(good)
-                        .is_some_and(|stock| stock.amount >= f64::from(qty))
+        let pace = f64::from(self.galaxy.interstellar_speed);
+        std::iter::once(&self.here)
+            .chain(&self.away)
+            .filter_map(|state| match state.location {
+                Location::System(id) => Some((id, state)),
+                Location::Interstellar => None,
             })
-            .map(|other| {
-                self.here
+            .flat_map(|(id, state)| {
+                state
                     .system
-                    .station_position(other.id, self.day)
-                    .distance(here)
+                    .stations
+                    .iter()
+                    .filter(move |other| id != home || other.id != station)
+                    .filter(|other| {
+                        let economy = state.economy.station(other.id);
+                        !economy.abandoned
+                            && economy
+                                .stock
+                                .get(good)
+                                .is_some_and(|stock| stock.amount >= f64::from(qty))
+                    })
+                    .map(move |other| {
+                        if id == home {
+                            let there = state.system.station_position(other.id, self.day);
+                            there.distance(here) / CRUISE_SPEED
+                        } else {
+                            crossing_days(
+                                space,
+                                (home, &self.here.system),
+                                here,
+                                (id, &state.system),
+                                self.day,
+                                (CRUISE_SPEED, pace),
+                            )
+                        }
+                    })
             })
             .min_by(f64::total_cmp)
     }
 
-    fn post(&mut self, issuer: StationId, faction: &FactionId, task: Task, reward: i64, days: f32) {
+    fn post(&mut self, issuer: StationId, faction: &FactionId, task: Task, reward: i64, days: f64) {
         let id = ContractId(self.next_contract);
         self.next_contract += 1;
         self.here.offers.push(Contract {
@@ -245,7 +270,7 @@ impl Campaign {
             task,
             reward: reward.max(1),
             standing: f64::from(self.here.economy.rules.contracts.standing_reward),
-            deadline: self.day + f64::from(days),
+            deadline: self.day + days,
         });
     }
 
@@ -613,5 +638,41 @@ mod tests {
         let restored = Campaign::restore(&db, campaign.snapshot()).unwrap();
         assert_eq!(restored.here.offers, campaign.here.offers);
         assert_eq!(restored.next_contract, campaign.next_contract);
+    }
+
+    #[test]
+    fn a_delivery_can_be_for_goods_from_another_system_with_time_for_the_trip() {
+        let db = db();
+        let mut campaign = Campaign::new_galaxy(&db, 11).unwrap();
+        let good = campaign
+            .here
+            .economy
+            .station(StationId(0))
+            .consumed()
+            .next()
+            .expect("station 0 consumes something")
+            .clone();
+        // Nothing of it left in this system, so any source is abroad.
+        for station in &mut campaign.here.economy.stations {
+            if let Some(stock) = station.stock.get_mut(&good) {
+                stock.amount = 0.0;
+            }
+        }
+        campaign.here.offers.clear();
+        campaign.refresh_contracts();
+        let offer = delivery_of(&campaign, &good);
+        let Task::Delivery { qty, .. } = offer.task else {
+            unreachable!()
+        };
+        let days = campaign
+            .nearest_source(StationId(0), &good, qty)
+            .expect("another system has it");
+        let rules = campaign.here.economy.rules.contracts;
+        assert!(days > 1.0, "a trip between systems is long ({days})");
+        let allowed = offer.deadline - campaign.day;
+        let expected =
+            f64::from(rules.delivery_days) + f64::from(rules.delivery_slack) * 2.0 * days;
+        assert!((allowed - expected).abs() < 1e-9, "{allowed} vs {expected}");
+        assert!(allowed > 2.0 * days, "time for the way there and back");
     }
 }

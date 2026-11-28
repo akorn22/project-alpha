@@ -504,6 +504,7 @@ mod tests {
                     position: near,
                     targetable: true,
                 },
+                1.0,
             );
             distance = fleet_mut(&mut campaign, pirate).position.distance(near);
         }
@@ -525,6 +526,7 @@ mod tests {
                 position: far,
                 targetable: true,
             },
+            1.0,
         );
         assert!(matches!(
             fleet_mut(&mut campaign, pirate).plan,
@@ -542,6 +544,7 @@ mod tests {
                 position: here,
                 targetable: false,
             },
+            1.0,
         );
         assert!(matches!(
             fleet_mut(&mut campaign, pirate).plan,

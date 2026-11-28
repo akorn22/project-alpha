@@ -338,7 +338,7 @@ system, then the economy balance pass. Combat balance stays deferred.
 | C8b | Encounter flow: engage order, pre-battle screen with ship selection, reserves deployed mid-fight, retreat at your own edge, flee with breakaway rounds, fatigue | deploy only the warship and bring the Tender in later; retreat and re-engage with fatigue; flee (one breakaway, one escape); engage a trader that tries to flee |
 | C8c | Per-faction standing replacing static relations in every campaign check | attack a neutral trader, become hostile, get refused at its station and chased by its patrols |
 | C9 | Contracts generated from state: deliveries from short stations, bounties on nearby hostile fleets; a job board tab | complete a delivery and a bounty; let one expire and lose standing |
-| C10 | DECISIONS 0037: a galaxy of 15 to 30 systems; C10a galaxy model and every system simulated; C10b J at the shell, the interstellar map, launch windows readout; C10c save version 2 (older saves refused); C10d traders between systems | leave, fly to another system in a good window, trade there, come back to prices that moved for a reason |
+| C10 | DECISIONS 0037: a galaxy of 15 to 30 systems; C10a galaxy model and every system simulated; C10b J at the shell, the interstellar map, launch windows readout; C10c save version 2 (older saves refused); C10d traders between systems (built) | leave, fly to another system in a good window, trade there, come back to prices that moved for a reason |
 | C11 | Generator sizes producers against demand (including imports over lanes); credits created and destroyed per day | at least 90% of stations alive at day 600 over 40 seeds, as a test |
 
 ### C8 design notes
@@ -622,3 +622,30 @@ Added after playing step 5.
     accepting them; you need the goods first (C9 issue).
   * C10d (traders between systems) is not built, so away systems still starve
     or flourish on their own stock.
+
+### As built (C10d: traders and deliveries across the galaxy)
+
+* `alpha_campaign::trade`. Traders are told their next job by `Campaign::
+  plan_traders`, which sees every system; `fleets` flies the plans. A job is
+  (pickup, good, destination, destination system): local jobs as before, and
+  jobs to any other system scored by profit over days with
+  `jump::crossing_days` (out to the shell, across the map at the fleet's speed
+  times `interstellar_speed` to where the target will be, in). The first unit's
+  margin bounds a job's profit, so most candidates are dropped before pricing.
+* New plans `Pickup { abroad }`, `Leave` (flying out to 1.05 shells) and
+  `Transit` (on the interstellar map). `Campaign::transfer_fleets` moves a
+  trader beyond its shell onto the map beside its system's marker, and a
+  trader near its target's marker into that system on the side it came from.
+  Fleet ids stay unique; restoring checks that bound traders name a station
+  that exists. Save format 3.
+* A galaxy of 15 to 30 systems with traders crossing costs about ten times the
+  simulation time of one without, still well under a frame at x100.
+* Deliveries (C9) take their source from the whole galaxy. The reward's
+  distance is the flight at cruise speed; the deadline is `delivery_days` (now
+  5) plus `delivery_slack` (1.5) times the flight there and back, so a delivery
+  can be fetched after accepting it. A station asks only if some open station
+  has the goods.
+* Known gaps: traders know every market at once; a trader destroyed in transit
+  is not rebuilt; the other C10b items (readout at the horizon, pirates beside
+  the start yard) stand.
+

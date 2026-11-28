@@ -895,3 +895,32 @@ open: a lane graph, or free flight on an interstellar map.
 **Consequences:** fleet ids become unique across the galaxy and contracts name
 their system. Visibility (sensors, signature, running dark, smuggling) is a
 later milestone that builds on the interstellar map.
+
+## 0038 — Traders and deliveries across the galaxy
+
+**Context:** with the galaxy simulated and jumps in (0037), a system still
+traded only with itself, and a delivery contract gave ten days whatever the
+distance, so the player had to hold the goods before accepting it.
+
+**Decision:**
+
+* **Traders cross.** A trader scores a job to another system as it scores a
+  local one, profit over days, with the whole trip counted: to the pickup, out
+  to the shell, across the interstellar map to where the target will be when it
+  gets there, and in. It flies out radially, jumps beyond the shell and appears
+  beside its system's marker as the player does, flies as a fleet of the
+  interstellar map (so the player can meet and engage it there), and enters the
+  target system on the side it came from. Launch windows therefore matter to
+  traders too.
+* **Traders see every market at once.** A shortcut: price news does not travel.
+  It is the first thing visibility should replace.
+* **A trader destroyed in transit is not rebuilt**, since interstellar space
+  has no yard.
+* **Deliveries look at the galaxy.** A station short of a good asks for it if
+  any open station in the galaxy has that much. The distance behind the premium
+  is the flight at cruise speed. The time allowed is `delivery_days` plus
+  `delivery_slack` times the flight there and back, so it can be done after
+  accepting.
+* **Save format 3:** plans of traders in flight are saved; older saves are
+  refused (0037).
+

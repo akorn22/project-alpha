@@ -1306,11 +1306,14 @@ pub struct ContractsDef {
     pub short_ratio: f32,
     /// Smallest and largest delivery asked for, in units.
     pub delivery_qty: [u32; 2],
-    /// Game days to complete a delivery.
+    /// Game days allowed for a delivery on top of the trip: the flight to the
+    /// nearest station that has the goods and back, times `delivery_slack`.
     pub delivery_days: f32,
+    pub delivery_slack: f32,
     /// A delivery pays the goods' base value times
     /// `1 + delivery_premium + premium_per_1000 * distance / 1000`, where the
-    /// distance is to the nearest other station that has the goods.
+    /// distance is how far the nearest other station that has the goods is, in
+    /// the galaxy, as a flight at cruise speed.
     pub delivery_premium: f32,
     pub premium_per_1000: f32,
     /// A station posts a bounty on a fleet hostile to the player within this
@@ -1333,7 +1336,8 @@ impl Default for ContractsDef {
             max_active: 5,
             short_ratio: 0.5,
             delivery_qty: [10, 80],
-            delivery_days: 10.0,
+            delivery_days: 5.0,
+            delivery_slack: 1.5,
             delivery_premium: 0.3,
             premium_per_1000: 0.25,
             bounty_radius: 800.0,

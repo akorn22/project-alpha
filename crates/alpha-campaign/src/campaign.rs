@@ -274,6 +274,12 @@ impl Campaign {
             .find(|state| state.location == location)
     }
 
+    pub(crate) fn place_mut(&mut self, location: Location) -> Option<&mut SystemState> {
+        std::iter::once(&mut self.here)
+            .chain(&mut self.away)
+            .find(|state| state.location == location)
+    }
+
     /// Recompute the hold's capacity from the fleet's hulls and fitted holds.
     /// Call it after any refit.
     ///
@@ -308,12 +314,15 @@ impl Campaign {
             position: self.fleet.position,
             targetable: self.docked.is_none(),
         };
-        self.here.advance(self.day, dt, presence);
+        let pace = f64::from(self.galaxy.interstellar_speed);
+        self.here.advance(self.day, dt, presence, pace);
         self.here.process_rebuilds(self.day);
         for state in &mut self.away {
-            state.advance(self.day, dt, fleets::Presence::absent());
+            state.advance(self.day, dt, fleets::Presence::absent(), pace);
             state.process_rebuilds(self.day);
         }
+        self.plan_traders();
+        self.transfer_fleets();
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let today = self.day.max(0.0) as u64;
         if today != self.contracts_day {

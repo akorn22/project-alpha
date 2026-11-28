@@ -1,4 +1,4 @@
-//! Saving and restoring a campaign (save format 2, DECISIONS 0035 and 0037).
+//! Saving and restoring a campaign (save format 3, DECISIONS 0035, 0037 and 0038).
 //!
 //! Every star system and interstellar space are pure functions of their seeds
 //! and the content, so a snapshot holds only what has changed since a fresh
@@ -149,7 +149,14 @@ fn restore_state(
     {
         let plan_ok = match &fleet.plan {
             Plan::Docked { station, .. } | Plan::Deliver { station } => station_ok(*station),
-            Plan::Pickup { station, dest, .. } => station_ok(*station) && station_ok(*dest),
+            // A destination in another system is checked with the others below.
+            Plan::Pickup {
+                station,
+                dest,
+                abroad,
+                ..
+            } => station_ok(*station) && (abroad.is_some() || station_ok(*dest)),
+            Plan::Leave { .. } | Plan::Transit { .. } => true,
             Plan::Patrol { to } => station_ok(*to),
             Plan::Lurk { body } | Plan::Intercept { home: body } => usize::from(body.0) < bodies,
         };
@@ -168,6 +175,36 @@ fn restore_state(
         rebuilds: saved.rebuilds,
         offers: saved.offers,
     })
+}
+
+/// Check that the traders bound for another system name a station that is
+/// there.
+fn check_destinations(states: &[SystemState]) -> Result<(), RestoreError> {
+    let stations = |id: SystemId| {
+        states
+            .iter()
+            .find(|state| state.location == Location::System(id))
+            .map(|state| state.economy.stations.len())
+    };
+    for fleet in states.iter().flat_map(|state| &state.fleets) {
+        let (to, dest) = match &fleet.plan {
+            Plan::Leave { to, dest }
+            | Plan::Transit { to, dest }
+            | Plan::Pickup {
+                abroad: Some(to),
+                dest,
+                ..
+            } => (*to, *dest),
+            _ => continue,
+        };
+        if stations(to).is_none_or(|count| usize::from(dest.0) >= count) {
+            return mismatch(format!(
+                "fleet {} is bound for a station that is not there",
+                fleet.id.0
+            ));
+        }
+    }
+    Ok(())
 }
 
 impl Campaign {
@@ -237,6 +274,7 @@ impl Campaign {
             };
             states.push(restore_state(db, system, place)?);
         }
+        check_destinations(&states)?;
         let mut states = states.into_iter();
         let Some(here) = states.next() else {
             return mismatch("the save has no place for the fleet");

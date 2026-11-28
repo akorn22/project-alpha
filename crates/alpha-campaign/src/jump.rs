@@ -6,7 +6,7 @@
 //! [`Campaign::window`] tells how long it takes now and when it is shortest.
 
 use crate::campaign::{CRUISE_SPEED, Campaign};
-use crate::system::{BodyId, Location, SystemId};
+use crate::system::{BodyId, Location, System, SystemId};
 use glam::DVec2;
 
 /// Where a jump from here would take the fleet.
@@ -38,6 +38,48 @@ pub struct Window {
     /// The shortest trip within the coming days, and how long to wait for it.
     pub best: f64,
     pub wait: f64,
+}
+
+/// A fleet jumping out appears this multiple of the entry radius from the
+/// system's marker; one jumping in appears at this fraction of the shell's
+/// radius.
+pub(crate) const EXIT_OFFSET: f64 = 1.1;
+pub(crate) const ENTER_INSET: f64 = 0.98;
+
+/// Days to fly from `from` to the marker of `target`, leaving on `depart` at
+/// `speed`. The marker keeps moving during the trip, so the arrival point is
+/// found by a few rounds of "where will it be when we get there".
+pub(crate) fn transit_days(
+    space: &System,
+    from: DVec2,
+    target: SystemId,
+    depart: f64,
+    speed: f64,
+) -> f64 {
+    let mut days = 0.0;
+    for _ in 0..4 {
+        let to = space.body_position(BodyId(target.0), depart + days);
+        days = from.distance(to) / speed;
+    }
+    days
+}
+
+/// Days for a fleet of `speed` to go from `from`, a position in the system
+/// `home`, to just inside the shell of `to`: out to the shell, across the
+/// interstellar map to where `to` will be, and in. `pace` is the speed factor
+/// between the systems. `depart` is the day it sets out.
+pub(crate) fn crossing_days(
+    space: &System,
+    (home_id, home): (SystemId, &System),
+    from: DVec2,
+    (to_id, to): (SystemId, &System),
+    depart: f64,
+    (speed, pace): (f64, f64),
+) -> f64 {
+    let leave = (home.edge_radius - from.length()).max(0.0) / speed;
+    let marker = space.body_position(BodyId(home_id.0), depart + leave);
+    let crossing = transit_days(space, marker, to_id, depart + leave, speed * pace);
+    leave + crossing + to.edge_radius * ENTER_INSET / speed
 }
 
 /// Days ahead [`Campaign::window`] looks for the best departure.
@@ -103,7 +145,7 @@ impl Campaign {
             (JumpTarget::Out, Location::System(id)) => {
                 let marker = self.galactic(id, self.day).ok_or(JumpError::NowhereToGo)?;
                 let side = self.fleet.position.normalize_or(DVec2::X);
-                (Location::Interstellar, marker + side * entry * 1.1)
+                (Location::Interstellar, marker + side * entry * EXIT_OFFSET)
             }
             (JumpTarget::In(id), _) => {
                 let marker = self.galactic(id, self.day).ok_or(JumpError::NowhereToGo)?;
@@ -111,7 +153,7 @@ impl Campaign {
                 let edge = self
                     .place(Location::System(id))
                     .map_or(0.0, |state| state.system.edge_radius);
-                (Location::System(id), side * edge * 0.98)
+                (Location::System(id), side * edge * ENTER_INSET)
             }
             (JumpTarget::Out, Location::Interstellar) => return Err(JumpError::NowhereToGo),
         };
@@ -130,9 +172,7 @@ impl Campaign {
     }
 
     /// The trip to `system` from where the fleet is: from its system's marker
-    /// when in a system, from its position in interstellar space. The target
-    /// keeps moving during the trip, so the arrival point is found by a few
-    /// rounds of "where will it be when we get there".
+    /// when in a system, from its position in interstellar space.
     #[must_use]
     pub fn window(&self, system: SystemId) -> Option<Window> {
         let from_at = |day: f64| -> Option<DVec2> {
@@ -142,14 +182,11 @@ impl Campaign {
             }
         };
         let speed = CRUISE_SPEED * f64::from(self.galaxy.interstellar_speed);
+        let space = &self.place(Location::Interstellar)?.system;
         let trip = |depart: f64| -> Option<f64> {
             let from = from_at(depart)?;
-            let mut days = 0.0;
-            for _ in 0..4 {
-                let to = self.galactic(system, depart + days)?;
-                days = from.distance(to) / speed;
-            }
-            Some(days)
+            self.galactic(system, depart)?;
+            Some(transit_days(space, from, system, depart, speed))
         };
         let now = trip(self.day)?;
         let (wait, best) = (0..=WINDOW_HORIZON_DAYS)

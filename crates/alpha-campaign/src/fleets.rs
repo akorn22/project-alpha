@@ -3,10 +3,12 @@
 //!
 //! They live in the same abstract system space as the player's fleet. Nothing
 //! here uses money: a trader reads prices as a signal, then moves stock from
-//! one station to another (see `docs/ECONOMY.md`).
+//! one station to another, in its own system or in another one (see
+//! `docs/ECONOMY.md`). A trader picks its jobs in [`crate::trade`], which can
+//! see every system; this module flies the plans.
 
 use crate::economy::{Buyer, Economy};
-use crate::system::{BodyId, BodyKind, StationId, System};
+use crate::system::{BodyId, BodyKind, StationId, System, SystemId};
 use alpha_content::prelude::{
     ContentDb, FactionId, FleetRole, FleetTemplateDef, FleetTemplateId, GoodId, ShipSpawn,
 };
@@ -22,9 +24,11 @@ const DOCK_DAYS: f64 = 0.25;
 /// Days a patrol stays at each station.
 const PATROL_DAYS: f64 = 2.0;
 /// Days before an idle trader looks for a job again.
-const RETRY_DAYS: f64 = 1.0;
+pub(crate) const RETRY_DAYS: f64 = 1.0;
 /// A job must clear this much profit over its cost to be worth the trip.
-const MIN_MARGIN: f64 = 0.02;
+pub(crate) const MIN_MARGIN: f64 = 0.02;
+/// A trader leaving a system flies out to this multiple of the shell's radius.
+const EXIT_RADIUS: f64 = 1.05;
 /// How far from the belt marker a pirate loiters, in system units.
 const LURK_RADIUS: f64 = 12.0;
 /// A hostile fleet that sees the player this close leaves its post to
@@ -40,14 +44,21 @@ pub struct FleetId(pub u16);
 pub enum Plan {
     /// Docked until day `until`, then looks for the next job.
     Docked { station: StationId, until: f64 },
-    /// A trader flying empty to `station` to buy `good` for `dest`.
+    /// A trader flying empty to `station` to buy `good` for `dest`, which is
+    /// in the system `abroad` when that is set and in this one otherwise.
     Pickup {
         station: StationId,
         good: GoodId,
         dest: StationId,
+        abroad: Option<SystemId>,
     },
     /// A trader flying its cargo to `station` to sell it.
     Deliver { station: StationId },
+    /// A trader flying out of the system, to jump to system `to` where `dest`
+    /// buys its cargo. It jumps beyond the shell, as the player does.
+    Leave { to: SystemId, dest: StationId },
+    /// A trader on the interstellar map, flying to system `to`.
+    Transit { to: SystemId, dest: StationId },
     /// A patrol flying to its next station.
     Patrol { to: StationId },
     /// A pirate waiting at a belt.
@@ -264,15 +275,9 @@ fn place(
     })
 }
 
-/// A trade a trader could do: buy `qty` of `good` at `from`, sell at `to`.
-struct Job {
-    from: StationId,
-    to: StationId,
-    good: GoodId,
-    score: f64,
-}
-
-/// Advance every fleet by `dt` game days.
+/// Advance every fleet by `dt` game days. `pace` multiplies the fleets' speed
+/// where they are: the interstellar speed factor between the systems, one in
+/// them.
 pub fn advance(
     fleets: &mut [NpcFleet],
     system: &System,
@@ -280,9 +285,10 @@ pub fn advance(
     day: f64,
     dt: f64,
     player: Presence,
+    pace: f64,
 ) {
     for fleet in fleets {
-        step_fleet(fleet, system, economy, day, dt, player);
+        step_fleet(fleet, system, economy, day, dt, player, pace);
     }
 }
 
@@ -310,6 +316,7 @@ fn step_fleet(
     day: f64,
     dt: f64,
     player: Presence,
+    pace: f64,
 ) {
     if day < fleet.stunned_until {
         return;
@@ -325,7 +332,8 @@ fn step_fleet(
                     ship.condition = None;
                 }
             }
-            if day >= until {
+            // Traders are told their next job by `crate::trade`.
+            if day >= until && fleet.role == FleetRole::Patrol {
                 decide(fleet, system, economy, station, day);
             }
         }
@@ -333,10 +341,18 @@ fn step_fleet(
             station,
             good,
             dest,
+            abroad,
         } => {
             if fly(fleet, system.station_position(station, day), dt) {
-                pick_up(fleet, system, economy, station, &good, dest, day);
+                pick_up(fleet, system, economy, station, &good, (dest, abroad), day);
             }
+        }
+        Plan::Leave { .. } => {
+            let out = fleet.position.normalize_or(DVec2::X) * system.edge_radius * EXIT_RADIUS;
+            fly(fleet, out, dt);
+        }
+        Plan::Transit { to, .. } => {
+            fly(fleet, system.body_position(BodyId(to.0), day), dt * pace);
         }
         Plan::Deliver { station } => {
             if fly(fleet, system.station_position(station, day), dt) {
@@ -379,53 +395,15 @@ fn sees(fleet: &NpcFleet, economy: &Economy, day: f64, player: Presence, range: 
         && fleet.position.distance(player.position) <= range
 }
 
-/// Pick the next job for a fleet docked at `at`.
+/// Pick the next stop for a patrol docked at `at`.
 fn decide(fleet: &mut NpcFleet, system: &System, economy: &Economy, at: StationId, day: f64) {
-    match fleet.role {
-        FleetRole::Trader => {
-            let job = if let Some((good, _)) = fleet.cargo.iter().next() {
-                best_sale(fleet, system, economy, at, good, day)
-            } else {
-                best_job(fleet, system, economy, at, day)
-            };
-            fleet.plan = match job {
-                Some(Next::Deliver(station)) => Plan::Deliver { station },
-                Some(Next::Pickup {
-                    station,
-                    good,
-                    dest,
-                }) => Plan::Pickup {
-                    station,
-                    good,
-                    dest,
-                },
-                None => Plan::Docked {
-                    station: at,
-                    until: day + RETRY_DAYS,
-                },
-            };
-        }
-        FleetRole::Patrol => {
-            let next = next_patrol_stop(fleet, system, economy, at);
-            fleet.plan = match next {
-                Some(to) => Plan::Patrol { to },
-                None => Plan::Docked {
-                    station: at,
-                    until: day + RETRY_DAYS,
-                },
-            };
-        }
-        FleetRole::Pirate => {}
-    }
-}
-
-enum Next {
-    Deliver(StationId),
-    Pickup {
-        station: StationId,
-        good: GoodId,
-        dest: StationId,
-    },
+    fleet.plan = match next_patrol_stop(fleet, system, economy, at) {
+        Some(to) => Plan::Patrol { to },
+        None => Plan::Docked {
+            station: at,
+            until: day + RETRY_DAYS,
+        },
+    };
 }
 
 /// The next station on a patrol: the next one of the fleet's own faction by
@@ -449,139 +427,41 @@ fn next_patrol_stop(
         })
 }
 
-fn days_between(fleet: &NpcFleet, from: DVec2, to: DVec2) -> f64 {
-    from.distance(to) / fleet.speed
-}
-
-/// Where to sell the cargo a trader already holds.
-fn best_sale(
-    fleet: &NpcFleet,
-    system: &System,
-    economy: &Economy,
-    at: StationId,
-    good: &GoodId,
-    day: f64,
-) -> Option<Next> {
-    let units = *fleet.cargo.get(good)?;
-    let here = system.station_position(at, day);
-    system
-        .stations
-        .iter()
-        .filter(|station| station.id != at)
-        .filter_map(|station| {
-            let income = economy
-                .sell_income_as(
-                    station.id,
-                    good,
-                    units.min(economy.max_sell_as(station.id, good, Buyer::Npc)),
-                    Buyer::Npc,
-                )
-                .ok()?;
-            let days = days_between(fleet, here, system.station_position(station.id, day));
-            Some((station.id, income / (days + 1.0)))
-        })
-        .max_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(station, _)| Next::Deliver(station))
-}
-
-/// The best (source, destination, good) for an empty trader at `at`.
-fn best_job(
-    fleet: &NpcFleet,
-    system: &System,
-    economy: &Economy,
-    at: StationId,
-    day: f64,
-) -> Option<Next> {
-    let here = system.station_position(at, day);
-    let mut best: Option<Job> = None;
-    for (good, info) in &economy.goods {
-        let units_by_volume = whole(fleet.capacity / info.volume);
-        if units_by_volume == 0 {
-            continue;
-        }
-        for from in &system.stations {
-            let Ok((buy_first, _)) = economy.quote_as(from.id, good, Buyer::Npc) else {
-                continue;
-            };
-            let available = economy.max_buy_as(from.id, good, Buyer::Npc);
-            if available == 0 {
-                continue;
-            }
-            for to in &system.stations {
-                if to.id == from.id {
-                    continue;
-                }
-                // Cheap rejection: the first unit must sell for more than it cost.
-                let Ok((_, sell_first)) = economy.quote_as(to.id, good, Buyer::Npc) else {
-                    continue;
-                };
-                if sell_first <= buy_first * (1.0 + MIN_MARGIN) {
-                    continue;
-                }
-                let room = economy.max_sell_as(to.id, good, Buyer::Npc);
-                let qty = units_by_volume.min(available).min(room);
-                if qty == 0 {
-                    continue;
-                }
-                let (Ok(cost), Ok(income)) = (
-                    economy.buy_cost_as(from.id, good, qty, Buyer::Npc),
-                    economy.sell_income_as(to.id, good, qty, Buyer::Npc),
-                ) else {
-                    continue;
-                };
-                let profit = income - cost;
-                if profit <= cost * MIN_MARGIN {
-                    continue;
-                }
-                let there = system.station_position(from.id, day);
-                let days = days_between(fleet, here, there)
-                    + days_between(fleet, there, system.station_position(to.id, day));
-                let score = profit / (days + 1.0);
-                if best.as_ref().is_none_or(|job| score > job.score) {
-                    best = Some(Job {
-                        from: from.id,
-                        to: to.id,
-                        good: good.clone(),
-                        score,
-                    });
-                }
-            }
-        }
-    }
-    best.map(|job| Next::Pickup {
-        station: job.from,
-        good: job.good,
-        dest: job.to,
-    })
-}
-
-/// A trader reached the source: buy what the destination will still take.
+/// A trader reached the source: buy what the destination will still take. A
+/// destination in another system cannot be looked at from here, so there the
+/// trader buys what fits and what the station has.
 fn pick_up(
     fleet: &mut NpcFleet,
     system: &System,
     economy: &mut Economy,
     station: StationId,
     good: &GoodId,
-    dest: StationId,
+    (dest, abroad): (StationId, Option<SystemId>),
     day: f64,
 ) {
     let volume = economy.goods[good].volume;
-    let qty = whole(fleet.capacity / volume)
-        .min(economy.max_buy_as(station, good, Buyer::Npc))
-        .min(economy.max_sell_as(dest, good, Buyer::Npc));
-    let worthwhile = qty > 0
-        && match (
-            economy.buy_cost_as(station, good, qty, Buyer::Npc),
-            economy.sell_income_as(dest, good, qty, Buyer::Npc),
-        ) {
-            (Ok(cost), Ok(income)) => income > cost * (1.0 + MIN_MARGIN),
-            _ => false,
-        };
+    let mut qty = whole(fleet.capacity / volume).min(economy.max_buy_as(station, good, Buyer::Npc));
+    let worthwhile = if abroad.is_some() {
+        qty > 0
+    } else {
+        qty = qty.min(economy.max_sell_as(dest, good, Buyer::Npc));
+        qty > 0
+            && match (
+                economy.buy_cost_as(station, good, qty, Buyer::Npc),
+                economy.sell_income_as(dest, good, qty, Buyer::Npc),
+            ) {
+                (Ok(cost), Ok(income)) => income > cost * (1.0 + MIN_MARGIN),
+                _ => false,
+            }
+    };
     fleet.position = system.station_position(station, day);
     if worthwhile {
         economy.remove_stock(station, good, qty);
         fleet.cargo.insert(good.clone(), qty);
-        fleet.plan = Plan::Deliver { station: dest };
+        fleet.plan = match abroad {
+            Some(to) => Plan::Leave { to, dest },
+            None => Plan::Deliver { station: dest },
+        };
     } else {
         // The opportunity is gone: look again from here.
         fleet.plan = Plan::Docked {
@@ -616,7 +496,7 @@ fn deliver(fleet: &mut NpcFleet, economy: &mut Economy, station: StationId, day:
 
 /// Whole units in a nonnegative amount.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn whole(amount: f64) -> u32 {
+pub(crate) fn whole(amount: f64) -> u32 {
     amount.max(0.0).min(f64::from(u32::MAX)).floor() as u32
 }
 
@@ -756,7 +636,10 @@ mod tests {
                 day,
                 dt,
                 Presence::absent(),
+                1.0,
             );
+            campaign.day = day;
+            campaign.plan_traders();
         }
         let after = total_goods(&campaign);
         assert!(
@@ -831,7 +714,10 @@ mod tests {
                 day,
                 dt,
                 Presence::absent(),
+                1.0,
             );
+            campaign.day = day;
+            campaign.plan_traders();
         }
         for (good, amount) in frozen {
             assert_eq!(
@@ -860,6 +746,7 @@ mod tests {
                     day,
                     dt,
                     Presence::absent(),
+                    1.0,
                 );
                 for fleet in &campaign.here.fleets {
                     match &fleet.plan {

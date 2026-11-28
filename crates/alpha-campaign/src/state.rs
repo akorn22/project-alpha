@@ -54,8 +54,15 @@ impl SystemState {
     }
 
     /// Run the economy up to `day`, one tick per game hour, and move the fleets
-    /// by `dt` days. `presence` is the player as the fleets here see it.
-    pub(crate) fn advance(&mut self, day: f64, dt: f64, presence: Presence) {
+    /// by `dt` days. `presence` is the player as the fleets here see it, and
+    /// `interstellar_speed` the speed factor of fleets between the systems.
+    pub(crate) fn advance(
+        &mut self,
+        day: f64,
+        dt: f64,
+        presence: Presence,
+        interstellar_speed: f64,
+    ) {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let due = (day * 24.0).floor() as u64;
         while self.economy.hours < due {
@@ -68,6 +75,10 @@ impl SystemState {
             day,
             dt,
             presence,
+            match self.location {
+                Location::Interstellar => interstellar_speed,
+                Location::System(_) => 1.0,
+            },
         );
     }
 
