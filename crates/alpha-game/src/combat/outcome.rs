@@ -11,7 +11,12 @@ pub(super) fn check_outcome(
     player: Query<&Health, With<PlayerShip>>,
     ships: Query<(&Health, &Team), Without<PlayerShip>>,
     mut next: ResMut<NextState<AppState>>,
+    campaign_battle: Option<Res<crate::campaign::CampaignBattle>>,
 ) {
+    // A campaign round ends on its own terms (see `campaign::battle`).
+    if campaign_battle.is_some() {
+        return;
+    }
     // A missing/despawned player must never turn a mutual kill into a win.
     let Ok(player) = player.single() else {
         return;

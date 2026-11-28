@@ -195,25 +195,6 @@ pub fn goto(state: &ShipState, point: Vec2, params: &AiParams) -> ControlInput {
     }
 }
 
-/// Run away from a threat, boosting when possible.
-#[must_use]
-pub fn retreat(state: &ShipState, threat: Vec2, params: &AiParams) -> ControlInput {
-    let away = state.pos - threat;
-    let desired = if away.length_squared() > 1.0 {
-        away.to_angle()
-    } else {
-        state.heading
-    };
-    let error = angle_difference(state.heading, desired);
-    let turn = steer(state, desired, params);
-    ControlInput {
-        throttle: 1.0,
-        turn,
-        boost: error.abs() < 0.5,
-        ..Default::default()
-    }
-}
-
 /// Hold position: face the target, shoot when possible, do not move.
 #[must_use]
 pub fn hold(state: &ShipState, target_pos: Vec2, params: &AiParams) -> AiControl {
@@ -383,23 +364,6 @@ mod tests {
         let params = AiParams::default();
         let control = goto(&state, Vec2::new(0.0, 100.0), &params);
         assert!(control.turn > 0.0, "expected a left turn");
-    }
-
-    #[test]
-    fn retreat_heads_away_and_boosts() {
-        let params = AiParams::default();
-        // Already facing away from the threat: full throttle and boost.
-        let facing_away = state_at(Vec2::ZERO, PI);
-        let control = retreat(&facing_away, Vec2::new(100.0, 0.0), &params);
-        assert!(control.throttle > 0.0);
-        assert!(control.turn.abs() < 1e-6);
-        assert!(control.boost);
-
-        // Facing the threat: it turns around without boosting yet.
-        let facing_threat = state_at(Vec2::ZERO, 0.0);
-        let control = retreat(&facing_threat, Vec2::new(100.0, 0.0), &params);
-        assert!(control.turn.abs() > 0.0);
-        assert!(control.throttle > 0.0);
     }
 
     #[test]

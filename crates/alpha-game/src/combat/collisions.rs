@@ -34,6 +34,7 @@ pub fn ship_collisions(
         )>,
     )>,
     mut next: ResMut<NextState<AppState>>,
+    campaign_battle: Option<Res<crate::campaign::CampaignBattle>>,
 ) {
     // Snapshot every living ship. Sort by entity so the response is
     // deterministic regardless of query iteration order.
@@ -169,7 +170,8 @@ pub fn ship_collisions(
                 radius: body.radius(),
             });
             commands.entity(entity).despawn();
-            if player.is_some() {
+            // In a campaign round another ship takes over (see `campaign::retreat`).
+            if player.is_some() && campaign_battle.is_none() {
                 next.set(AppState::Dead);
             }
         }

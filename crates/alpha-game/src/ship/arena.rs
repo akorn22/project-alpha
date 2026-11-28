@@ -31,6 +31,31 @@ impl Plugin for ArenaPlugin {
 #[derive(Resource, Debug, Clone, Copy)]
 pub struct Arena(pub ArenaBounds);
 
+/// Depth of the band along a side's own edge where its ships can leave a
+/// campaign fight (the edge behind where the side started).
+const RETREAT_BAND: f32 = 200.0;
+
+impl Arena {
+    /// The x coordinate the ships of `team` fly to when they retreat: inside the
+    /// band at their own edge (the player's side starts on the left).
+    pub fn retreat_x(&self, team: Team) -> f32 {
+        let x = self.0.half_extents.x - RETREAT_BAND * 0.5;
+        match team {
+            Team::Player => -x,
+            Team::Hostile => x,
+        }
+    }
+
+    /// Whether `position` is in the retreat band of `team`.
+    pub fn at_retreat_edge(&self, team: Team, position: Vec2) -> bool {
+        let inside = self.0.half_extents.x - RETREAT_BAND;
+        match team {
+            Team::Player => position.x <= -inside,
+            Team::Hostile => position.x >= inside,
+        }
+    }
+}
+
 /// Which slot of the scenario a ship was spawned from: its side and its index in
 /// that side's list (the player is the first of its side, allies follow).
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]

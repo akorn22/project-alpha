@@ -375,6 +375,7 @@ fn select_ai_targets(
 #[allow(clippy::type_complexity)]
 fn apply_ai_input(
     command: Res<FleetCommand>,
+    arena: Option<Res<Arena>>,
     mut pilots: Query<
         (
             &mut ShipBody,
@@ -414,13 +415,16 @@ fn apply_ai_input(
                         has_target && ai::hold(&body.state, target.position, &pilot.params).fire;
                     ai::goto(&body.state, point, &pilot.params)
                 }
-                FleetOrder::Retreat => {
-                    if has_target {
-                        ai::retreat(&body.state, target.position, &pilot.params)
-                    } else {
-                        ControlInput::default()
-                    }
-                }
+                FleetOrder::Retreat => match &arena {
+                    // Fall back to our own edge; in a campaign fight, leaving
+                    // there takes the ship out of the round.
+                    Some(arena) => ai::goto(
+                        &body.state,
+                        Vec2::new(arena.retreat_x(*team), body.state.pos.y),
+                        &pilot.params,
+                    ),
+                    None => ControlInput::default(),
+                },
                 FleetOrder::Hold => {
                     if has_target {
                         let decision = ai::hold(&body.state, target.position, &pilot.params);

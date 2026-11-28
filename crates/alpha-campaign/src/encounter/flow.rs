@@ -76,6 +76,8 @@ pub enum Fate {
     Destroyed,
     /// Still there, with the damage it carries (`None` for none).
     Survived(Option<ShipCondition>),
+    /// Left the round at its side's edge, with the damage it carries.
+    Retreated(Option<ShipCondition>),
 }
 
 /// What a round did to every ship in it, by arena slot (see [`Round`]).
@@ -423,7 +425,7 @@ impl Campaign {
         assert_eq!(result.enemy.len(), round.enemy_slots().len(), "enemy slots");
         let carry = |ships: &mut [ShipSpawn], slots: &[usize], fates: &[Fate]| {
             for (slot, fate) in slots.iter().zip(fates) {
-                if let Fate::Survived(condition) = fate {
+                if let Fate::Survived(condition) | Fate::Retreated(condition) = fate {
                     ships[*slot].condition.clone_from(condition);
                 }
             }
@@ -683,5 +685,28 @@ mod tests {
             enemy: vec![Fate::Destroyed; enemies],
         });
         assert_eq!(after.unwrap().ships_lost, 1);
+    }
+
+    #[test]
+    fn a_fleet_that_retreats_comes_back_to_the_pre_battle_screen() {
+        let db = db();
+        let (mut campaign, pirate) = beside_pirate(&db);
+        campaign.engage(pirate).unwrap();
+        campaign.fight().unwrap();
+        let enemies = enemy_ships(&campaign, pirate);
+        let hurt = ShipCondition {
+            structure: 0.5,
+            armor: Vec::new(),
+            modules: Vec::new(),
+        };
+        let after = campaign.finish_round(&RoundResult {
+            player: vec![Fate::Retreated(Some(hurt.clone())), Fate::Destroyed],
+            enemy: survived(enemies),
+        });
+        assert!(after.is_none(), "the retreated ship can fight again");
+        assert_eq!(campaign.ships[0].condition, Some(hurt));
+        let encounter = campaign.pre_battle().unwrap();
+        assert_eq!(encounter.player(), &[Status::Deployed, Status::Destroyed]);
+        assert!(encounter.can_fight());
     }
 }

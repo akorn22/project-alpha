@@ -439,3 +439,23 @@ system, then the economy balance pass. Combat balance stays deferred.
   acts once NPC fleets hold ships back.
 * A side whose deployed ships are all gone ends the round even with reserves
   left; the encounter then returns to the pre-battle screen.
+
+### As built (C8b, step 4: retreat)
+
+* Each side's retreat band is the 200 units along the arena edge behind where
+  it started (`Arena::at_retreat_edge`). A ship can leave there while a working,
+  undisrupted engine pushes it forward (`campaign::retreat::can_retreat`).
+* The flown ship gets a prompt in the band ("Y: retreat from the fight", or
+  that its main engines are down). Wingmen under the fleet's retreat order fly
+  to the band and leave on arrival. `FleetOrder::Retreat` now means "fall back
+  to our edge" in every fight; the old "turn away from the threat" steering is
+  gone.
+* When the flown ship is destroyed or leaves, the first ship of the fleet still
+  in the arena is flown instead.
+* A campaign round now ends when one side has no ship left in the arena
+  (destroyed or retreated), read straight from the tally; campaign fights no
+  longer go through the Dead and Victory states. A retreated ship keeps its
+  damage and is available in the next pre-battle phase.
+* The combat feed reports a ship that left as "… left the fight", not
+  destroyed (`ShipLeft` message).
+* Hostile ships never decide to retreat yet (deferred, as planned).

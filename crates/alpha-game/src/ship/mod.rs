@@ -51,9 +51,14 @@ pub use systems::{Jamming, ShipSystems};
 
 pub struct ShipPlugin;
 
+/// A ship left the fight without being destroyed (a campaign retreat). Sent
+/// as its entity is despawned, so the HUD does not report it as destroyed.
+#[derive(Message, Debug, Clone, Copy)]
+pub struct ShipLeft(pub Entity);
+
 impl Plugin for ShipPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
+        app.add_message::<ShipLeft>().add_systems(
             RunFixedMainLoop,
             spawn::interpolate_ships.in_set(RunFixedMainLoopSystems::AfterFixedMainLoop),
         );

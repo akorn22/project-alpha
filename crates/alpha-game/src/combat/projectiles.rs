@@ -325,6 +325,7 @@ pub(super) fn apply_impacts(
     mut commands: Commands,
     mut fx: MessageWriter<FxEvent>,
     mut next: ResMut<NextState<AppState>>,
+    campaign_battle: Option<Res<crate::campaign::CampaignBattle>>,
     mut impacts: MessageReader<ProjectileImpact>,
     rules: Option<Res<CombatRules>>,
     mut ships: Query<(
@@ -425,7 +426,8 @@ pub(super) fn apply_impacts(
                 radius: body.radius(),
             });
             commands.entity(impact.target).despawn();
-            if player.is_some() {
+            // In a campaign round another ship takes over (see `campaign::retreat`).
+            if player.is_some() && campaign_battle.is_none() {
                 next.set(AppState::Dead);
             }
         }

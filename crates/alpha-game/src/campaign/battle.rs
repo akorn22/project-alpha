@@ -43,17 +43,10 @@ impl Plugin for BattlePlugin {
             )
             .add_systems(
                 Last,
-                update_tally
+                (update_tally, end_round)
+                    .chain()
                     .run_if(in_state(AppState::Combat))
                     .run_if(resource_exists::<BattleTally>),
-            )
-            .add_systems(
-                OnEnter(AppState::Victory),
-                resolve.run_if(resource_exists::<CampaignBattle>),
-            )
-            .add_systems(
-                OnEnter(AppState::Dead),
-                resolve.run_if(resource_exists::<CampaignBattle>),
             );
     }
 }
@@ -68,8 +61,13 @@ fn begin_tally(mut commands: Commands, battle: Res<CampaignBattle>) {
 
 fn update_tally(mut tally: ResMut<BattleTally>, ships: Query<(&SpawnSlot, &Health, &ShipSystems)>) {
     let tally = &mut tally.0;
-    tally.player.fill(Fate::Destroyed);
-    tally.enemy.fill(Fate::Destroyed);
+    // A ship that left at its edge keeps that fate; everything else is
+    // destroyed unless it is still in the arena.
+    for fate in tally.player.iter_mut().chain(&mut tally.enemy) {
+        if !matches!(fate, Fate::Retreated(_)) {
+            *fate = Fate::Destroyed;
+        }
+    }
     for (slot, health, systems) in &ships {
         if health.is_destroyed() {
             continue;
@@ -84,37 +82,30 @@ fn update_tally(mut tally: ResMut<BattleTally>, ships: Query<(&SpawnSlot, &Healt
     }
 }
 
-/// The fight is over: apply what happened to the campaign and go back to the map
-/// (or to the menu if the whole fleet is lost).
+/// The round is over once a side has no ship left in the arena (destroyed or
+/// retreated): apply what happened to the campaign and go back to the map (or
+/// to the menu if the whole fleet is lost).
 #[allow(clippy::too_many_arguments)]
-fn resolve(
+fn end_round(
     mut commands: Commands,
-    state: Res<State<AppState>>,
-    tally: Option<Res<BattleTally>>,
+    tally: Res<BattleTally>,
     campaign: Option<ResMut<ActiveCampaign>>,
     content: Res<GameContent>,
     time: Res<Time<Real>>,
     mut notice: ResMut<CampaignNotice>,
     mut next: ResMut<NextState<AppState>>,
 ) {
+    let in_arena = |fates: &[Fate]| fates.iter().any(|fate| matches!(fate, Fate::Survived(_)));
+    if in_arena(&tally.0.player) && in_arena(&tally.0.enemy) {
+        return;
+    }
     commands.remove_resource::<CampaignBattle>();
     commands.remove_resource::<BattleTally>();
-    let (Some(tally), Some(mut campaign)) = (tally, campaign) else {
+    let Some(mut campaign) = campaign else {
         next.set(AppState::MainMenu);
         return;
     };
-    let mut result = tally.0.clone();
-    // The outcome check is exact about the two ends of a fight, whatever the
-    // last frame's tally saw.
-    match state.get() {
-        AppState::Dead => {
-            if let Some(flagship) = result.player.first_mut() {
-                *flagship = Fate::Destroyed;
-            }
-        }
-        _ => result.enemy.fill(Fate::Destroyed),
-    }
-    let Some(after) = campaign.0.finish_round(&result) else {
+    let Some(after) = campaign.0.finish_round(&tally.0) else {
         // Both sides have ships left: back to the pre-battle screen.
         next.set(AppState::Campaign);
         return;

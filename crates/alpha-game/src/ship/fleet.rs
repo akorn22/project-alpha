@@ -57,7 +57,7 @@ pub enum FleetOrder {
     Attack(Entity),
     /// Fly to a point and hold there.
     Rally(Vec2),
-    /// Turn away from the nearest threat and run.
+    /// Fall back to our own edge of the arena (and leave a campaign fight there).
     Retreat,
     /// Hold position and fire at whatever is in range.
     Hold,
@@ -69,7 +69,7 @@ impl FleetOrder {
             FleetOrder::EngageNearest => "engage nearest",
             FleetOrder::Attack(_) => "attack target",
             FleetOrder::Rally(_) => "rally point",
-            FleetOrder::Retreat => "retreat",
+            FleetOrder::Retreat => "retreat to our edge",
             FleetOrder::Hold => "hold position",
         }
     }

@@ -94,6 +94,7 @@ pub(super) fn track_events(
     time: Res<Time<Real>>,
     command: Res<FleetCommand>,
     mut feed: ResMut<CombatFeed>,
+    mut left: MessageReader<crate::ship::ShipLeft>,
     player: Query<&SelectedTarget, With<PlayerShip>>,
     ships: Query<(Entity, &ShipInfo, &Team, &ShipSystems, &Health)>,
 ) {
@@ -177,6 +178,11 @@ pub(super) fn track_events(
         }
     }
 
+    for crate::ship::ShipLeft(entity) in left.read() {
+        if let Some(seen) = feed.seen.remove(entity) {
+            feed.push(format!("{} left the fight", seen.name), NEUTRAL);
+        }
+    }
     let gone: Vec<Entity> = feed
         .seen
         .keys()
@@ -227,6 +233,7 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .init_resource::<CombatFeed>()
             .init_resource::<FleetCommand>()
+            .add_message::<crate::ship::ShipLeft>()
             .add_systems(Update, track_events);
 
         let module: ModuleRuntime = crate::ship::tests::module("nose", Vec2::ZERO, 10.0);
@@ -262,5 +269,26 @@ mod tests {
             .map(|entry| entry.text.as_str())
             .collect();
         assert_eq!(texts, vec!["Wayfarer: nose offline", "Wayfarer destroyed"]);
+
+        // A ship that leaves the fight is not reported destroyed.
+        let spare = app
+            .world_mut()
+            .spawn((
+                ShipInfo {
+                    name: "Spare".into(),
+                    length: 20.0,
+                },
+                Team::Player,
+                ShipSystems::default(),
+                Health(ShipHealth::new(Structure::new(100.0), Vec::new())),
+            ))
+            .id();
+        app.update();
+        app.world_mut().write_message(crate::ship::ShipLeft(spare));
+        app.world_mut().despawn(spare);
+        app.update();
+        let feed = app.world().resource::<CombatFeed>();
+        let last = feed.entries.back().map(|entry| entry.text.as_str());
+        assert_eq!(last, Some("Spare left the fight"));
     }
 }
