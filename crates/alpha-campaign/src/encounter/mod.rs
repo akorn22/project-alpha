@@ -6,15 +6,16 @@
 mod flow;
 
 pub use flow::{
-    ENGAGE_RADIUS, Encounter, EncounterState, EngageError, Fate, PreBattle, Round, RoundResult,
-    Side, Status,
+    ENGAGE_RADIUS, Encounter, EncounterState, EngageError, Fate, FightStart, PreBattle, Round,
+    RoundResult, Side, Status,
 };
 
 use crate::campaign::Campaign;
 use crate::economy::{Buyer, Item};
 use crate::fleets::{FleetId, NpcFleet, Plan};
 use alpha_content::prelude::{
-    AiOrder, Difficulty, GoodId, Ingredient, ScenarioDef, ScenarioId, ShipSpawn,
+    AiOrder, ContentDb, Difficulty, GoodId, Ingredient, ModuleKind, ScenarioDef, ScenarioId,
+    ShipSpawn,
 };
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
@@ -87,6 +88,35 @@ fn placed(mut spawn: ShipSpawn, x: f32, y: f32, heading: f32, ai: Option<AiOrder
     spawn
 }
 
+/// How fast `ship` can go, in arena units per second: the forward thrust of
+/// its working engines against its mass and drag, as the refit screen
+/// computes top speed. Engines the ship's condition marks offline do not
+/// count. 0 for a ship that does not build.
+#[must_use]
+pub fn top_speed(db: &ContentDb, ship: &ShipSpawn) -> f32 {
+    let Ok(build) = db.build_ship(ship) else {
+        return 0.0;
+    };
+    let thrust: f32 = build
+        .fitted
+        .iter()
+        .filter(|fitted| fitted.mount.angle.cos() >= 0.7)
+        .filter(|fitted| {
+            ship.condition.as_ref().is_none_or(|condition| {
+                condition
+                    .module(&fitted.mount.id, &fitted.module.id)
+                    .is_none_or(|module| !module.offline)
+            })
+        })
+        .filter_map(|fitted| match fitted.module.effect {
+            ModuleKind::Thruster { thrust, .. } => Some(thrust),
+            _ => None,
+        })
+        .sum();
+    let drag = build.mass * build.handling.linear_drag;
+    if drag > 0.0 { thrust / drag } else { 0.0 }
+}
+
 /// A reserve ship of `side` joining a round as arena slot `slot`: at the side's
 /// own edge of the arena, facing the other side.
 fn reinforcement(ship: ShipSpawn, side: Side, slot: usize) -> ShipSpawn {
@@ -109,13 +139,20 @@ pub fn scenario(
     player_ships: &[ShipSpawn],
     enemy_ships: &[ShipSpawn],
     enemy_name: &str,
+    breakaway: Option<Side>,
 ) -> ScenarioDef {
+    // In a breakaway round the fleeing side starts by the pursuer's edge,
+    // facing its own, and has to cross the arena to leave.
+    let edge = ARENA.x * 0.5 - EDGE_INSET;
     let mut ships = player_ships
         .iter()
         .cloned()
         .enumerate()
         .map(|(index, ship)| {
             let ai = (index > 0).then_some(AiOrder::Chase);
+            if breakaway == Some(Side::Player) {
+                return placed(ship, edge, lane(index), std::f32::consts::PI, ai);
+            }
             placed(
                 ship,
                 -SIDE_X - 200.0 * f32::from(u8::from(index > 0)),
@@ -131,6 +168,9 @@ pub fn scenario(
         .cloned()
         .enumerate()
         .map(|(index, ship)| {
+            if breakaway == Some(Side::Enemy) {
+                return placed(ship, -edge, lane(index), 0.0, Some(AiOrder::Retreat));
+            }
             placed(
                 ship,
                 SIDE_X + 150.0 * f32::from(u8::from(index > 0)),
@@ -268,6 +308,8 @@ impl Campaign {
             again.cargo.clear();
             again.trips = 0;
             again.delivered = 0.0;
+            again.fatigue = 0.0;
+            again.stunned_until = 0.0;
             self.rebuilds.push(Rebuild {
                 fleet: again,
                 ready: self.day + REBUILD_DAYS,
@@ -355,6 +397,7 @@ impl Campaign {
 mod tests {
     use super::*;
     use crate::campaign::TimeSpeed;
+    use crate::encounter::flow::tests::round_started;
     use crate::fleets::Presence;
     use crate::generate;
     use alpha_content::load_mods;
@@ -401,7 +444,7 @@ mod tests {
         let (mut campaign, pirate) = with_pirate(&db);
         campaign.fleet.position = fleet_mut(&mut campaign, pirate).position;
         campaign.engage(pirate).unwrap();
-        let scenario = campaign.fight().unwrap();
+        let scenario = round_started(campaign.fight(&db));
         assert_eq!(1 + scenario.allies.len(), campaign.ships.len());
         let enemy = campaign.fleets.iter().find(|f| f.id == pirate).unwrap();
         assert_eq!(scenario.hostiles.len(), enemy.ships.len());

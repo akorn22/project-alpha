@@ -85,7 +85,7 @@ fn tactical_active(tactical: Res<Tactical>) -> bool {
     tactical.active
 }
 
-fn reset_orders(mut command: ResMut<FleetCommand>) {
+pub(crate) fn reset_orders(mut command: ResMut<FleetCommand>) {
     command.order = FleetOrder::EngageNearest;
 }
 

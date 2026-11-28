@@ -10,7 +10,7 @@ use crate::economy::{Economy, EconomyError};
 use crate::encounter::Rebuild;
 use crate::fleets::{self, NpcFleet};
 use crate::system::{StationId, System};
-use alpha_content::prelude::{ContentDb, ShipSpawn};
+use alpha_content::prelude::{ContentDb, EncounterRulesDef, ShipSpawn};
 use glam::DVec2;
 use serde::{Deserialize, Serialize};
 use std::f64::consts::TAU;
@@ -94,6 +94,16 @@ pub struct Fleet {
     pub heading: f64,
     /// Where the fleet is flying to, if it has been ordered somewhere.
     pub order: Option<DVec2>,
+    /// The fleet cannot move before this day: an enemy got away from it.
+    #[serde(default)]
+    pub stunned_until: f64,
+}
+
+/// The encounter rules of the loaded content, or the defaults.
+pub(crate) fn encounter_rules(db: &ContentDb) -> EncounterRulesDef {
+    db.combat()
+        .map(|combat| combat.encounter)
+        .unwrap_or_default()
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -113,6 +123,8 @@ pub struct Campaign {
     pub rebuilds: Vec<Rebuild>,
     /// The fight under way, if any; the clock stands still meanwhile.
     pub(crate) encounter: Option<crate::encounter::EncounterState>,
+    /// Fleeing and fatigue rules, from the content.
+    pub(crate) rules: EncounterRulesDef,
     /// Where the fleet is docked, if it is.
     pub(crate) docked: Option<StationId>,
     /// The speed to go back to when undocking.
@@ -148,6 +160,7 @@ impl Campaign {
                 velocity: DVec2::ZERO,
                 heading: TAU / 4.0,
                 order: None,
+                stunned_until: 0.0,
             },
             system,
             day: 0.0,
@@ -158,6 +171,7 @@ impl Campaign {
             fleets,
             rebuilds: Vec::new(),
             encounter: None,
+            rules: encounter_rules(db),
             docked: None,
             resume: TimeSpeed::Paused,
         })
@@ -212,7 +226,16 @@ impl Campaign {
         );
         self.process_rebuilds();
         self.detect_contact();
+        let decay = f64::from(self.rules.fatigue_decay_per_day) * dt;
+        self.player.fatigue = (self.player.fatigue - decay).max(0.0);
+        for fleet in &mut self.fleets {
+            fleet.fatigue = (fleet.fatigue - decay).max(0.0);
+        }
         let fleet = &mut self.fleet;
+        if self.day < fleet.stunned_until {
+            fleet.velocity = DVec2::ZERO;
+            return;
+        }
 
         let desired = if steer.length_squared() > 1e-9 {
             fleet.order = None;

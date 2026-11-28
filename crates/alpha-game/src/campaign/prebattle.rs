@@ -2,7 +2,7 @@
 //! ship carries, the player choosing which ships take part, then the fight (or,
 //! for an attack the player started, calling it off).
 
-use alpha_campaign::{EncounterState, Status};
+use alpha_campaign::{EncounterState, FightStart, Side, Status};
 use alpha_content::defs::{ShipCondition, ShipSpawn};
 use bevy::prelude::*;
 use std::fmt::Write as _;
@@ -109,10 +109,12 @@ fn spawn(commands: &mut Commands) {
         });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn screen_input(
     keys: Res<ButtonInput<KeyCode>>,
     mut commands: Commands,
     mut campaign: ResMut<ActiveCampaign>,
+    content: Res<GameContent>,
     mut screen: ResMut<Screen>,
     time: Res<Time<Real>>,
     mut notice: ResMut<CampaignNotice>,
@@ -137,24 +139,44 @@ fn screen_input(
     }
     if keys.just_pressed(KeyCode::Escape) && encounter.can_withdraw() {
         if let Some(after) = campaign.0.withdraw() {
-            notice.text = if after.ships_lost == 0 && after.enemy_ships_destroyed == 0 {
-                "You called off the attack.".to_owned()
-            } else {
-                aftermath_text(&after)
-            };
+            notice.text = aftermath_text("You called off the attack.", &after);
             notice.until = time.elapsed_secs() + 8.0;
         }
         return;
     }
-    if keys.just_pressed(KeyCode::Enter) {
-        match campaign.0.fight() {
-            Some(scenario) => {
-                info!(scenario = %scenario.id, "round starts");
-                commands.insert_resource(CampaignBattle { scenario });
-                next.set(AppState::Combat);
-            }
-            None => "Send at least one ship.".clone_into(&mut screen.message),
+    let start = if keys.just_pressed(KeyCode::Enter) {
+        let start = campaign.0.fight(content.db());
+        if start.is_none() {
+            "Send at least one ship.".clone_into(&mut screen.message);
         }
+        start
+    } else if keys.just_pressed(KeyCode::KeyF) {
+        campaign.0.flee(content.db())
+    } else {
+        None
+    };
+    match start {
+        Some(FightStart::Round(scenario)) => {
+            let breakaway = campaign
+                .0
+                .round()
+                .and_then(alpha_campaign::Encounter::breakaway);
+            info!(scenario = %scenario.id, ?breakaway, "round starts");
+            commands.insert_resource(CampaignBattle {
+                scenario: *scenario,
+                breakaway,
+            });
+            next.set(AppState::Combat);
+        }
+        Some(FightStart::Escaped { by, after }) => {
+            let lead = match by {
+                Side::Player => "You got away.",
+                Side::Enemy => "They got away.",
+            };
+            notice.text = aftermath_text(lead, &after);
+            notice.until = time.elapsed_secs() + 8.0;
+        }
+        None => {}
     }
 }
 
@@ -241,8 +263,13 @@ fn update_screen(
         text.0.clone_from(&screen.message);
     }
     if let Ok(mut text) = texts.p2().single_mut() {
+        let flee = campaign
+            .flee_chance(content.db(), Side::Player)
+            .map_or_else(String::new, |chance| {
+                format!(" | F flee ({:.0}%)", chance * 100.0)
+            });
         text.0 = format!(
-            "Up/Down ship | Space take part or sit out | Enter fight{}",
+            "Up/Down ship | Space take part or sit out | Enter fight{flee}{}",
             if encounter.can_withdraw() {
                 " | Esc call off"
             } else {
@@ -252,7 +279,16 @@ fn update_screen(
     }
 
     // Your ships (selectable), then theirs.
-    let mut lines: Vec<(String, Color)> = vec![("Your fleet".to_owned(), DIM)];
+    let fatigue = |side: Side| {
+        let level = campaign.fatigue(side);
+        if level >= 0.05 {
+            format!("   fatigue {level:.1}")
+        } else {
+            String::new()
+        }
+    };
+    let mut lines: Vec<(String, Color)> =
+        vec![(format!("Your fleet{}", fatigue(Side::Player)), DIM)];
     for (index, (ship, status)) in campaign.ships.iter().zip(encounter.player()).enumerate() {
         let selected = index == screen.selected;
         let color = if selected {
@@ -265,7 +301,10 @@ fn update_screen(
         lines.push((ship_line(&content, ship, *status, selected), color));
     }
     lines.push((String::new(), DIM));
-    lines.push((format!("{} ({faction})", enemy.name), DIM));
+    lines.push((
+        format!("{} ({faction}){}", enemy.name, fatigue(Side::Enemy)),
+        DIM,
+    ));
     for (ship, status) in enemy.ships.iter().zip(encounter.enemy()) {
         let color = if *status == Status::Deployed {
             style::WARNING

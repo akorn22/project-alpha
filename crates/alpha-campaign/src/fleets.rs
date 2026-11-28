@@ -102,6 +102,12 @@ pub struct NpcFleet {
     /// No new fight before this day; set after a battle so the survivors do
     /// not pounce again at once.
     pub engaged_until: f64,
+    /// Fatigue levels from repeated fighting; they wear off over days.
+    #[serde(default)]
+    pub fatigue: f64,
+    /// The fleet cannot move before this day: the player got away from it.
+    #[serde(default)]
+    pub stunned_until: f64,
 }
 
 /// Place the NPC fleets a new campaign starts with.
@@ -253,6 +259,8 @@ fn place(
         home,
         original: template.ships.clone(),
         engaged_until: 0.0,
+        fatigue: 0.0,
+        stunned_until: 0.0,
     })
 }
 
@@ -303,6 +311,9 @@ fn step_fleet(
     dt: f64,
     player: Presence,
 ) {
+    if day < fleet.stunned_until {
+        return;
+    }
     match fleet.plan.clone() {
         Plan::Docked { station, until } => {
             // Ride along with the station as it orbits.

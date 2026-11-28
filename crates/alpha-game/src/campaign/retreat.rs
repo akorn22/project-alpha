@@ -1,10 +1,11 @@
 //! Leaving a campaign round: a ship that reaches its side's own edge of the
 //! arena while its main engines still push it forward can leave the fight
 //! (DECISIONS 0036). The player confirms for the flown ship; wingmen under the
-//! fleet's retreat order leave on their own. When the flown ship is gone,
+//! fleet's retreat order, and hostiles ordered to retreat, leave on their own. When the flown ship is gone,
 //! another ship of the fleet takes over.
 
 use alpha_campaign::Fate;
+use alpha_content::defs::AiOrder;
 use bevy::prelude::*;
 
 use super::battle::{BattleTally, CampaignBattle};
@@ -33,7 +34,7 @@ impl Plugin for RetreatPlugin {
         )
         .add_systems(
             Update,
-            (take_over, player_retreat, wingmen_retreat, update_prompt)
+            (take_over, player_retreat, ordered_retreat, update_prompt)
                 .chain()
                 .run_if(in_state(AppState::Combat))
                 .run_if(resource_exists::<CampaignBattle>),
@@ -122,24 +123,31 @@ fn player_retreat(
 }
 
 #[allow(clippy::type_complexity)]
-fn wingmen_retreat(
+fn ordered_retreat(
     mut commands: Commands,
     command: Res<FleetCommand>,
     arena: Option<Res<Arena>>,
     mut tally: ResMut<BattleTally>,
     mut left: MessageWriter<ShipLeft>,
-    wingmen: Query<(Entity, &SpawnSlot, &ShipBody, &Health, &ShipSystems), With<AiPilot>>,
+    pilots: Query<(
+        Entity,
+        &SpawnSlot,
+        &AiPilot,
+        &ShipBody,
+        &Health,
+        &ShipSystems,
+    )>,
 ) {
     let Some(arena) = arena else {
         return;
     };
-    if command.order != FleetOrder::Retreat {
-        return;
-    }
-    for (entity, slot, body, health, systems) in &wingmen {
-        if slot.team == Team::Player
-            && arena.at_retreat_edge(slot.team, body.state.pos)
-            && can_retreat(body, systems)
+    for (entity, slot, pilot, body, health, systems) in &pilots {
+        // Wingmen follow the fleet order; hostiles their own.
+        let ordered = match slot.team {
+            Team::Player => command.order == FleetOrder::Retreat,
+            Team::Hostile => pilot.order == AiOrder::Retreat,
+        };
+        if ordered && arena.at_retreat_edge(slot.team, body.state.pos) && can_retreat(body, systems)
         {
             leave(
                 &mut commands,

@@ -10,7 +10,8 @@ use super::{BattleResult, reinforcement, scenario};
 use crate::campaign::{Campaign, TimeSpeed};
 use crate::encounter::Aftermath;
 use crate::fleets::FleetId;
-use alpha_content::prelude::{ScenarioDef, ShipCondition, ShipSpawn};
+use alpha_content::prelude::{ContentDb, FleetRole, ScenarioDef, ShipCondition, ShipSpawn};
+use alpha_sim::rng::Rng;
 
 /// The player can engage a fleet this close, in system units.
 pub const ENGAGE_RADIUS: f64 = 120.0;
@@ -20,6 +21,16 @@ pub const ENGAGE_RADIUS: f64 = 120.0;
 pub enum Side {
     Player,
     Enemy,
+}
+
+impl Side {
+    #[must_use]
+    pub fn other(self) -> Self {
+        match self {
+            Side::Player => Side::Enemy,
+            Side::Enemy => Side::Player,
+        }
+    }
 }
 
 /// Where one ship of a side stands in the encounter.
@@ -55,6 +66,18 @@ pub struct Round {
     /// then its allies; the hostiles in order.
     player_slots: Vec<usize>,
     enemy_slots: Vec<usize>,
+    /// The side running for its edge in a breakaway round, after a failed
+    /// attempt to flee.
+    breakaway: Option<Side>,
+}
+
+/// How leaving the pre-battle phase turned out.
+#[derive(Debug, Clone)]
+pub enum FightStart {
+    /// A round starts in the arena.
+    Round(Box<ScenarioDef>),
+    /// The side `by` got away; the encounter is over.
+    Escaped { by: Side, after: Aftermath },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -95,6 +118,8 @@ pub enum EngageError {
     Busy,
     #[error("that fleet is out of reach")]
     TooFar,
+    #[error("your fleet is still recovering")]
+    Stunned,
 }
 
 impl<P> Encounter<P> {
@@ -192,9 +217,44 @@ impl Encounter<PreBattle> {
             phase: Round {
                 player_slots: deployed(&self.core.player),
                 enemy_slots: deployed(&self.core.enemy),
+                breakaway: None,
             },
             core: self.core,
         })
+    }
+
+    /// A failed attempt to flee: every ship `fleer` has left runs in a
+    /// breakaway round. The pursuer sends its chosen ships, or all of them if
+    /// it chose none.
+    fn breakaway(mut self, fleer: Side) -> Encounter<Round> {
+        let (fleeing, pursuing) = match fleer {
+            Side::Player => (&mut self.core.player, &mut self.core.enemy),
+            Side::Enemy => (&mut self.core.enemy, &mut self.core.player),
+        };
+        let all = |statuses: &mut Vec<Status>| {
+            for status in statuses.iter_mut().filter(|s| **s != Status::Destroyed) {
+                *status = Status::Deployed;
+            }
+        };
+        all(fleeing);
+        if !pursuing.contains(&Status::Deployed) {
+            all(pursuing);
+        }
+        let mut round = Self {
+            core: self.core,
+            phase: PreBattle,
+        }
+        .fight()
+        .unwrap_or_else(|_| unreachable!("both sides have a deployed ship"));
+        round.phase.breakaway = Some(fleer);
+        round
+    }
+
+    fn statuses(&self, side: Side) -> &[Status] {
+        match side {
+            Side::Player => &self.core.player,
+            Side::Enemy => &self.core.enemy,
+        }
     }
 }
 
@@ -216,6 +276,12 @@ impl Encounter<Round> {
     #[must_use]
     pub fn enemy_slots(&self) -> &[usize] {
         &self.phase.enemy_slots
+    }
+
+    /// The side running for its edge, in a breakaway round.
+    #[must_use]
+    pub fn breakaway(&self) -> Option<Side> {
+        self.phase.breakaway
     }
 
     /// The ships of `side` held back from this round.
@@ -322,7 +388,7 @@ impl Campaign {
     /// The nearest NPC fleet the player could engage now.
     #[must_use]
     pub fn engage_target(&self) -> Option<FleetId> {
-        if self.is_docked() || self.encounter.is_some() {
+        if self.is_docked() || self.encounter.is_some() || self.day < self.fleet.stunned_until {
             return None;
         }
         self.fleets
@@ -345,6 +411,9 @@ impl Campaign {
         }
         if self.encounter.is_some() {
             return Err(EngageError::Busy);
+        }
+        if self.day < self.fleet.stunned_until {
+            return Err(EngageError::Stunned);
         }
         let target = self
             .fleets
@@ -370,21 +439,157 @@ impl Campaign {
         self.fleet.order = None;
     }
 
-    /// Leave the pre-battle phase for a round: the arena scenario with the
-    /// deployed ships of both sides. `None` outside the pre-battle phase or
-    /// while a side has no ship deployed.
-    pub fn fight(&mut self) -> Option<ScenarioDef> {
+    /// Leave the pre-battle phase for a round with the deployed ships of both
+    /// sides. A trader the player attacks tries to flee first (see
+    /// [`Campaign::flee`]). Fighting again after a round tires both sides.
+    /// `None` outside the pre-battle phase or while a side has no ship
+    /// deployed.
+    pub fn fight(&mut self, db: &ContentDb) -> Option<FightStart> {
+        let Some(EncounterState::PreBattle(encounter)) = &self.encounter else {
+            return None;
+        };
+        if !encounter.can_fight() {
+            return None;
+        }
+        let fleet = encounter.fleet();
+        let trader = self
+            .fleets
+            .iter()
+            .any(|f| f.id == fleet && f.role == FleetRole::Trader);
+        if trader {
+            return self.try_to_flee(db, Side::Enemy);
+        }
         let Some(EncounterState::PreBattle(encounter)) = self.encounter.take() else {
             return None;
         };
-        let round = match encounter.fight() {
-            Ok(round) => round,
-            Err(encounter) => {
-                self.encounter = Some(EncounterState::PreBattle(encounter));
-                return None;
-            }
+        let again = encounter.rounds() > 0;
+        let round = encounter.fight().ok()?;
+        if again {
+            self.tire(fleet);
+        }
+        Some(FightStart::Round(Box::new(self.start_round(round))))
+    }
+
+    /// The player's whole fleet tries to get away (see [`Campaign::flee_chance`]).
+    /// If it fails, a breakaway round starts.
+    pub fn flee(&mut self, db: &ContentDb) -> Option<FightStart> {
+        self.try_to_flee(db, Side::Player)
+    }
+
+    /// The chance `fleer` gets away from the pre-battle phase: the fleeing
+    /// side's slowest ship against the pursuer's fastest, less the fleer's
+    /// fatigue. Every ship of the fleeing side has to get away, whether it was
+    /// chosen for the next round or not.
+    #[must_use]
+    pub fn flee_chance(&self, db: &ContentDb, fleer: Side) -> Option<f32> {
+        let Some(EncounterState::PreBattle(encounter)) = &self.encounter else {
+            return None;
         };
-        let enemy = self.fleets.iter().find(|f| f.id == round.fleet())?;
+        let enemy = self.fleets.iter().find(|f| f.id == encounter.fleet())?;
+        let speeds = |side: Side| -> Vec<f32> {
+            let ships = match side {
+                Side::Player => &self.ships,
+                Side::Enemy => &enemy.ships,
+            };
+            ships
+                .iter()
+                .zip(encounter.statuses(side))
+                .filter(|(_, status)| **status != Status::Destroyed)
+                .map(|(ship, _)| super::top_speed(db, ship))
+                .collect()
+        };
+        let slowest = speeds(fleer).into_iter().fold(f32::INFINITY, f32::min);
+        let fastest = speeds(fleer.other()).into_iter().fold(0.0, f32::max);
+        let ratio = if fastest > 0.0 {
+            slowest / fastest
+        } else {
+            1.0
+        };
+        #[allow(clippy::cast_possible_truncation)]
+        let fatigue = self.fatigue(fleer) as f32;
+        let rules = &self.rules;
+        let [low, high] = rules.flee_range;
+        Some(
+            (rules.flee_base * ratio.min(2.0) - rules.flee_fatigue_penalty * fatigue)
+                .clamp(low, high.max(low)),
+        )
+    }
+
+    /// Fatigue levels of `side` in the encounter (0 outside one).
+    #[must_use]
+    pub fn fatigue(&self, side: Side) -> f64 {
+        match side {
+            Side::Player => self.player.fatigue,
+            Side::Enemy => self
+                .encounter_fleet()
+                .and_then(|id| self.fleets.iter().find(|f| f.id == id))
+                .map_or(0.0, |fleet| fleet.fatigue),
+        }
+    }
+
+    /// What `side`'s fatigue leaves of its thrust, weapon recharge and shield
+    /// regeneration, `fatigue_floor..=1`.
+    #[must_use]
+    pub fn fatigue_factor(&self, side: Side) -> f32 {
+        #[allow(clippy::cast_possible_truncation)]
+        let fatigue = self.fatigue(side) as f32;
+        (1.0 - self.rules.fatigue_malus * fatigue).clamp(self.rules.fatigue_floor.min(1.0), 1.0)
+    }
+
+    fn encounter_fleet(&self) -> Option<FleetId> {
+        match self.encounter.as_ref()? {
+            EncounterState::PreBattle(encounter) => Some(encounter.fleet()),
+            EncounterState::Round(round) => Some(round.fleet()),
+        }
+    }
+
+    /// Both sides get a fatigue level more.
+    fn tire(&mut self, fleet: FleetId) {
+        self.player.fatigue += 1.0;
+        if let Some(enemy) = self.fleets.iter_mut().find(|f| f.id == fleet) {
+            enemy.fatigue += 1.0;
+        }
+    }
+
+    /// Roll for `fleer` getting away: the encounter ends and the pursuer is
+    /// stunned, or a breakaway round starts.
+    fn try_to_flee(&mut self, db: &ContentDb, fleer: Side) -> Option<FightStart> {
+        let chance = self.flee_chance(db, fleer)?;
+        let Some(EncounterState::PreBattle(encounter)) = self.encounter.take() else {
+            return None;
+        };
+        let pursued = encounter.fleet();
+        let mut rng = Rng::new(
+            self.system.seed
+                ^ self.day.to_bits()
+                ^ (u64::from(pursued.0) << 32)
+                ^ u64::from(encounter.rounds()),
+        );
+        if rng.chance(chance) {
+            let after = self.close(&encounter.core);
+            let stun = self.day + f64::from(self.rules.stun_days);
+            match fleer {
+                Side::Player => {
+                    if let Some(enemy) = self.fleets.iter_mut().find(|f| f.id == pursued) {
+                        enemy.stunned_until = stun;
+                    }
+                }
+                Side::Enemy => self.fleet.stunned_until = stun,
+            }
+            return Some(FightStart::Escaped { by: fleer, after });
+        }
+        let round = encounter.breakaway(fleer);
+        self.tire(pursued);
+        Some(FightStart::Round(Box::new(self.start_round(round))))
+    }
+
+    /// The arena scenario for `round`, which becomes the encounter's phase.
+    fn start_round(&mut self, round: Encounter<Round>) -> ScenarioDef {
+        let enemy = self
+            .fleets
+            .iter()
+            .find(|f| f.id == round.fleet())
+            .expect("the encounter's fleet exists");
         let pick = |ships: &[ShipSpawn], slots: &[usize]| -> Vec<ShipSpawn> {
             slots.iter().map(|index| ships[*index].clone()).collect()
         };
@@ -400,9 +605,10 @@ impl Campaign {
             &pick(&self.ships, round.player_slots()),
             &pick(&enemy.ships, round.enemy_slots()),
             &enemy.name,
+            round.breakaway(),
         );
         self.encounter = Some(EncounterState::Round(round));
-        Some(scenario)
+        scenario
     }
 
     /// Apply a round's result: damage stays on the survivors, and the encounter
@@ -477,11 +683,11 @@ impl Campaign {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::generate;
     use alpha_content::load_mods;
-    use alpha_content::prelude::{ContentDb, FleetRole};
+    use alpha_content::prelude::ModuleCondition;
     use std::path::Path;
 
     fn db() -> ContentDb {
@@ -513,6 +719,14 @@ mod tests {
             .iter()
             .find(|f| f.id == fleet)
             .map_or(0, |f| f.ships.len())
+    }
+
+    /// The scenario of a round that started.
+    pub(crate) fn round_started(start: Option<FightStart>) -> ScenarioDef {
+        match start {
+            Some(FightStart::Round(scenario)) => *scenario,
+            other => panic!("expected a round, got {other:?}"),
+        }
     }
 
     fn survived(n: usize) -> Vec<Fate> {
@@ -554,7 +768,7 @@ mod tests {
         let (mut campaign, pirate) = beside_pirate(&db);
         campaign.engage(pirate).unwrap();
         assert!(campaign.pre_battle().unwrap().set_deployed(0, false));
-        let scenario = campaign.fight().unwrap();
+        let scenario = round_started(campaign.fight(&db));
         assert!(scenario.allies.is_empty(), "one player ship deployed");
         assert_eq!(scenario.hostiles.len(), enemy_ships(&campaign, pirate));
         let Some(EncounterState::Round(round)) = campaign.encounter() else {
@@ -590,7 +804,7 @@ mod tests {
         let db = db();
         let (mut campaign, pirate) = beside_pirate(&db);
         campaign.engage(pirate).unwrap();
-        campaign.fight().unwrap();
+        round_started(campaign.fight(&db));
         let enemies = enemy_ships(&campaign, pirate);
         let credits = campaign.player.credits;
         let after = campaign
@@ -611,7 +825,7 @@ mod tests {
         let (mut campaign, pirate) = beside_pirate(&db);
         campaign.engage(pirate).unwrap();
         campaign.pre_battle().unwrap().set_deployed(1, false);
-        campaign.fight().unwrap();
+        round_started(campaign.fight(&db));
         let enemies = enemy_ships(&campaign, pirate);
         let after = campaign.finish_round(&RoundResult {
             player: vec![Fate::Destroyed],
@@ -648,7 +862,7 @@ mod tests {
         let (mut campaign, pirate) = beside_pirate(&db);
         campaign.engage(pirate).unwrap();
         campaign.pre_battle().unwrap().set_deployed(1, false);
-        let scenario = campaign.fight().unwrap();
+        let scenario = round_started(campaign.fight(&db));
         assert_eq!(
             campaign
                 .round()
@@ -692,7 +906,7 @@ mod tests {
         let db = db();
         let (mut campaign, pirate) = beside_pirate(&db);
         campaign.engage(pirate).unwrap();
-        campaign.fight().unwrap();
+        round_started(campaign.fight(&db));
         let enemies = enemy_ships(&campaign, pirate);
         let hurt = ShipCondition {
             structure: 0.5,
@@ -708,5 +922,157 @@ mod tests {
         let encounter = campaign.pre_battle().unwrap();
         assert_eq!(encounter.player(), &[Status::Deployed, Status::Destroyed]);
         assert!(encounter.can_fight());
+    }
+
+    /// A campaign parked on top of a trader, engaged by the player.
+    fn engaging_trader(db: &ContentDb) -> (Campaign, FleetId) {
+        for seed in 0..60 {
+            let mut campaign = Campaign::new(db, generate(db, seed).unwrap(), None).unwrap();
+            let Some(trader) = campaign.fleets.iter().find(|f| f.role == FleetRole::Trader) else {
+                continue;
+            };
+            let (id, position) = (trader.id, trader.position);
+            campaign.fleet.position = position;
+            campaign.engage(id).unwrap();
+            return (campaign, id);
+        }
+        panic!("no seed has a trader");
+    }
+
+    fn fleet(campaign: &Campaign, id: FleetId) -> &crate::fleets::NpcFleet {
+        campaign.fleets.iter().find(|f| f.id == id).unwrap()
+    }
+
+    #[test]
+    fn getting_away_ends_the_encounter_and_stuns_the_pursuer() {
+        let db = db();
+        let (mut campaign, pirate) = beside_pirate(&db);
+        campaign.engage(pirate).unwrap();
+        campaign.rules.flee_range = [1.0, 1.0];
+        let Some(FightStart::Escaped { by, after }) = campaign.flee(&db) else {
+            panic!("a sure escape");
+        };
+        assert_eq!(by, Side::Player);
+        assert_eq!((after.ships_lost, after.enemy_ships_destroyed), (0, 0));
+        assert!(campaign.encounter().is_none());
+        let pirates = fleet(&campaign, pirate);
+        assert!(pirates.stunned_until > campaign.day && pirates.engaged_until > campaign.day);
+
+        // A stunned fleet stays put.
+        let at = pirates.position;
+        campaign.speed = TimeSpeed::X1;
+        campaign.step(glam::DVec2::ZERO);
+        assert_eq!(fleet(&campaign, pirate).position, at);
+    }
+
+    #[test]
+    fn a_failed_escape_is_a_breakaway_round_for_the_whole_fleet() {
+        let db = db();
+        let (mut campaign, pirate) = beside_pirate(&db);
+        campaign.engage(pirate).unwrap();
+        campaign.pre_battle().unwrap().set_deployed(1, false);
+        campaign.rules.flee_range = [0.0, 0.0];
+        let scenario = round_started(campaign.flee(&db));
+        let round = campaign.round().unwrap();
+        assert_eq!(round.breakaway(), Some(Side::Player));
+        assert_eq!(round.player_slots(), &[0, 1], "the reserve has to run too");
+        assert!(
+            scenario.player.position.x > scenario.hostiles[0].position.x,
+            "the fleeing ships start past the pursuers"
+        );
+        assert!((campaign.player.fatigue - 1.0).abs() < 1e-9);
+        assert!((fleet(&campaign, pirate).fatigue - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_trader_the_player_attacks_tries_to_flee() {
+        let db = db();
+        let (mut campaign, trader) = engaging_trader(&db);
+        campaign.rules.flee_range = [1.0, 1.0];
+        let Some(FightStart::Escaped { by, .. }) = campaign.fight(&db) else {
+            panic!("the trader gets away");
+        };
+        assert_eq!(by, Side::Enemy);
+        assert!(campaign.fleet.stunned_until > campaign.day);
+        assert_eq!(campaign.engage(trader), Err(EngageError::Stunned));
+
+        // Caught, it runs for its own edge instead.
+        let (mut campaign, _) = engaging_trader(&db);
+        campaign.rules.flee_range = [0.0, 0.0];
+        let scenario = round_started(campaign.fight(&db));
+        assert_eq!(campaign.round().unwrap().breakaway(), Some(Side::Enemy));
+        assert!(
+            scenario
+                .hostiles
+                .iter()
+                .all(|ship| ship.ai == Some(alpha_content::prelude::AiOrder::Retreat))
+        );
+    }
+
+    #[test]
+    fn fighting_again_tires_both_sides_and_fatigue_wears_off() {
+        let db = db();
+        let (mut campaign, pirate) = beside_pirate(&db);
+        campaign.engage(pirate).unwrap();
+        round_started(campaign.fight(&db));
+        assert!(
+            campaign.player.fatigue.abs() < 1e-9,
+            "the first round is free"
+        );
+        let enemies = enemy_ships(&campaign, pirate);
+        campaign.finish_round(&RoundResult {
+            player: vec![Fate::Retreated(None), Fate::Retreated(None)],
+            enemy: survived(enemies),
+        });
+        round_started(campaign.fight(&db));
+        assert!((campaign.player.fatigue - 1.0).abs() < 1e-9);
+        assert!((fleet(&campaign, pirate).fatigue - 1.0).abs() < 1e-9);
+        let factor = campaign.fatigue_factor(Side::Player);
+        assert!(factor < 1.0 && factor >= campaign.rules.fatigue_floor);
+
+        // Back on the map, it wears off.
+        campaign.player.fatigue = 50.0;
+        assert!(
+            (campaign.fatigue_factor(Side::Player) - campaign.rules.fatigue_floor).abs() < 1e-6
+        );
+        campaign.encounter = None;
+        campaign.speed = TimeSpeed::X1;
+        campaign.step(glam::DVec2::ZERO);
+        assert!(campaign.player.fatigue < 50.0);
+    }
+
+    #[test]
+    fn slower_and_wearier_fleets_get_away_less_often() {
+        let db = db();
+        let (mut campaign, pirate) = beside_pirate(&db);
+        campaign.engage(pirate).unwrap();
+        let fresh = campaign.flee_chance(&db, Side::Player).unwrap();
+        campaign.player.fatigue = 2.0;
+        let tired = campaign.flee_chance(&db, Side::Player).unwrap();
+        assert!(tired < fresh || (fresh - campaign.rules.flee_range[0]).abs() < 1e-6);
+
+        // An engine down slows the fleet.
+        campaign.player.fatigue = 0.0;
+        let ship = &campaign.ships[0];
+        let engines: Vec<_> = ship
+            .loadout
+            .iter()
+            .filter(|f| f.module.as_str().contains("thruster"))
+            .map(|f| ModuleCondition {
+                mount: f.mount.clone(),
+                module: f.module.clone(),
+                health: 0.0,
+                offline: true,
+            })
+            .collect();
+        let before = super::super::top_speed(&db, &campaign.ships[0]);
+        campaign.ships[0].condition = Some(ShipCondition {
+            structure: 1.0,
+            armor: Vec::new(),
+            modules: engines,
+        });
+        assert!(super::super::top_speed(&db, &campaign.ships[0]) < before);
+        let slowed = campaign.flee_chance(&db, Side::Player).unwrap();
+        assert!(slowed <= fresh);
     }
 }

@@ -19,7 +19,7 @@ pub use dock::{DOCK_RADIUS, Dock, DockError, ItemError, ItemRow, MarketRow, Play
 pub use economy::{Buyer, Economy, EconomyError, Item, ItemQuote, ItemRefusal, Refusal};
 pub use encounter::{
     Aftermath, BattleResult, CONTACT_RADIUS, ENGAGE_RADIUS, Encounter, EncounterState, EngageError,
-    Fate, PreBattle, Rebuild, Round, RoundResult, Side, Status,
+    Fate, FightStart, PreBattle, Rebuild, Round, RoundResult, Side, Status,
 };
 pub use fleets::{FleetId, NpcFleet, Plan, Presence};
 pub use generate::{GenError, generate};

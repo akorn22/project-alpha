@@ -27,6 +27,10 @@ pub struct Player {
     /// (purchases) so far: the faucet and drain the balance work will tune.
     pub earned: i64,
     pub spent: i64,
+    /// Fatigue levels of the fleet from repeated fighting; they wear off over
+    /// days (DECISIONS 0036).
+    #[serde(default)]
+    pub fatigue: f64,
 }
 
 impl Player {
@@ -39,6 +43,7 @@ impl Player {
             capacity,
             earned: 0,
             spent: 0,
+            fatigue: 0.0,
         }
     }
 }

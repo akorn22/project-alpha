@@ -172,6 +172,7 @@ impl Campaign {
             fleets: snapshot.fleets,
             rebuilds: snapshot.rebuilds,
             encounter: None,
+            rules: crate::campaign::encounter_rules(db),
             docked: snapshot.docked,
             resume: snapshot.resume,
         };

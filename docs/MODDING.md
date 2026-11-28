@@ -355,6 +355,7 @@ Omitted fields keep the code defaults. The other fields, with their defaults:
 | `module_repair_rate` | 0.05 | share of a module's max health the crew repairs per second |
 | `module_online_fraction` | 0.5 | share of max health at which a disabled module comes back online |
 | `collision_damage_scale` / `collision_min_impulse` | 0.013 / 1550 | collision damage per unit of impulse above the minimum; both ships take it at the contact point. Two Kestrels meeting head on start taking damage at about 40 u/s closing speed; heavier ships hit harder |
+| `encounter` | see below | campaign encounter rules (placeholders), all optional: `flee_base` 0.6 (chance to get away when the fleeing side's slowest ship is as fast as the pursuer's fastest, scaled by that ratio), `flee_range` [0.1, 0.9] (bounds of that chance), `flee_fatigue_penalty` 0.1 (taken off per fatigue level), `fatigue_malus` 0.08 (share of thrust, weapon recharge and shield regeneration lost per fatigue level), `fatigue_floor` 0.5 (the least that is left), `fatigue_decay_per_day` 0.5, `stun_days` 0.15 (game days the pursuer cannot move after the other side got away) |
 
 ### Module
 
@@ -560,7 +561,7 @@ uses team (player vs hostile) and colour.
             faction: "base.faction.corsairs",
             position: (470.0, 0.0),
             heading: 3.14159,
-            ai: chase,           // chase | hold | drift
+            ai: chase,           // chase | hold | drift | retreat (fall back to its own edge)
             loadout: [
                 (mount: "nose", module: "base.module.pulse_laser"),
             ],

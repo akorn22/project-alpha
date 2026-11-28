@@ -1414,6 +1414,47 @@ pub struct CombatDef {
     /// Share of max health at which a disabled module comes back online.
     #[serde(default = "default_module_online_fraction")]
     pub module_online_fraction: f32,
+    /// Rules of campaign encounters: fleeing, the stun after an escape, and
+    /// fatigue (DECISIONS 0036). Placeholders.
+    #[serde(default)]
+    pub encounter: EncounterRulesDef,
+}
+
+/// How fleeing and fatigue work in campaign encounters.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct EncounterRulesDef {
+    /// Chance to get away when the fleeing side's slowest ship is as fast as
+    /// the pursuer's fastest; it scales with that speed ratio.
+    pub flee_base: f32,
+    /// Bounds of the chance to get away.
+    pub flee_range: [f32; 2],
+    /// Taken off the chance to get away per fatigue level of the fleeing side.
+    pub flee_fatigue_penalty: f32,
+    /// Share of thrust, weapon recharge and shield regeneration lost per
+    /// fatigue level.
+    pub fatigue_malus: f32,
+    /// The lowest those can fall to, as a share of normal.
+    pub fatigue_floor: f32,
+    /// Fatigue levels that wear off per game day.
+    pub fatigue_decay_per_day: f32,
+    /// Game days the pursuer cannot move after the other side got away.
+    pub stun_days: f32,
+}
+
+impl Default for EncounterRulesDef {
+    fn default() -> Self {
+        Self {
+            flee_base: 0.6,
+            flee_range: [0.1, 0.9],
+            flee_fatigue_penalty: 0.1,
+            fatigue_malus: 0.08,
+            fatigue_floor: 0.5,
+            fatigue_decay_per_day: 0.5,
+            // A few seconds at x1 (one game hour per second).
+            stun_days: 0.15,
+        }
+    }
 }
 
 fn default_impulse_gain() -> f32 {
@@ -1730,6 +1771,8 @@ pub enum AiOrder {
     Hold,
     /// No thrust, no fire: a target drone.
     Drift,
+    /// Fall back to its own edge of the arena, where a campaign ship leaves.
+    Retreat,
 }
 
 /// Manifest at the root of every mod directory.

@@ -329,7 +329,7 @@ Starts paused beside the first shipyard. Docking and stations' contents are C3.
 
 ## Stage 2 (C8 to C11)
 
-Accepted in DECISIONS 0036 (C8). Order chosen: consequences, contracts, a second
+Accepted in DECISIONS 0036 (C8). C8a and C8b are built (see the notes below). Order chosen: consequences, contracts, a second
 system, then the economy balance pass. Combat balance stays deferred.
 
 | | Scope | Exit check |
@@ -459,3 +459,33 @@ system, then the economy balance pass. Combat balance stays deferred.
 * The combat feed reports a ship that left as "… left the fight", not
   destroyed (`ShipLeft` message).
 * Hostile ships never decide to retreat yet (deferred, as planned).
+
+### As built (C8b, step 5: flee, breakaway, stun, fatigue)
+
+* The numbers live in an optional `encounter` block of the `combat`
+  definition (`EncounterRulesDef`, documented in `docs/MODDING.md`).
+* **Flee** (F on the pre-battle screen) is for the whole fleet: every ship
+  still alive has to get away, chosen for the next round or not. The chance is
+  `flee_base` times the fleeing side's slowest top speed over the pursuer's
+  fastest (forward thrust of working engines over mass and drag, as the refit
+  screen computes it), less the fleer's fatigue, clamped to `flee_range`. The
+  roll is seeded from the system seed, day, fleet and round, so it is
+  reproducible.
+* **Success** ends the encounter; the pursuer cannot move on the map for
+  `stun_days` and the usual respite applies. If the player got away from it,
+  the player cannot engage anyone while stunned either.
+* **Failure** is a breakaway round: every ship of the fleeing side deploys near
+  the pursuer's edge facing its own, the pursuer deploys its chosen ships (all
+  of them if it chose none). Fleeing wingmen start under the fleet's retreat
+  order; fleeing hostiles get the new `AiOrder::Retreat`, fly to their edge and
+  leave there.
+* **Traders** the player attacks always try to flee when the player chooses to
+  fight; patrols and pirates fight.
+* **Fatigue** is a level on the player (`Player.fatigue`) and on each NPC fleet.
+  Every side gains one when a fight is taken up again after a round and on a
+  breakaway round; it wears off by `fatigue_decay_per_day`. In the arena each
+  level costs `fatigue_malus` of thrust, weapon recharge (cooldown, burst
+  interval, reload) and shield regeneration, down to `fatigue_floor`. It is
+  applied to every ship as it enters a round, reinforcements included. The
+  pre-battle screen shows both sides' fatigue and the chance to flee.
+* New save fields (fatigue, stun) default to zero, so older saves still load.

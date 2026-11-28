@@ -449,6 +449,14 @@ fn apply_ai_input(
                     fire_wanted = decision.fire;
                     decision.input
                 }
+                AiOrder::Retreat => match &arena {
+                    Some(arena) => ai::goto(
+                        &body.state,
+                        Vec2::new(arena.retreat_x(*team), body.state.pos.y),
+                        &pilot.params,
+                    ),
+                    None => ControlInput::default(),
+                },
                 AiOrder::Chase | AiOrder::Hold | AiOrder::Drift => ControlInput::default(),
             }
         };
