@@ -71,6 +71,41 @@ impl Rules {
             .clamp(self.price_range[0], self.price_range[1])
     }
 
+    /// The multipliers of `units` units in a row, the stock ratio starting at
+    /// `s0` and moving by `d` per unit, added up. Between the two ends of the
+    /// range the multiplier is a geometric series, so the sum is closed form.
+    #[must_use]
+    pub fn multiplier_run(&self, s0: f64, d: f64, units: u32) -> f64 {
+        let [low, high] = self.price_range;
+        let count = f64::from(units);
+        if d.abs() < 1e-12 {
+            return count * self.multiplier(s0);
+        }
+        // The multiplier is capped at `high` for ratios up to `at_high` and
+        // floored at `low` from `at_low` on.
+        let (at_high, at_low) = (1.0 - high.log2(), 1.0 - low.log2());
+        let crossing = |edge: f64| (edge - s0) / d;
+        let (first, last, before, after) = if d > 0.0 {
+            (crossing(at_high), crossing(at_low), high, low)
+        } else {
+            (crossing(at_low), crossing(at_high), low, high)
+        };
+        let start = first.clamp(0.0, count).ceil();
+        let end = last.clamp(0.0, count).ceil().max(start);
+        let mut total = start * before + (count - end) * after;
+        let between = end - start;
+        if between > 0.0 {
+            let ratio = (-d).exp2();
+            let first_term = (1.0 - s0 - d * start).exp2();
+            total += if (ratio - 1.0).abs() < 1e-12 {
+                first_term * between
+            } else {
+                first_term * (1.0 - ratio.powf(between)) / (1.0 - ratio)
+            };
+        }
+        total
+    }
+
     /// Stock ratio at which a market refuses more.
     #[must_use]
     pub fn stock_cap(&self) -> f64 {
@@ -463,13 +498,22 @@ impl Economy {
 
     /// Price of one unit when the station holds `amount` of `good`.
     fn unit_price(&self, station: &StationState, good: &GoodId, amount: f64, buying: bool) -> f64 {
-        let stock = &station.stock[good];
-        let target = stock.base_target * station.scale();
-        let ratio = if target > EPSILON {
-            amount / target
-        } else {
-            1.0
-        };
+        self.run_price(station, good, amount, buying, 1.0, 1)
+    }
+
+    /// Price of `units` units in a row, one at a time as the stock moves by
+    /// `step` per unit from `amount`. The lookups are done once for the run,
+    /// since traders price whole holds.
+    fn run_price(
+        &self,
+        station: &StationState,
+        good: &GoodId,
+        amount: f64,
+        buying: bool,
+        step: f64,
+        units: u32,
+    ) -> f64 {
+        let target = station.stock[good].base_target * station.scale();
         let friendly = self.friendly.contains(&station.owner);
         let half_spread = self.rules.spread
             * if friendly {
@@ -483,7 +527,14 @@ impl Economy {
         } else {
             1.0 - half_spread
         };
-        self.goods[good].base_value * self.rules.multiplier(ratio) * side
+        let value = self.goods[good].base_value * side;
+        let multipliers = if target > EPSILON {
+            self.rules
+                .multiplier_run(amount / target, step / target, units)
+        } else {
+            f64::from(units) * self.rules.multiplier(1.0)
+        };
+        value * multipliers
     }
 
     fn checked(&self, id: StationId, good: &GoodId, by: Buyer) -> Result<&StationState, Refusal> {
@@ -596,9 +647,7 @@ impl Economy {
             return Err(Refusal::NotEnoughStock(available));
         }
         let amount = station.stock[good].amount;
-        Ok((0..units)
-            .map(|taken| self.unit_price(station, good, amount - f64::from(taken), true))
-            .sum())
+        Ok(self.run_price(station, good, amount, true, -1.0, units))
     }
 
     /// [`Economy::sell_income`] for either kind of buyer.
@@ -618,9 +667,7 @@ impl Economy {
             return Err(Refusal::NoRoom(room));
         }
         let amount = station.stock[good].amount;
-        Ok((0..units)
-            .map(|added| self.unit_price(station, good, amount + f64::from(added), false))
-            .sum())
+        Ok(self.run_price(station, good, amount, false, 1.0, units))
     }
 
     /// Highest item tier the station's owner lets the player buy.
@@ -824,6 +871,27 @@ mod tests {
         let report = load_mods(&root);
         assert!(report.errors.is_empty(), "{:#?}", report.errors);
         report.db
+    }
+
+    #[test]
+    fn a_run_of_prices_adds_up_like_pricing_each_unit() {
+        let db = db();
+        let (_, economy) = economy(&db, 1);
+        let rules = &economy.rules;
+        for s0 in [-1.0, 0.0, 0.3, 1.0, 1.8, 2.5, 3.0, 5.0] {
+            for d in [-0.05, -0.002, -1e-9, 0.0, 1e-9, 0.002, 0.05, 1.5] {
+                for units in [0, 1, 2, 17, 400] {
+                    let each: f64 = (0..units)
+                        .map(|unit| rules.multiplier(s0 + d * f64::from(unit)))
+                        .sum();
+                    let run = rules.multiplier_run(s0, d, units);
+                    assert!(
+                        (each - run).abs() <= 1e-6 * each.max(1.0),
+                        "s0 {s0} d {d} units {units}: {each} vs {run}"
+                    );
+                }
+            }
+        }
     }
 
     fn economy(db: &ContentDb, seed: u64) -> (System, Economy) {

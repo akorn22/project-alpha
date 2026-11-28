@@ -51,6 +51,8 @@ pub enum Plan {
         good: GoodId,
         dest: StationId,
         abroad: Option<SystemId>,
+        /// Units the destination was seen to take when the job was picked.
+        units: u32,
     },
     /// A trader flying its cargo to `station` to sell it.
     Deliver { station: StationId },
@@ -98,6 +100,9 @@ pub struct NpcFleet {
     pub speed: f64,
     /// Cargo volume of the whole fleet.
     pub capacity: f64,
+    /// Whether a trader also hauls between star systems.
+    #[serde(default)]
+    pub interstellar: bool,
     pub position: DVec2,
     pub heading: f64,
     /// What the fleet carries; a trader holds one good at a time.
@@ -261,6 +266,7 @@ fn place(
         ships: template.ships.clone(),
         speed: f64::from(template.speed),
         capacity,
+        interstellar: template.interstellar,
         position,
         heading: 0.0,
         cargo: BTreeMap::new(),
@@ -342,9 +348,18 @@ fn step_fleet(
             good,
             dest,
             abroad,
+            units,
         } => {
             if fly(fleet, system.station_position(station, day), dt) {
-                pick_up(fleet, system, economy, station, &good, (dest, abroad), day);
+                pick_up(
+                    fleet,
+                    system,
+                    economy,
+                    station,
+                    &good,
+                    (dest, abroad, units),
+                    day,
+                );
             }
         }
         Plan::Leave { .. } => {
@@ -429,18 +444,20 @@ fn next_patrol_stop(
 
 /// A trader reached the source: buy what the destination will still take. A
 /// destination in another system cannot be looked at from here, so there the
-/// trader buys what fits and what the station has.
+/// trader buys what it was seen to take when the job was picked.
 fn pick_up(
     fleet: &mut NpcFleet,
     system: &System,
     economy: &mut Economy,
     station: StationId,
     good: &GoodId,
-    (dest, abroad): (StationId, Option<SystemId>),
+    (dest, abroad, units): (StationId, Option<SystemId>, u32),
     day: f64,
 ) {
     let volume = economy.goods[good].volume;
-    let mut qty = whole(fleet.capacity / volume).min(economy.max_buy_as(station, good, Buyer::Npc));
+    let mut qty = whole(fleet.capacity / volume)
+        .min(economy.max_buy_as(station, good, Buyer::Npc))
+        .min(units);
     let worthwhile = if abroad.is_some() {
         qty > 0
     } else {
@@ -520,6 +537,28 @@ mod tests {
     fn campaign(db: &ContentDb, seed: u64) -> Campaign {
         let system = generate(db, seed).unwrap();
         Campaign::new(db, system, None).unwrap()
+    }
+
+    /// C11's exit check: with its traders and nobody to disturb them, nine in
+    /// ten stations of a system sized against demand are still alive after
+    /// 600 days. (`examples/survey` runs the same over whole galaxies.)
+    #[test]
+    fn nine_in_ten_stations_are_alive_after_600_days() {
+        let db = db();
+        let (mut alive, mut total) = (0, 0);
+        for seed in 0..40 {
+            let mut campaign = campaign(&db, seed);
+            campaign.speed = TimeSpeed::X100;
+            // Far away, so no fight stops the clock.
+            campaign.fleet.position = DVec2::new(1.0e7, 0.0);
+            while campaign.day < 600.0 {
+                campaign.step(DVec2::ZERO);
+            }
+            let stations = &campaign.here.economy.stations;
+            total += stations.len();
+            alive += stations.iter().filter(|s| !s.abandoned).count();
+        }
+        assert!(alive * 10 >= total * 9, "{alive} of {total} stations alive");
     }
 
     #[test]

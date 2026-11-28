@@ -16,6 +16,8 @@ use crate::state::SystemState;
 use crate::system::{Location, StationId, System, SystemId};
 use alpha_content::prelude::{FleetRole, GoodId};
 use glam::DVec2;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 
 /// A trade a trader could do: buy `good` at `from`, sell at `to`, which is in
 /// the system `abroad` when that is set.
@@ -24,12 +26,74 @@ struct Job {
     to: StationId,
     abroad: Option<SystemId>,
     good: GoodId,
+    /// Units to load: what the destination will take.
+    units: u32,
     score: f64,
+}
+
+type Spot = (SystemId, StationId, GoodId);
+
+/// Goods traders are already on their way to load or to sell. Prices only move
+/// once the goods arrive, so without this a whole fleet of traders reads the
+/// same price gap and all go for it, stripping the source and flooding the
+/// destination.
+#[derive(Default)]
+struct Pledges {
+    /// Units on their way to a station to be sold.
+    incoming: BTreeMap<Spot, u32>,
+    /// Units traders mean to take from a station.
+    outgoing: BTreeMap<Spot, u32>,
+}
+
+impl Pledges {
+    /// Count what `fleet`, in system `home`, is set to do under `plan`.
+    fn note(&mut self, fleet: &NpcFleet, home: SystemId, plan: &Plan) {
+        let loaded = |pledges: &mut Self, system: SystemId, dest: StationId| {
+            for (good, units) in &fleet.cargo {
+                *pledges
+                    .incoming
+                    .entry((system, dest, good.clone()))
+                    .or_default() += units;
+            }
+        };
+        match plan {
+            Plan::Pickup {
+                station,
+                good,
+                dest,
+                abroad,
+                units,
+            } => {
+                *self
+                    .outgoing
+                    .entry((home, *station, good.clone()))
+                    .or_default() += units;
+                *self
+                    .incoming
+                    .entry((abroad.unwrap_or(home), *dest, good.clone()))
+                    .or_default() += units;
+            }
+            Plan::Deliver { station } => loaded(self, home, *station),
+            Plan::Leave { to, dest } | Plan::Transit { to, dest } => loaded(self, *to, *dest),
+            _ => {}
+        }
+    }
+
+    fn incoming(&self, system: SystemId, station: StationId, good: &GoodId) -> u32 {
+        let key = (system, station, good.clone());
+        self.incoming.get(&key).copied().unwrap_or(0)
+    }
+
+    fn outgoing(&self, system: SystemId, station: StationId, good: &GoodId) -> u32 {
+        let key = (system, station, good.clone());
+        self.outgoing.get(&key).copied().unwrap_or(0)
+    }
 }
 
 /// What a trader can see of the galaxy: every star system, and the
 /// interstellar map between them.
 struct Outlook<'a> {
+    pledges: RefCell<Pledges>,
     systems: Vec<(SystemId, &'a SystemState)>,
     space: &'a System,
     /// Multiplier on a fleet's speed between the systems.
@@ -39,7 +103,11 @@ struct Outlook<'a> {
 
 /// The goods and the first-unit prices of one buying decision.
 struct Offer<'a> {
+    home: SystemId,
+    pledges: &'a Pledges,
     good: &'a GoodId,
+    /// Volume of one unit.
+    volume: f64,
     /// Units the trader can load: its hold, and what the source has.
     cap: u32,
     buy_first: f64,
@@ -67,13 +135,23 @@ impl Offer<'_> {
         if sell_first <= self.buy_first * (1.0 + MIN_MARGIN) {
             return;
         }
-        let qty = self.cap.min(economy.max_sell_as(to, self.good, Buyer::Npc));
+        let promised = self
+            .pledges
+            .incoming(abroad.unwrap_or(self.home), to, self.good);
+        let room = economy
+            .max_sell_as(to, self.good, Buyer::Npc)
+            .saturating_sub(promised);
+        let qty = self.cap.min(room);
         if qty == 0 {
             return;
         }
-        // Prices only get worse as units are traded, so the first unit's
-        // margin bounds the profit: a job that cannot beat the best is skipped.
-        let bound = f64::from(qty) * (sell_first - self.buy_first) / (days + 1.0);
+        // A job is worth the price gap it closes (relative, so a cheap good
+        // that a station is starving for counts as much as a dear one) times
+        // the volume it moves, per day. Prices only get worse as units are
+        // traded, so the first unit's gap bounds it: a job that cannot beat the
+        // best is skipped.
+        let moved = f64::from(qty) * self.volume;
+        let bound = (sell_first / self.buy_first - 1.0) * moved / (days + 1.0);
         if best.as_ref().is_some_and(|job| bound <= job.score) {
             return;
         }
@@ -87,48 +165,79 @@ impl Offer<'_> {
         if profit <= cost * MIN_MARGIN {
             return;
         }
-        let score = profit / (days + 1.0);
+        let score = profit / cost * moved / (days + 1.0);
         if best.as_ref().is_none_or(|job| score > job.score) {
             *best = Some(Job {
                 from,
                 to,
                 abroad,
                 good: self.good.clone(),
+                units: qty,
                 score,
             });
         }
     }
 }
 
-/// Where to sell the cargo a trader already holds: in its own system.
+/// Where to sell the cargo a trader already holds: a station and the system
+/// it is in when that is not this one.
 fn best_sale(
     fleet: &NpcFleet,
-    state: &SystemState,
+    (home_id, home): (SystemId, &SystemState),
+    outlook: &Outlook,
     at: StationId,
     good: &GoodId,
-    day: f64,
-) -> Option<StationId> {
+) -> Option<(StationId, Option<SystemId>)> {
     let units = *fleet.cargo.get(good)?;
-    let (system, economy) = (&state.system, &state.economy);
-    let here = system.station_position(at, day);
-    system
+    let day = outlook.day;
+    let here = home.system.station_position(at, day);
+    let pledges = outlook.pledges.borrow();
+    let income = |economy: &Economy, (system, station): (SystemId, StationId)| {
+        let room = economy
+            .max_sell_as(station, good, Buyer::Npc)
+            .saturating_sub(pledges.incoming(system, station, good));
+        economy
+            .sell_income_as(station, good, units.min(room), Buyer::Npc)
+            .ok()
+    };
+    let local = home
+        .system
         .stations
         .iter()
         .filter(|station| station.id != at)
         .filter_map(|station| {
-            let income = economy
-                .sell_income_as(
+            let days = days_between(fleet, here, home.system.station_position(station.id, day));
+            Some((
+                station.id,
+                None,
+                income(&home.economy, (home_id, station.id))? / (days + 1.0),
+            ))
+        });
+    let abroad = outlook
+        .systems
+        .iter()
+        .filter(|(id, _)| fleet.interstellar && *id != home_id)
+        .flat_map(|(id, state)| {
+            let days = crossing_days(
+                outlook.space,
+                (home_id, &home.system),
+                here,
+                (*id, &state.system),
+                day,
+                (fleet.speed, outlook.pace),
+            );
+            state.system.stations.iter().filter_map(move |station| {
+                Some((
                     station.id,
-                    good,
-                    units.min(economy.max_sell_as(station.id, good, Buyer::Npc)),
-                    Buyer::Npc,
-                )
-                .ok()?;
-            let days = days_between(fleet, here, system.station_position(station.id, day));
-            Some((station.id, income / (days + 1.0)))
-        })
-        .max_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(station, _)| station)
+                    Some(*id),
+                    income(&state.economy, (*id, station.id))? / (days + 1.0),
+                ))
+            })
+        });
+    local
+        .chain(abroad)
+        .max_by(|a, b| a.2.total_cmp(&b.2))
+        .map(|(station, abroad, _)| (station, abroad))
 }
 
 /// The best job for an empty trader at `at` in `home`, local or abroad.
@@ -142,6 +251,7 @@ fn best_job(
     let here = system.station_position(at, day);
     let speed = fleet.speed;
     let mut best: Option<Job> = None;
+    let pledges = outlook.pledges.borrow();
     for from in &system.stations {
         let there = system.station_position(from.id, day);
         let to_pickup = days_between(fleet, here, there);
@@ -149,7 +259,7 @@ fn best_job(
         let abroad: Vec<(SystemId, &SystemState, f64)> = outlook
             .systems
             .iter()
-            .filter(|(id, _)| *id != home_id)
+            .filter(|(id, _)| fleet.interstellar && *id != home_id)
             .map(|(id, state)| {
                 let crossing = crossing_days(
                     outlook.space,
@@ -164,7 +274,9 @@ fn best_job(
             .collect();
         for (good, info) in &economy.goods {
             let by_volume = whole(fleet.capacity / info.volume);
-            let available = economy.max_buy_as(from.id, good, Buyer::Npc);
+            let available = economy
+                .max_buy_as(from.id, good, Buyer::Npc)
+                .saturating_sub(pledges.outgoing(home_id, from.id, good));
             let cap = by_volume.min(available);
             let Ok((buy_first, _)) = economy.quote_as(from.id, good, Buyer::Npc) else {
                 continue;
@@ -173,7 +285,10 @@ fn best_job(
                 continue;
             }
             let offer = Offer {
+                home: home_id,
+                pledges: &pledges,
                 good,
+                volume: info.volume,
                 cap,
                 buy_first,
             };
@@ -222,7 +337,20 @@ impl Campaign {
             else {
                 return;
             };
+            let mut pledges = Pledges::default();
+            for state in std::iter::once(&self.here).chain(&self.away) {
+                if let Location::System(id) = state.location {
+                    for fleet in state.fleets.iter().filter(|f| f.role == FleetRole::Trader) {
+                        pledges.note(fleet, id, &fleet.plan);
+                    }
+                } else {
+                    for fleet in &state.fleets {
+                        pledges.note(fleet, SystemId(0), &fleet.plan);
+                    }
+                }
+            }
             let outlook = Outlook {
+                pledges: RefCell::new(pledges),
                 systems: std::iter::once(&self.here)
                     .chain(&self.away)
                     .filter_map(|state| match state.location {
@@ -239,11 +367,9 @@ impl Campaign {
                     let Plan::Docked { station, .. } = fleet.plan else {
                         continue;
                     };
-                    orders.push((
-                        state.location,
-                        fleet.id,
-                        next_plan(fleet, (id, state), &outlook, station),
-                    ));
+                    let plan = next_plan(fleet, (id, state), &outlook, station);
+                    outlook.pledges.borrow_mut().note(fleet, id, &plan);
+                    orders.push((state.location, fleet.id, plan));
                 }
             }
         }
@@ -367,14 +493,20 @@ fn next_plan(
         until: outlook.day + RETRY_DAYS,
     };
     if let Some((good, _)) = fleet.cargo.iter().next() {
-        return best_sale(fleet, state, at, good, outlook.day)
-            .map_or(retry, |station| Plan::Deliver { station });
+        return best_sale(fleet, (id, state), outlook, at, good).map_or(
+            retry,
+            |(station, abroad)| match abroad {
+                Some(to) => Plan::Leave { to, dest: station },
+                None => Plan::Deliver { station },
+            },
+        );
     }
     best_job(fleet, (id, state), outlook, at).map_or(retry, |job| Plan::Pickup {
         station: job.from,
         good: job.good,
         dest: job.to,
         abroad: job.abroad,
+        units: job.units,
     })
 }
 

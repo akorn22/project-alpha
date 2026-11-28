@@ -1134,6 +1134,11 @@ pub struct SystemGenDef {
     /// Chance that a station belongs to a hostile faction.
     #[serde(default)]
     pub hostile_station_chance: f32,
+    /// Volume of goods a system's stations use up per game day, once producers
+    /// are sized against demand; every size is scaled alike to reach it. What
+    /// the system's traders can carry bounds it. Zero leaves sizes as drawn.
+    #[serde(default)]
+    pub flow: f32,
     /// Inclusive ranges of NPC fleets placed at the start of a campaign.
     #[serde(default)]
     pub traders: [u32; 2],
@@ -1222,6 +1227,10 @@ pub struct FleetTemplateDef {
     /// Relative chance of being picked among the templates of its role.
     #[serde(default = "default_weight")]
     pub weight: f32,
+    /// A trader that also hauls between star systems. The others stay in the
+    /// system they are placed in, so every system keeps its own traders.
+    #[serde(default)]
+    pub interstellar: bool,
 }
 
 /// How a new campaign begins.

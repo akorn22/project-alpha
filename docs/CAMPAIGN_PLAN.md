@@ -339,7 +339,7 @@ system, then the economy balance pass. Combat balance stays deferred.
 | C8c | Per-faction standing replacing static relations in every campaign check | attack a neutral trader, become hostile, get refused at its station and chased by its patrols |
 | C9 | Contracts generated from state: deliveries from short stations, bounties on nearby hostile fleets; a job board tab | complete a delivery and a bounty; let one expire and lose standing |
 | C10 | DECISIONS 0037: a galaxy of 15 to 30 systems; C10a galaxy model and every system simulated; C10b J at the shell, the interstellar map, launch windows readout; C10c save version 2 (older saves refused); C10d traders between systems (built) | leave, fly to another system in a good window, trade there, come back to prices that moved for a reason |
-| C11 | Generator sizes producers against demand (including imports over lanes); credits created and destroyed per day | at least 90% of stations alive at day 600 over 40 seeds, as a test |
+| C11 (built, see ECONOMY.md) | Generator sizes producers against demand (including imports over lanes); credits created and destroyed per day | at least 90% of stations alive at day 600 over 40 seeds, as a test |
 
 ### C8 design notes
 

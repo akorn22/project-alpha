@@ -924,3 +924,21 @@ distance, so the player had to hold the goods before accepting it.
 * **Save format 3:** plans of traders in flight are saved; older saves are
   refused (0037).
 
+## 0039 — Systems are sized against demand and traders are sized to the flow
+
+**Context:** with the galaxy simulated, 16% of stations were alive at day 600
+(50% in a lone system): supply met demand in few systems, and a trader could
+not carry what a system used.
+
+**Decision:** the generator scales producers until each good is made 20% faster
+than the system uses it, then scales the whole system to a flow budget of
+volume per day that its traders can move. Haulers are about nine times bigger.
+Only `interstellar` trader templates cross between systems. Traders score jobs
+by the relative price gap times the volume, per day, and count goods already
+under way.
+
+**Consequences:** an archetype's `size` range is the size the station is drawn
+with before balancing, and only cores and exchanges keep it in proportion.
+Core worlds are smaller (6 to 20). Details and measurements in
+`docs/ECONOMY.md` (C11).
+

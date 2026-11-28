@@ -435,7 +435,44 @@ it needs a decision (see the notes in the C3 hand-over).
   systems keep at least half. The systems that still die have a production
   imbalance no trader can fix in one system, for example a size-37 core world fed
   by a size-0.5 agri dome. That is the balance work (or inter-system trade) still
-  to come.
+  to come. (Done in C11, below.)
+
+## As built (C11: sizing against demand)
+
+* **The generator sizes producers against demand** (`balance_sizes` in
+  `generate`). A station drawn at a size from its archetype's range keeps it if
+  it is a core or an exchange (the sinks); every other station is scaled, with
+  the others that make the same good, until its good is made 1.2 times as fast
+  as the system uses it. Resizing changes what a producer uses, so it repeats up
+  the chain (60 rounds at most). Before this, supply met demand in only 5 to 15
+  of 60 systems for each good, with a median supply of 0.2 times demand.
+* **A flow budget** (`system_gen.flow`, now 1000): every size is then scaled
+  alike so the system uses that much volume of goods a day, because what the
+  traders can carry bounds what a system can live on. A shipyard keeps at least
+  its archetype's smallest size, or it could not build from its own stock; core
+  worlds are now 6 to 20 (they were 30 to 100), or that floor shrank every
+  other station of a core system to nothing.
+* **Hauler capacity went up by about nine times** with a Freighter hull (the
+  Tender's frame with six large bays instead of small ones) under both trader
+  templates. With the Tender's 120 volume the flow budget would have had to be
+  about 120, too small for a yard to stock a hull.
+* **Only some traders cross between systems**: the `long_haul` template
+  (`interstellar: true`). Letting every trader chase the best score drained
+  most systems of their traders (16 in one, none in five) and the empty ones
+  died. Ordinary traders stay home.
+* **Traders score a job by the relative price gap times the volume moved, per
+  day**, and count goods already on their way to a station against its room
+  and its source's stock, so a whole fleet does not read one price gap and go
+  for it. The first version, absolute profit, sent every trader after the
+  dearest goods and food and fuel never moved.
+* Measured at day 600 (`examples/survey`, player far away): 99% of stations
+  alive over 40 single systems; 98% over 40 galaxies (8,817 of 9,016). Before
+  C11: 50% and 16%. A test (`nine_in_ten_stations_are_alive_after_600_days`)
+  holds the single-system figure to 90%.
+* Pricing a hold is a closed-form sum (`Rules::multiplier_run`) instead of a
+  price per unit; with 1,000-unit lots the per-unit loop was most of a step.
+* Not done: "credits created and destroyed per day" (the player's faucets and
+  drains) is untouched, and the numbers are still placeholders.
 
 ## As built (C6)
 

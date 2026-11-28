@@ -11,6 +11,7 @@ use alpha_content::prelude::{
     ContentDb, FactionId, GoodId, Relation, StarClassDef, StationArchetypeDef, SystemGenDef,
 };
 use alpha_sim::rng::Rng;
+use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -57,6 +58,7 @@ pub fn generate(db: &ContentDb, seed: u64) -> Result<System, GenError> {
     let mut stations = Vec::new();
     let owners = Owners::new(db, params.hostile_station_chance)?;
     place_stations(&mut rng, db, params, &owners, &mut bodies, &mut stations)?;
+    balance_sizes(db, &mut stations, f64::from(params.flow));
 
     let mut system = System {
         seed,
@@ -294,6 +296,103 @@ fn place_stations(
         placer.place(producers[choice])?;
     }
     Ok(())
+}
+
+/// Production the generator aims for, as a multiple of what the system's
+/// stations consume of a good.
+const SUPPLY_MARGIN: f64 = 1.2;
+/// Rounds of resizing; a chain of producers settles within a few.
+const BALANCE_ROUNDS: usize = 60;
+/// Producers are resized by at most this factor per round.
+const BALANCE_STEP: f64 = 2.0;
+
+/// Size the producers against demand. Stations are drawn with sizes that vary
+/// by orders of magnitude, so left alone most systems cannot feed themselves
+/// and their stations starve within a year. Cores and exchanges keep the size
+/// they were drawn with, since they are the sinks; every other station is
+/// scaled, together with the others that make the same good (so their sizes
+/// still differ from each other), until its good is made [`SUPPLY_MARGIN`]
+/// times as fast as the system uses it. Resizing a producer changes its demand
+/// for the goods it consumes, so this repeats up the chain. Last, all sizes are
+/// scaled alike so the system uses `flow` volume of goods a day, or more if
+/// that would shrink a shipyard below its smallest size.
+fn balance_sizes(db: &ContentDb, stations: &mut [Station], flow: f64) {
+    let archetype = |station: &Station| db.station_archetype(&station.archetype);
+    for _ in 0..BALANCE_ROUNDS {
+        let mut supply: BTreeMap<&GoodId, f64> = BTreeMap::new();
+        let mut demand: BTreeMap<&GoodId, f64> = BTreeMap::new();
+        for station in &*stations {
+            let Some(archetype) = archetype(station) else {
+                continue;
+            };
+            for flow in &archetype.produces {
+                *supply.entry(&flow.good).or_default() += f64::from(flow.rate) * station.size;
+            }
+            for flow in &archetype.consumes {
+                *demand.entry(&flow.good).or_default() += f64::from(flow.rate) * station.size;
+            }
+        }
+        let factors: Vec<f64> = stations
+            .iter()
+            .map(|station| {
+                let Some(archetype) = archetype(station) else {
+                    return 1.0;
+                };
+                if archetype.core || archetype.exchange {
+                    return 1.0;
+                }
+                archetype
+                    .produces
+                    .iter()
+                    .filter_map(|flow| {
+                        let wanted = demand.get(&flow.good)? * SUPPLY_MARGIN;
+                        Some(
+                            (wanted / supply.get(&flow.good)?)
+                                .clamp(1.0 / BALANCE_STEP, BALANCE_STEP),
+                        )
+                    })
+                    .reduce(f64::max)
+                    .unwrap_or(1.0)
+            })
+            .collect();
+        if factors.iter().all(|factor| (factor - 1.0).abs() < 1e-3) {
+            break;
+        }
+        for (station, factor) in stations.iter_mut().zip(factors) {
+            station.size *= factor;
+        }
+    }
+    // The traders can only move so much, so shrink or grow the whole system
+    // alike, which keeps it balanced.
+    let used: f64 = stations
+        .iter()
+        .filter_map(|station| Some((station, archetype(station)?)))
+        .flat_map(|(station, archetype)| {
+            archetype.consumes.iter().map(move |flow| {
+                let volume = db
+                    .good(&flow.good)
+                    .map_or(1.0, |good| f64::from(good.volume));
+                f64::from(flow.rate) * volume * station.size
+            })
+        })
+        .sum();
+    if flow > 0.0 && used > 0.0 {
+        // A shipyard stays at least as big as its archetype's smallest size, or
+        // it could not build anything from its own stock.
+        let yard_floor = stations
+            .iter()
+            .filter_map(|station| {
+                let archetype = archetype(station)?;
+                archetype
+                    .shipyard
+                    .then(|| f64::from(archetype.size[0]) / station.size)
+            })
+            .fold(0.0, f64::max);
+        let scale = (flow / used).max(yard_floor);
+        for station in stations {
+            station.size *= scale;
+        }
+    }
 }
 
 struct Placer<'a> {
@@ -570,13 +669,20 @@ mod tests {
             );
             for station in &system.stations {
                 let archetype = db.station_archetype(&station.archetype).unwrap();
-                let [low, high] = archetype.size.map(f64::from);
                 assert!(
-                    station.size >= low * 0.999 && station.size <= high * 1.001,
+                    station.size > 0.0 && station.size.is_finite(),
                     "seed {seed}: {} size {}",
                     station.name,
                     station.size
                 );
+                if archetype.shipyard {
+                    assert!(
+                        station.size >= f64::from(archetype.size[0]) * 0.999,
+                        "seed {seed}: yard {} size {}",
+                        station.name,
+                        station.size
+                    );
+                }
                 smallest = smallest.min(station.size);
                 largest = largest.max(station.size);
                 cores += usize::from(archetype.core);
