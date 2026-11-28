@@ -868,3 +868,30 @@ attitude. Reputation was decided in 0034 but never built.
 the battle result reports ships individually. The enemy AI does not decide to
 retreat by itself yet. All numbers (flee odds, fatigue, stun, standing swings,
 repair share) are placeholders in content.
+
+## 0037 — A galaxy of systems with free interstellar flight and launch windows
+
+**Context:** the campaign is one star system. Travel between systems was left
+open: a lane graph, or free flight on an interstellar map.
+
+**Decision:**
+
+* **Free flight.** A galaxy holds 15 to 30 generated systems. Between them the
+  fleet flies on an interstellar map. Interstellar space is modelled as one more
+  `System`: its well is the galactic core, its bodies are the star systems, it
+  has no stations, and its fleets are whoever is in transit. Flight, the map,
+  interception, encounters, flee and stun all work there unchanged.
+* **Launch windows.** The star systems move on slow closed-form galactic orbits
+  with different periods, so the distance between two systems rises and falls.
+  Routes open and close; the player and NPC traders time their trips.
+* **Jumps are deliberate.** Beyond a system's shell, J jumps out to the
+  interstellar map; near a system there, J enters it at its shell.
+* **Every system is simulated**, not only the one the fleet is in, at the same
+  rules (a coarser rate for distant systems only if measurements demand it).
+* **Saves during alpha.** A format change bumps the save version and older
+  saves are refused with a clear message; there are no migrations while the
+  game is in alpha. This replaces the migration hook of 0035.
+
+**Consequences:** fleet ids become unique across the galaxy and contracts name
+their system. Visibility (sensors, signature, running dark, smuggling) is a
+later milestone that builds on the interstellar map.
