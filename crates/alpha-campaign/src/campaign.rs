@@ -6,10 +6,11 @@
 //! happens in the separate arena (DECISIONS 0034).
 
 use crate::dock::{DOCK_RADIUS, Dock, DockError, Player};
-use crate::economy::{Economy, EconomyError};
-use crate::encounter::Rebuild;
-use crate::fleets::{self, NpcFleet};
-use crate::system::{StationId, System};
+use crate::economy::EconomyError;
+use crate::fleets;
+use crate::galaxy::{Galaxy, generate_galaxy};
+use crate::state::SystemState;
+use crate::system::{Location, StationId, System, SystemId};
 use alpha_content::prelude::{ContentDb, EncounterRulesDef, ShipSpawn};
 use glam::DVec2;
 use serde::{Deserialize, Serialize};
@@ -108,25 +109,26 @@ pub(crate) fn encounter_rules(db: &ContentDb) -> EncounterRulesDef {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Campaign {
-    pub system: System,
+    /// Every star system and interstellar space are generated from this
+    /// (DECISIONS 0037).
+    pub galaxy_seed: u64,
+    /// The place the player's fleet is in.
+    pub here: SystemState,
+    /// Every other place of the galaxy; all of them are simulated.
+    pub away: Vec<SystemState>,
+    /// The id the next NPC fleet gets; ids are unique in the galaxy.
+    pub(crate) next_fleet: u16,
     /// Game days since the campaign started.
     pub day: f64,
     pub speed: TimeSpeed,
     pub fleet: Fleet,
-    pub economy: Economy,
     pub player: Player,
     /// The player's ships, with their fitted modules.
     pub ships: Vec<ShipSpawn>,
-    /// Traders, patrols and pirates.
-    pub fleets: Vec<NpcFleet>,
-    /// Fleets that were destroyed and are being built again.
-    pub rebuilds: Vec<Rebuild>,
     /// The fight under way, if any; the clock stands still meanwhile.
     pub(crate) encounter: Option<crate::encounter::EncounterState>,
     /// Fleeing and fatigue rules, from the content.
     pub(crate) rules: EncounterRulesDef,
-    /// Contracts the stations offer.
-    pub offers: Vec<crate::contracts::Contract>,
     /// The id the next contract gets.
     pub(crate) next_contract: u32,
     /// The game day the boards were last refreshed.
@@ -141,29 +143,88 @@ pub struct Campaign {
 }
 
 impl Campaign {
-    /// A new campaign: day 0, the fleet parked beside the system's first
-    /// shipyard. Speed starts paused so the player can look first.
+    /// A new campaign in a galaxy of only `system`: day 0, the fleet parked
+    /// beside `shipyard` (or the system's first station). Speed starts paused
+    /// so the player can look first.
     ///
     /// # Errors
-    /// When the content has no economy tuning.
+    /// When the content has no economy tuning or system parameters.
     pub fn new(
         db: &ContentDb,
         system: System,
         shipyard: Option<StationId>,
     ) -> Result<Self, EconomyError> {
+        let seed = system.seed;
+        let interstellar = crate::galaxy::interstellar(db, seed, std::slice::from_ref(&system))?;
+        Self::from_galaxy(
+            db,
+            Galaxy {
+                seed,
+                systems: vec![system],
+                interstellar,
+            },
+            shipyard,
+        )
+    }
+
+    /// A new campaign in the galaxy `seed`, starting beside the first shipyard
+    /// of its first system.
+    ///
+    /// # Errors
+    /// When the content cannot make a galaxy or has no economy tuning.
+    pub fn new_galaxy(db: &ContentDb, seed: u64) -> Result<Self, EconomyError> {
+        let galaxy = generate_galaxy(db, seed)?;
+        let shipyard = galaxy.systems[0]
+            .stations
+            .iter()
+            .find(|station| {
+                db.station_archetype(&station.archetype)
+                    .is_some_and(|archetype| archetype.shipyard)
+            })
+            .map(|station| station.id);
+        Self::from_galaxy(db, galaxy, shipyard)
+    }
+
+    fn from_galaxy(
+        db: &ContentDb,
+        galaxy: Galaxy,
+        shipyard: Option<StationId>,
+    ) -> Result<Self, EconomyError> {
+        let mut next_fleet = 0;
+        let mut systems = galaxy.systems.into_iter().enumerate();
+        let (_, home) = systems.next().ok_or(EconomyError::NoEconomy)?;
         let anchor = shipyard
-            .or_else(|| system.stations.first().map(|s| s.id))
+            .or_else(|| home.stations.first().map(|s| s.id))
             .map_or(DVec2::new(CRUISE_SPEED, 0.0), |id| {
-                system.station_position(id, 0.0)
+                home.station_position(id, 0.0)
             });
-        let economy = Economy::new(db, &system)?;
-        let fleets = fleets::spawn(db, &system, &economy);
+        let here = SystemState::new(db, Location::System(SystemId(0)), home, &mut next_fleet)?;
+        let mut away = Vec::new();
+        for (index, system) in systems {
+            let id = SystemId(u16::try_from(index).unwrap_or(u16::MAX));
+            away.push(SystemState::new(
+                db,
+                Location::System(id),
+                system,
+                &mut next_fleet,
+            )?);
+        }
+        away.push(SystemState::new(
+            db,
+            Location::Interstellar,
+            galaxy.interstellar,
+            &mut next_fleet,
+        )?);
         let start = db.campaign_start().ok_or(EconomyError::NoStart)?;
         let mut player = Player::new(start.credits, 0.0);
         for stack in &start.modules {
             *player.modules.entry(stack.module.clone()).or_insert(0) += stack.count;
         }
-        Ok(Self {
+        let mut campaign = Self {
+            galaxy_seed: galaxy.seed,
+            here,
+            away,
+            next_fleet,
             fleet: Fleet {
                 position: anchor + DVec2::new(START_OFFSET, 0.0),
                 velocity: DVec2::ZERO,
@@ -171,29 +232,36 @@ impl Campaign {
                 order: None,
                 stunned_until: 0.0,
             },
-            system,
             day: 0.0,
             speed: TimeSpeed::Paused,
-            economy,
             player,
             ships: start.ships.clone(),
-            fleets,
-            rebuilds: Vec::new(),
             encounter: None,
             rules: encounter_rules(db),
-            offers: Vec::new(),
             next_contract: 0,
             contracts_day: 0,
             news: Vec::new(),
             docked: None,
             resume: TimeSpeed::Paused,
-        })
-        .and_then(|mut campaign| {
-            campaign.seed_standing(db);
-            campaign.refresh_contracts();
-            campaign.refresh_capacity(db)?;
-            Ok(campaign)
-        })
+        };
+        campaign.seed_standing(db);
+        campaign.refresh_contracts();
+        campaign.refresh_capacity(db)?;
+        Ok(campaign)
+    }
+
+    /// Where the player's fleet is.
+    #[must_use]
+    pub fn location(&self) -> Location {
+        self.here.location
+    }
+
+    /// The state of `location`, wherever the fleet is.
+    #[must_use]
+    pub fn place(&self, location: Location) -> Option<&SystemState> {
+        std::iter::once(&self.here)
+            .chain(&self.away)
+            .find(|state| state.location == location)
     }
 
     /// Recompute the hold's capacity from the fleet's hulls and fitted holds.
@@ -226,20 +294,16 @@ impl Campaign {
             return;
         }
         self.day += dt;
-        self.sync_economy();
         let presence = fleets::Presence {
             position: self.fleet.position,
             targetable: self.docked.is_none(),
         };
-        fleets::advance(
-            &mut self.fleets,
-            &self.system,
-            &mut self.economy,
-            self.day,
-            dt,
-            presence,
-        );
-        self.process_rebuilds();
+        self.here.advance(self.day, dt, presence);
+        self.here.process_rebuilds(self.day);
+        for state in &mut self.away {
+            state.advance(self.day, dt, fleets::Presence::absent());
+            state.process_rebuilds(self.day);
+        }
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let today = self.day.max(0.0) as u64;
         if today != self.contracts_day {
@@ -249,8 +313,10 @@ impl Campaign {
         self.detect_contact();
         let decay = f64::from(self.rules.fatigue_decay_per_day) * dt;
         self.player.fatigue = (self.player.fatigue - decay).max(0.0);
-        for fleet in &mut self.fleets {
-            fleet.fatigue = (fleet.fatigue - decay).max(0.0);
+        for state in std::iter::once(&mut self.here).chain(&mut self.away) {
+            for fleet in &mut state.fleets {
+                fleet.fatigue = (fleet.fatigue - decay).max(0.0);
+            }
         }
         let fleet = &mut self.fleet;
         if self.day < fleet.stunned_until {
@@ -283,23 +349,16 @@ impl Campaign {
         }
     }
 
-    /// Run the economy up to the current time, one tick per game hour.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    fn sync_economy(&mut self) {
-        let due = (self.day * 24.0).floor() as u64;
-        while self.economy.hours < due {
-            self.economy.tick();
-        }
-    }
-
     /// The nearest station within docking range, open or not.
     #[must_use]
     pub fn station_in_range(&self) -> Option<StationId> {
-        self.system
+        self.here
+            .system
             .stations
             .iter()
             .map(|station| {
                 let distance = self
+                    .here
                     .system
                     .station_position(station.id, self.day)
                     .distance(self.fleet.position);
@@ -319,11 +378,11 @@ impl Campaign {
         if self.docked.is_some() {
             return Err(DockError::AlreadyDocked);
         }
-        let position = self.system.station_position(station, self.day);
+        let position = self.here.system.station_position(station, self.day);
         if position.distance(self.fleet.position) > DOCK_RADIUS {
             return Err(DockError::TooFar);
         }
-        if !self.economy.is_open(station) {
+        if !self.here.economy.is_open(station) {
             return Err(DockError::Closed);
         }
         self.docked = Some(station);
@@ -357,7 +416,7 @@ impl Campaign {
         self.player
             .cargo
             .iter()
-            .map(|(good, units)| self.economy.goods[good].volume * f64::from(*units))
+            .map(|(good, units)| self.here.economy.goods[good].volume * f64::from(*units))
             // Not `sum`: an empty float sum is -0.0, which prints as "-0".
             .fold(0.0, |total, volume| total + volume)
     }
@@ -372,8 +431,8 @@ impl Campaign {
     /// darkening span beyond it. The renderer fades the sky with this.
     #[must_use]
     pub fn darkness(&self, position: DVec2) -> f64 {
-        let beyond = position.length() - self.system.edge_radius;
-        (beyond / self.system.darkening_span).clamp(0.0, 1.0)
+        let beyond = position.length() - self.here.system.edge_radius;
+        (beyond / self.here.system.darkening_span).clamp(0.0, 1.0)
     }
 }
 
@@ -452,8 +511,8 @@ mod tests {
     #[test]
     fn darkness_starts_at_the_edge_and_saturates_beyond_the_span() {
         let campaign = campaign();
-        let edge = campaign.system.edge_radius;
-        let span = campaign.system.darkening_span;
+        let edge = campaign.here.system.edge_radius;
+        let span = campaign.here.system.darkening_span;
         assert_eq!(campaign.darkness(DVec2::new(edge * 0.5, 0.0)), 0.0);
         assert_eq!(campaign.darkness(DVec2::new(edge, 0.0)), 0.0);
         let half = campaign.darkness(DVec2::new(edge + span * 0.5, 0.0));

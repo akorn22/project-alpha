@@ -1,17 +1,21 @@
-//! Saving and restoring a campaign.
+//! Saving and restoring a campaign (save format 2, DECISIONS 0035 and 0037).
 //!
-//! The system is a pure function of its seed and the content, so a snapshot
-//! holds only what has changed since a fresh start: the clock, the player, the
-//! stations' stock and people, and the fleets. Restoring regenerates the system
-//! and lays that state over it.
+//! Every star system and interstellar space are pure functions of their seeds
+//! and the content, so a snapshot holds only what has changed since a fresh
+//! start: the clock, the player, and per place the stations' stock and people,
+//! the fleets and the contract boards. Restoring regenerates every place and
+//! lays that state over it.
 
 use crate::campaign::{Campaign, Fleet, TimeSpeed};
+use crate::contracts::Contract;
 use crate::dock::Player;
 use crate::economy::{Economy, EconomyError};
 use crate::encounter::Rebuild;
 use crate::fleets::{NpcFleet, Plan};
+use crate::galaxy::{interstellar, name_apart};
 use crate::generate::{GenError, generate};
-use crate::system::StationId;
+use crate::state::SystemState;
+use crate::system::{Location, StationId, System, SystemId};
 use alpha_content::prelude::{ContentDb, FactionId, GoodId, ShipSpawn};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -27,35 +31,44 @@ pub struct StationSnapshot {
     pub stock: BTreeMap<GoodId, f64>,
 }
 
+/// The changing state of one place of the galaxy.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SystemSnapshot {
+    pub location: Location,
+    /// A star system is generated again from this.
+    pub seed: u64,
+    /// Game hours its economy has simulated.
+    pub hours: u64,
+    pub stations: Vec<StationSnapshot>,
+    pub fleets: Vec<NpcFleet>,
+    pub rebuilds: Vec<Rebuild>,
+    pub offers: Vec<Contract>,
+}
+
 /// Everything a save needs to bring a campaign back.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
-    /// The system is generated again from this.
-    pub seed: u64,
+    /// Interstellar space is generated again from this.
+    pub galaxy_seed: u64,
+    /// The place the fleet is in, then every other one.
+    pub here: SystemSnapshot,
+    pub away: Vec<SystemSnapshot>,
+    pub next_fleet: u16,
     pub day: f64,
     pub speed: TimeSpeed,
     /// The speed to go back to when undocking.
     pub resume: TimeSpeed,
     pub docked: Option<StationId>,
     pub fleet: Fleet,
-    /// Game hours the economy has simulated.
-    pub hours: u64,
-    pub stations: Vec<StationSnapshot>,
     pub player: Player,
     pub ships: Vec<ShipSpawn>,
-    pub fleets: Vec<NpcFleet>,
-    pub rebuilds: Vec<Rebuild>,
-    #[serde(default)]
-    pub offers: Vec<crate::contracts::Contract>,
-    #[serde(default)]
     pub next_contract: u32,
-    #[serde(default)]
     pub contracts_day: u64,
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum RestoreError {
-    #[error("the system could not be generated again: {0}")]
+    #[error("a system could not be generated again: {0}")]
     Generate(#[from] GenError),
     #[error("{0}")]
     Economy(#[from] EconomyError),
@@ -68,39 +81,111 @@ fn mismatch<T>(message: impl Into<String>) -> Result<T, RestoreError> {
     Err(RestoreError::Mismatch(message.into()))
 }
 
+fn snapshot_of(state: &SystemState) -> SystemSnapshot {
+    SystemSnapshot {
+        location: state.location,
+        seed: state.system.seed,
+        hours: state.economy.hours,
+        stations: state
+            .economy
+            .stations
+            .iter()
+            .map(|station| StationSnapshot {
+                owner: station.owner.clone(),
+                population: station.population,
+                abandoned: station.abandoned,
+                efficiency: station.efficiency,
+                stock: station
+                    .stock
+                    .iter()
+                    .map(|(good, stock)| (good.clone(), stock.amount))
+                    .collect(),
+            })
+            .collect(),
+        fleets: state.fleets.clone(),
+        rebuilds: state.rebuilds.clone(),
+        offers: state.offers.clone(),
+    }
+}
+
+/// Lay `saved` over a freshly generated `system`, checking that it fits.
+fn restore_state(
+    db: &ContentDb,
+    system: System,
+    saved: SystemSnapshot,
+) -> Result<SystemState, RestoreError> {
+    let mut economy = Economy::new(db, &system)?;
+    let name = &system.name;
+    if saved.stations.len() != economy.stations.len() {
+        return mismatch(format!(
+            "{name}: {} stations saved, {} generated",
+            saved.stations.len(),
+            economy.stations.len()
+        ));
+    }
+    for (index, (state, station)) in economy.stations.iter_mut().zip(&saved.stations).enumerate() {
+        if !state.stock.keys().eq(station.stock.keys()) {
+            return mismatch(format!("{name}: station #{index} deals in other goods"));
+        }
+        state.owner = station.owner.clone();
+        state.population = station.population;
+        state.abandoned = station.abandoned;
+        state.efficiency = station.efficiency;
+        for (good, amount) in &station.stock {
+            if let Some(stock) = state.stock.get_mut(good) {
+                stock.amount = *amount;
+            }
+        }
+    }
+    economy.hours = saved.hours;
+
+    let stations = economy.stations.len();
+    let bodies = system.bodies.len();
+    let station_ok = |id: StationId| usize::from(id.0) < stations;
+    for fleet in saved
+        .fleets
+        .iter()
+        .chain(saved.rebuilds.iter().map(|rebuild| &rebuild.fleet))
+    {
+        let plan_ok = match &fleet.plan {
+            Plan::Docked { station, .. } | Plan::Deliver { station } => station_ok(*station),
+            Plan::Pickup { station, dest, .. } => station_ok(*station) && station_ok(*dest),
+            Plan::Patrol { to } => station_ok(*to),
+            Plan::Lurk { body } | Plan::Intercept { home: body } => usize::from(body.0) < bodies,
+        };
+        if !plan_ok || fleet.home.is_some_and(|body| usize::from(body.0) >= bodies) {
+            return mismatch(format!(
+                "{name}: fleet {} refers to something that is not there",
+                fleet.id.0
+            ));
+        }
+    }
+    Ok(SystemState {
+        location: saved.location,
+        system,
+        economy,
+        fleets: saved.fleets,
+        rebuilds: saved.rebuilds,
+        offers: saved.offers,
+    })
+}
+
 impl Campaign {
     /// The state worth saving.
     #[must_use]
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
-            seed: self.system.seed,
+            galaxy_seed: self.galaxy_seed,
+            here: snapshot_of(&self.here),
+            away: self.away.iter().map(snapshot_of).collect(),
+            next_fleet: self.next_fleet,
             day: self.day,
             speed: self.speed,
             resume: self.resume,
             docked: self.docked,
             fleet: self.fleet.clone(),
-            hours: self.economy.hours,
-            stations: self
-                .economy
-                .stations
-                .iter()
-                .map(|station| StationSnapshot {
-                    owner: station.owner.clone(),
-                    population: station.population,
-                    abandoned: station.abandoned,
-                    efficiency: station.efficiency,
-                    stock: station
-                        .stock
-                        .iter()
-                        .map(|(good, stock)| (good.clone(), stock.amount))
-                        .collect(),
-                })
-                .collect(),
             player: self.player.clone(),
             ships: self.ships.clone(),
-            fleets: self.fleets.clone(),
-            rebuilds: self.rebuilds.clone(),
-            offers: self.offers.clone(),
             next_contract: self.next_contract,
             contracts_day: self.contracts_day,
         }
@@ -110,91 +195,78 @@ impl Campaign {
     /// with.
     ///
     /// # Errors
-    /// When the system cannot be generated again, or the snapshot names
+    /// When a system cannot be generated again, or the snapshot names systems,
     /// stations, goods or ships the content does not have.
     pub fn restore(db: &ContentDb, snapshot: Snapshot) -> Result<Self, RestoreError> {
-        let system = generate(db, snapshot.seed)?;
-        let mut economy = Economy::new(db, &system)?;
-        if snapshot.stations.len() != economy.stations.len() {
-            return mismatch(format!(
-                "{} stations saved, {} generated",
-                snapshot.stations.len(),
-                economy.stations.len()
-            ));
-        }
-        for (index, (state, saved)) in economy
-            .stations
-            .iter_mut()
-            .zip(&snapshot.stations)
+        // Star systems in id order, generated again, then told apart by name
+        // exactly as the galaxy did.
+        let mut saved: Vec<SystemSnapshot> = std::iter::once(snapshot.here)
+            .chain(snapshot.away)
+            .collect();
+        let mut stars: Vec<(SystemId, u64)> = saved
+            .iter()
+            .filter_map(|place| match place.location {
+                Location::System(id) => Some((id, place.seed)),
+                Location::Interstellar => None,
+            })
+            .collect();
+        stars.sort_unstable();
+        if stars
+            .iter()
             .enumerate()
+            .any(|(index, (id, _))| usize::from(id.0) != index)
         {
-            if !state.stock.keys().eq(saved.stock.keys()) {
-                return mismatch(format!("station #{index} deals in other goods"));
-            }
-            state.owner = saved.owner.clone();
-            state.population = saved.population;
-            state.abandoned = saved.abandoned;
-            state.efficiency = saved.efficiency;
-            for (good, amount) in &saved.stock {
-                if let Some(stock) = state.stock.get_mut(good) {
-                    stock.amount = *amount;
-                }
-            }
+            return mismatch("the saved systems are not numbered in order");
         }
-        economy.hours = snapshot.hours;
+        let mut systems = stars
+            .iter()
+            .map(|(_, seed)| generate(db, *seed))
+            .collect::<Result<Vec<_>, _>>()?;
+        name_apart(&mut systems);
+        let mut space = Some(interstellar(db, snapshot.galaxy_seed, &systems)?);
+        let mut systems: Vec<Option<System>> = systems.into_iter().map(Some).collect();
 
-        let stations = economy.stations.len();
-        let bodies = system.bodies.len();
-        let station_ok = |id: StationId| usize::from(id.0) < stations;
-        if snapshot.docked.is_some_and(|id| !station_ok(id)) {
+        let mut states = Vec::new();
+        for place in saved.drain(..) {
+            let system = match place.location {
+                Location::System(id) => systems[usize::from(id.0)].take(),
+                Location::Interstellar => space.take(),
+            };
+            let Some(system) = system else {
+                return mismatch("a place is saved twice");
+            };
+            states.push(restore_state(db, system, place)?);
+        }
+        let mut states = states.into_iter();
+        let Some(here) = states.next() else {
+            return mismatch("the save has no place for the fleet");
+        };
+        if snapshot
+            .docked
+            .is_some_and(|id| usize::from(id.0) >= here.economy.stations.len())
+        {
             return mismatch("the fleet is docked at a station that does not exist");
         }
-        for fleet in snapshot
-            .fleets
-            .iter()
-            .chain(snapshot.rebuilds.iter().map(|rebuild| &rebuild.fleet))
-        {
-            let plan_ok = match &fleet.plan {
-                Plan::Docked { station, .. } | Plan::Deliver { station } => station_ok(*station),
-                Plan::Pickup { station, dest, .. } => station_ok(*station) && station_ok(*dest),
-                Plan::Patrol { to } => station_ok(*to),
-                Plan::Lurk { body } | Plan::Intercept { home: body } => {
-                    usize::from(body.0) < bodies
-                }
-            };
-            if !plan_ok || fleet.home.is_some_and(|body| usize::from(body.0) >= bodies) {
-                return mismatch(format!(
-                    "fleet {} refers to something that is not there",
-                    fleet.id.0
-                ));
-            }
-        }
-
         let mut campaign = Self {
-            system,
+            galaxy_seed: snapshot.galaxy_seed,
+            here,
+            away: states.collect(),
+            next_fleet: snapshot.next_fleet,
             day: snapshot.day,
             speed: snapshot.speed,
             fleet: snapshot.fleet,
-            economy,
             player: snapshot.player,
             ships: snapshot.ships,
-            fleets: snapshot.fleets,
-            rebuilds: snapshot.rebuilds,
             encounter: None,
             rules: crate::campaign::encounter_rules(db),
-            offers: snapshot.offers,
             next_contract: snapshot.next_contract,
             contracts_day: snapshot.contracts_day,
             news: Vec::new(),
             docked: snapshot.docked,
             resume: snapshot.resume,
         };
-        // Older saves have no standing yet; they start from the relations.
+        // Standing is saved; this only applies its bands to the economies.
         campaign.seed_standing(db);
-        // Nor any contracts: fill the boards.
-        if campaign.next_contract == 0 {
-            campaign.refresh_contracts();
-        }
         campaign.refresh_capacity(db)?;
         Ok(campaign)
     }
@@ -241,8 +313,8 @@ mod tests {
         for _ in 0..6000 {
             campaign.step(DVec2::ZERO);
         }
-        let victim = campaign.fleets[0].id;
-        let ships = campaign.fleets[0].ships.len();
+        let victim = campaign.here.fleets[0].id;
+        let ships = campaign.here.fleets[0].ships.len();
         campaign.resolve_battle(
             victim,
             &BattleResult {
@@ -260,7 +332,7 @@ mod tests {
     fn a_played_campaign_comes_back_exactly() {
         let db = db();
         let campaign = played(&db);
-        assert!(campaign.day > 20.0 && !campaign.rebuilds.is_empty());
+        assert!(campaign.day > 20.0 && !campaign.here.rebuilds.is_empty());
         let restored = Campaign::restore(&db, campaign.snapshot()).unwrap();
         assert_eq!(restored, campaign);
 
@@ -289,7 +361,7 @@ mod tests {
         let campaign = played(&db);
 
         let mut snapshot = campaign.snapshot();
-        snapshot.stations.pop();
+        snapshot.here.stations.pop();
         assert!(matches!(
             Campaign::restore(&db, snapshot),
             Err(RestoreError::Mismatch(_))
@@ -303,14 +375,14 @@ mod tests {
         ));
 
         let mut snapshot = campaign.snapshot();
-        snapshot.fleets[0].plan = Plan::Patrol { to: StationId(500) };
+        snapshot.here.fleets[0].plan = Plan::Patrol { to: StationId(500) };
         assert!(matches!(
             Campaign::restore(&db, snapshot),
             Err(RestoreError::Mismatch(_))
         ));
 
         let mut snapshot = campaign.snapshot();
-        snapshot.stations[0].stock.clear();
+        snapshot.here.stations[0].stock.clear();
         assert!(matches!(
             Campaign::restore(&db, snapshot),
             Err(RestoreError::Mismatch(_))

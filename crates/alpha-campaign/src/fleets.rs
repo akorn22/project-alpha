@@ -648,14 +648,14 @@ mod tests {
         let mut campaign = (0..40)
             .map(|seed| campaign(&db, seed))
             .find(|c| {
-                c.fleets.iter().any(|f| {
-                    matches!(f.plan, Plan::Docked { station, .. } if c.economy.station(station).owner == f.faction)
+                c.here.fleets.iter().any(|f| {
+                    matches!(f.plan, Plan::Docked { station, .. } if c.here.economy.station(station).owner == f.faction)
                 })
             })
             .expect("some fleet starts at its own station");
-        let economy = campaign.economy.clone();
+        let economy = campaign.here.economy.clone();
         let fleet = campaign
-            .fleets
+            .here.fleets
             .iter_mut()
             .find(|f| matches!(f.plan, Plan::Docked { station, .. } if economy.station(station).owner == f.faction))
             .unwrap();
@@ -667,13 +667,14 @@ mod tests {
         });
         campaign.speed = TimeSpeed::X1;
         campaign.step(DVec2::ZERO);
-        let fleet = campaign.fleets.iter().find(|f| f.id == id).unwrap();
+        let fleet = campaign.here.fleets.iter().find(|f| f.id == id).unwrap();
         assert_eq!(fleet.ships[0].condition, None);
     }
 
     /// Stock of every good at every station, plus what the fleets carry.
     fn total_goods(campaign: &Campaign) -> f64 {
         let stocked: f64 = campaign
+            .here
             .economy
             .stations
             .iter()
@@ -681,6 +682,7 @@ mod tests {
             .map(|stock| stock.amount)
             .sum();
         let carried: f64 = campaign
+            .here
             .fleets
             .iter()
             .flat_map(|fleet| fleet.cargo.values())
@@ -696,7 +698,14 @@ mod tests {
         let (mut traders, mut patrols, mut pirates) = (0, 0, 0);
         for seed in 0..40 {
             let campaign = campaign(&db, seed);
-            let count = |role| campaign.fleets.iter().filter(|f| f.role == role).count();
+            let count = |role| {
+                campaign
+                    .here
+                    .fleets
+                    .iter()
+                    .filter(|f| f.role == role)
+                    .count()
+            };
             let t = count(FleetRole::Trader);
             assert!(
                 t >= params.traders[0] as usize && t <= params.traders[1] as usize,
@@ -705,7 +714,7 @@ mod tests {
             traders += t;
             patrols += count(FleetRole::Patrol);
             pirates += count(FleetRole::Pirate);
-            for fleet in &campaign.fleets {
+            for fleet in &campaign.here.fleets {
                 assert!(fleet.speed > 0.0 && fleet.position.is_finite());
                 assert!(fleet.role != FleetRole::Trader || fleet.capacity > 0.0);
             }
@@ -723,12 +732,13 @@ mod tests {
         // Markets start in balance, so empty one to give the traders a reason.
         let ore: GoodId = "base.good.ore".parse().unwrap();
         let dry = campaign
+            .here
             .economy
             .stations
             .iter()
             .position(|station| station.stock.contains_key(&ore))
             .unwrap();
-        campaign.economy.stations[dry]
+        campaign.here.economy.stations[dry]
             .stock
             .get_mut(&ore)
             .unwrap()
@@ -740,9 +750,9 @@ mod tests {
         for _ in 0..4000 {
             day += dt;
             advance(
-                &mut campaign.fleets,
-                &campaign.system,
-                &mut campaign.economy,
+                &mut campaign.here.fleets,
+                &campaign.here.system,
+                &mut campaign.here.economy,
                 day,
                 dt,
                 Presence::absent(),
@@ -754,7 +764,7 @@ mod tests {
             "goods went from {before} to {after}"
         );
         assert!(
-            campaign.fleets.iter().map(|f| f.trips).sum::<u32>() > 0,
+            campaign.here.fleets.iter().map(|f| f.trips).sum::<u32>() > 0,
             "nobody traded"
         );
     }
@@ -767,7 +777,7 @@ mod tests {
         // Starve one station of ore and fill another to the brim.
         let ore: GoodId = "base.good.ore".parse().unwrap();
         let (mut source, mut sink) = (None, None);
-        for (index, station) in campaign.economy.stations.iter().enumerate() {
+        for (index, station) in campaign.here.economy.stations.iter().enumerate() {
             if station.stock.contains_key(&ore) {
                 if source.is_none() {
                     source = Some(index);
@@ -778,21 +788,21 @@ mod tests {
         }
         let (source, sink) = (source.unwrap(), sink.unwrap());
         let base = |s: &crate::economy::StationState| s.stock[&ore].amount;
-        campaign.economy.stations[sink]
+        campaign.here.economy.stations[sink]
             .stock
             .get_mut(&ore)
             .unwrap()
             .amount = 0.0;
         let before = (
-            base(&campaign.economy.stations[source]),
-            base(&campaign.economy.stations[sink]),
+            base(&campaign.here.economy.stations[source]),
+            base(&campaign.here.economy.stations[sink]),
         );
         for _ in 0..3000 {
             campaign.step(glam::DVec2::ZERO);
         }
         let after = (
-            base(&campaign.economy.stations[source]),
-            base(&campaign.economy.stations[sink]),
+            base(&campaign.here.economy.stations[source]),
+            base(&campaign.here.economy.stations[sink]),
         );
         assert!(
             after.1 > before.1,
@@ -804,8 +814,8 @@ mod tests {
     fn nobody_trades_with_an_abandoned_station() {
         let db = db();
         let mut campaign = campaign(&db, 3);
-        campaign.economy.stations[0].abandoned = true;
-        let frozen: Vec<(GoodId, f64)> = campaign.economy.stations[0]
+        campaign.here.economy.stations[0].abandoned = true;
+        let frozen: Vec<(GoodId, f64)> = campaign.here.economy.stations[0]
             .stock
             .iter()
             .map(|(good, stock)| (good.clone(), stock.amount))
@@ -815,9 +825,9 @@ mod tests {
         for _ in 0..4000 {
             day += dt;
             advance(
-                &mut campaign.fleets,
-                &campaign.system,
-                &mut campaign.economy,
+                &mut campaign.here.fleets,
+                &campaign.here.system,
+                &mut campaign.here.economy,
                 day,
                 dt,
                 Presence::absent(),
@@ -825,7 +835,7 @@ mod tests {
         }
         for (good, amount) in frozen {
             assert_eq!(
-                campaign.economy.stations[0].stock[&good].amount, amount,
+                campaign.here.economy.stations[0].stock[&good].amount, amount,
                 "{good}"
             );
         }
@@ -844,20 +854,20 @@ mod tests {
             for _ in 0..1200 {
                 day += dt;
                 advance(
-                    &mut campaign.fleets,
-                    &campaign.system,
-                    &mut campaign.economy,
+                    &mut campaign.here.fleets,
+                    &campaign.here.system,
+                    &mut campaign.here.economy,
                     day,
                     dt,
                     Presence::absent(),
                 );
-                for fleet in &campaign.fleets {
+                for fleet in &campaign.here.fleets {
                     match &fleet.plan {
                         Plan::Docked { station, .. } if fleet.role == FleetRole::Patrol => {
                             visited.entry(fleet.id).or_default().insert(station.0);
                         }
                         Plan::Lurk { body } => {
-                            let near = campaign.system.body_position(*body, day);
+                            let near = campaign.here.system.body_position(*body, day);
                             assert!(fleet.position.distance(near) <= LURK_RADIUS + 1e-6);
                             seen_pirate = true;
                         }
@@ -866,6 +876,7 @@ mod tests {
                 }
             }
             for fleet in campaign
+                .here
                 .fleets
                 .iter()
                 .filter(|f| f.role == FleetRole::Patrol)
@@ -874,6 +885,7 @@ mod tests {
                     .get(&fleet.id)
                     .map_or(0, std::collections::BTreeSet::len);
                 let own = campaign
+                    .here
                     .economy
                     .stations
                     .iter()
@@ -905,14 +917,14 @@ mod tests {
         for seed in [3, 5, 11] {
             let (a, b) = (run(seed), run(seed));
             assert_eq!(a, b, "seed {seed} diverged");
-            for fleet in &a.fleets {
+            for fleet in &a.here.fleets {
                 assert!(
-                    fleet.position.length() < a.system.edge_radius,
+                    fleet.position.length() < a.here.system.edge_radius,
                     "seed {seed}"
                 );
             }
             // Stock stays sound with traders moving it around.
-            for station in &a.economy.stations {
+            for station in &a.here.economy.stations {
                 for stock in station.stock.values() {
                     assert!(stock.amount.is_finite() && stock.amount >= 0.0);
                 }

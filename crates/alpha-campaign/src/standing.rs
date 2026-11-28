@@ -29,7 +29,7 @@ impl Campaign {
     /// The band `faction`'s standing falls in.
     #[must_use]
     pub fn band(&self, faction: &FactionId) -> Band {
-        let rules = &self.economy.rules.standing;
+        let rules = &self.here.economy.rules.standing;
         let standing = self.standing(faction);
         if standing < f64::from(rules.hostile_below) {
             Band::Hostile
@@ -43,7 +43,7 @@ impl Campaign {
     /// Give every faction the player has no standing with yet its starting
     /// standing, then apply the bands. Run on a new campaign and on load.
     pub(crate) fn seed_standing(&mut self, db: &ContentDb) {
-        let [hostile, neutral, friendly] = self.economy.rules.standing.start;
+        let [hostile, neutral, friendly] = self.here.economy.rules.standing.start;
         for faction in db.factions() {
             let start = match faction.relation {
                 Relation::Hostile => hostile,
@@ -74,14 +74,16 @@ impl Campaign {
                 .collect()
         };
         let (hostile, friendly) = (in_band(Band::Hostile), in_band(Band::Friendly));
-        self.economy.set_bands(hostile, friendly);
+        for state in std::iter::once(&mut self.here).chain(&mut self.away) {
+            state.economy.set_bands(hostile.clone(), friendly.clone());
+        }
     }
 
     /// The player traded goods worth `credits` at `station`: its owner thinks a
     /// little better of the player, up to a daily cap.
     pub(crate) fn standing_from_trade(&mut self, station: StationId, credits: i64) {
-        let rules = self.economy.rules.standing;
-        let owner = self.economy.station(station).owner.clone();
+        let rules = self.here.economy.rules.standing;
+        let owner = self.here.economy.station(station).owner.clone();
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let today = self.day.max(0.0) as u64;
         if self.player.trade_day != today {
@@ -105,7 +107,7 @@ impl Campaign {
     /// The player attacked a fleet of `faction`.
     pub(crate) fn standing_from_attack(&mut self, faction: &FactionId) {
         if self.band(faction) != Band::Hostile {
-            let penalty = f64::from(self.economy.rules.standing.attack_penalty);
+            let penalty = f64::from(self.here.economy.rules.standing.attack_penalty);
             self.change_standing(faction, -penalty);
         }
     }
@@ -115,7 +117,7 @@ impl Campaign {
         if ships == 0 {
             return;
         }
-        let rules = self.economy.rules.standing;
+        let rules = self.here.economy.rules.standing;
         #[allow(clippy::cast_precision_loss)]
         let ships = ships as f64;
         // shortcut: "hostile to the player" stands in for "an enemy of the other
@@ -158,7 +160,7 @@ mod tests {
     fn with(db: &ContentDb, role: FleetRole) -> (Campaign, crate::fleets::FleetId) {
         for seed in 0..60 {
             let campaign = Campaign::new(db, generate(db, seed).unwrap(), None).unwrap();
-            if let Some(fleet) = campaign.fleets.iter().find(|f| f.role == role) {
+            if let Some(fleet) = campaign.here.fleets.iter().find(|f| f.role == role) {
                 let id = fleet.id;
                 return (campaign, id);
             }
@@ -168,6 +170,7 @@ mod tests {
 
     fn faction_of(campaign: &Campaign, id: crate::fleets::FleetId) -> FactionId {
         campaign
+            .here
             .fleets
             .iter()
             .find(|f| f.id == id)
@@ -182,7 +185,7 @@ mod tests {
         let (campaign, pirate) = with(&db, FleetRole::Pirate);
         let pirates = faction_of(&campaign, pirate);
         assert_eq!(campaign.band(&pirates), Band::Hostile);
-        assert!(campaign.economy.is_hostile(&pirates));
+        assert!(campaign.here.economy.is_hostile(&pirates));
         for faction in db.factions() {
             assert!(campaign.player.standing.contains_key(&faction.id));
         }
@@ -193,13 +196,13 @@ mod tests {
         let db = db();
         let (mut campaign, _) = with(&db, FleetRole::Trader);
         let station = StationId(0);
-        let owner = campaign.economy.station(station).owner.clone();
+        let owner = campaign.here.economy.station(station).owner.clone();
         let before = campaign.standing(&owner);
         campaign.standing_from_trade(station, 500);
         let gained = campaign.standing(&owner) - before;
         assert!(gained > 0.0);
         campaign.standing_from_trade(station, 10_000_000);
-        let cap = f64::from(campaign.economy.rules.standing.trade_cap_per_day);
+        let cap = f64::from(campaign.here.economy.rules.standing.trade_cap_per_day);
         assert!((campaign.standing(&owner) - before - cap).abs() < 1e-9);
         // A new day, a new allowance.
         campaign.day += 1.0;
@@ -218,6 +221,7 @@ mod tests {
             "traders are not hostile"
         );
         let position = campaign
+            .here
             .fleets
             .iter()
             .find(|f| f.id == trader)
@@ -233,9 +237,10 @@ mod tests {
 
         // Destroying it costs more, enough to turn the faction hostile. The
         // trader tries to flee and fails, so a breakaway round starts.
-        campaign.economy.rules.standing.kill_penalty = 100.0;
+        campaign.here.economy.rules.standing.kill_penalty = 100.0;
         campaign.rules.flee_range = [0.0, 0.0];
         let ships = campaign
+            .here
             .fleets
             .iter()
             .find(|f| f.id == trader)
@@ -249,13 +254,13 @@ mod tests {
             enemy: vec![Fate::Destroyed; ships],
         });
         assert_eq!(campaign.band(&faction), Band::Hostile);
-        assert!(campaign.economy.is_hostile(&faction));
+        assert!(campaign.here.economy.is_hostile(&faction));
         // Hostile stations of that faction now refuse the player.
-        if let Some(station) = (0..campaign.system.stations.len())
+        if let Some(station) = (0..campaign.here.system.stations.len())
             .map(|i| StationId(u16::try_from(i).unwrap()))
-            .find(|id| campaign.economy.station(*id).owner == faction)
+            .find(|id| campaign.here.economy.station(*id).owner == faction)
         {
-            assert!(!campaign.economy.is_open(station));
+            assert!(!campaign.here.economy.is_open(station));
         }
     }
 

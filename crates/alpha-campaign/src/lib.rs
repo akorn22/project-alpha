@@ -10,10 +10,12 @@ pub mod dock;
 pub mod economy;
 pub mod encounter;
 pub mod fleets;
+pub mod galaxy;
 pub mod generate;
 pub mod orbit;
 pub mod snapshot;
 pub mod standing;
+pub mod state;
 pub mod system;
 
 pub use campaign::{CRUISE_SPEED, Campaign, Fleet, TimeSpeed};
@@ -24,8 +26,10 @@ pub use encounter::{
     Fate, FightStart, PreBattle, Rebuild, Round, RoundResult, Side, Status,
 };
 pub use fleets::{FleetId, NpcFleet, Plan, Presence};
+pub use galaxy::{Galaxy, generate_galaxy};
 pub use generate::{GenError, generate};
 pub use orbit::Orbit;
 pub use snapshot::{RestoreError, Snapshot, StationSnapshot};
 pub use standing::Band;
-pub use system::{Body, BodyId, BodyKind, Station, StationId, System, Well};
+pub use state::SystemState;
+pub use system::{Body, BodyId, BodyKind, Location, Station, StationId, System, SystemId, Well};

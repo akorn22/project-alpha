@@ -76,11 +76,11 @@ fn dock_prompt(campaign: &alpha_campaign::Campaign) -> Option<String> {
         return None;
     }
     let id = campaign.station_in_range()?;
-    let name = &campaign.system.station(id).name;
-    let state = campaign.economy.station(id);
+    let name = &campaign.here.system.station(id).name;
+    let state = campaign.here.economy.station(id);
     Some(if state.abandoned {
         format!("{name} is abandoned.")
-    } else if campaign.economy.is_open(id) {
+    } else if campaign.here.economy.is_open(id) {
         format!("E: dock at {name}")
     } else {
         format!("{name} is hostile; you cannot dock.")
@@ -90,8 +90,8 @@ fn dock_prompt(campaign: &alpha_campaign::Campaign) -> Option<String> {
 /// The fleet the player could engage, if one is in reach.
 fn engage_prompt(campaign: &alpha_campaign::Campaign) -> Option<String> {
     let id = campaign.engage_target()?;
-    let fleet = campaign.fleets.iter().find(|fleet| fleet.id == id)?;
-    Some(if campaign.economy.is_hostile(&fleet.faction) {
+    let fleet = campaign.here.fleets.iter().find(|fleet| fleet.id == id)?;
+    Some(if campaign.here.economy.is_hostile(&fleet.faction) {
         format!("G: engage {}", fleet.name)
     } else {
         format!(
@@ -117,8 +117,8 @@ fn update(
     if let Ok(mut text) = status.single_mut() {
         let line = format!(
             "{} ({})   Day {}  {:02}:00   {}",
-            campaign.system.name,
-            campaign.system.well.class.to_uppercase(),
+            campaign.here.system.name,
+            campaign.here.system.well.class.to_uppercase(),
             whole_days as u64,
             hour as u32,
             campaign.speed.label(),
@@ -139,7 +139,7 @@ fn update(
         }
     }
     if let Ok(mut text) = warning.single_mut() {
-        let beyond = campaign.distance_from_star() > campaign.system.edge_radius;
+        let beyond = campaign.distance_from_star() > campaign.here.system.edge_radius;
         let line = if time.elapsed_secs() < notice.until {
             notice.text.clone()
         } else if let Some(prompt) = dock_prompt(campaign).or_else(|| engage_prompt(campaign)) {

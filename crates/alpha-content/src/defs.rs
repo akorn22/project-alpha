@@ -1141,6 +1141,41 @@ pub struct SystemGenDef {
     pub patrols: [u32; 2],
     #[serde(default)]
     pub pirates: [u32; 2],
+    /// How the galaxy of systems is laid out (DECISIONS 0037).
+    #[serde(default)]
+    pub galaxy: GalaxyDef,
+}
+
+/// The galaxy: how many systems, and the slow galactic orbits they move on.
+/// Different periods make the distances between systems rise and fall, which
+/// opens and closes launch windows.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct GalaxyDef {
+    /// Inclusive range of star systems.
+    pub systems: [u32; 2],
+    /// Range of the systems' distance from the galactic core, in system units.
+    pub radius: [f32; 2],
+    /// Galactic orbit period at the inner and outer radius, in game days;
+    /// between them it follows Kepler's third law.
+    pub inner_period_days: f32,
+    /// A fleet this close to a system's marker on the interstellar map can
+    /// enter it.
+    pub entry_radius: f32,
+    /// Multiplier on cruise speed between the systems.
+    pub interstellar_speed: f32,
+}
+
+impl Default for GalaxyDef {
+    fn default() -> Self {
+        Self {
+            systems: [15, 30],
+            radius: [8_000.0, 40_000.0],
+            inner_period_days: 200.0,
+            entry_radius: 800.0,
+            interstellar_speed: 1.0,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

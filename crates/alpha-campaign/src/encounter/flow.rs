@@ -368,6 +368,7 @@ impl Campaign {
         let ship = match side {
             Side::Player => self.ships.get(index)?,
             Side::Enemy => self
+                .here
                 .fleets
                 .iter()
                 .find(|f| f.id == fleet)?
@@ -391,7 +392,8 @@ impl Campaign {
         if self.is_docked() || self.encounter.is_some() || self.day < self.fleet.stunned_until {
             return None;
         }
-        self.fleets
+        self.here
+            .fleets
             .iter()
             .map(|fleet| (fleet.id, fleet.position.distance(self.fleet.position)))
             .filter(|(_, distance)| *distance <= ENGAGE_RADIUS)
@@ -416,6 +418,7 @@ impl Campaign {
             return Err(EngageError::Stunned);
         }
         let target = self
+            .here
             .fleets
             .iter()
             .find(|f| f.id == fleet)
@@ -454,6 +457,7 @@ impl Campaign {
         }
         let fleet = encounter.fleet();
         let trader = self
+            .here
             .fleets
             .iter()
             .any(|f| f.id == fleet && f.role == FleetRole::Trader);
@@ -486,7 +490,11 @@ impl Campaign {
         let Some(EncounterState::PreBattle(encounter)) = &self.encounter else {
             return None;
         };
-        let enemy = self.fleets.iter().find(|f| f.id == encounter.fleet())?;
+        let enemy = self
+            .here
+            .fleets
+            .iter()
+            .find(|f| f.id == encounter.fleet())?;
         let speeds = |side: Side| -> Vec<f32> {
             let ships = match side {
                 Side::Player => &self.ships,
@@ -523,7 +531,7 @@ impl Campaign {
             Side::Player => self.player.fatigue,
             Side::Enemy => self
                 .encounter_fleet()
-                .and_then(|id| self.fleets.iter().find(|f| f.id == id))
+                .and_then(|id| self.here.fleets.iter().find(|f| f.id == id))
                 .map_or(0.0, |fleet| fleet.fatigue),
         }
     }
@@ -547,7 +555,7 @@ impl Campaign {
     /// Both sides get a fatigue level more.
     fn tire(&mut self, fleet: FleetId) {
         self.player.fatigue += 1.0;
-        if let Some(enemy) = self.fleets.iter_mut().find(|f| f.id == fleet) {
+        if let Some(enemy) = self.here.fleets.iter_mut().find(|f| f.id == fleet) {
             enemy.fatigue += 1.0;
         }
     }
@@ -561,7 +569,7 @@ impl Campaign {
         };
         let pursued = encounter.fleet();
         let mut rng = Rng::new(
-            self.system.seed
+            self.here.system.seed
                 ^ self.day.to_bits()
                 ^ (u64::from(pursued.0) << 32)
                 ^ u64::from(encounter.rounds()),
@@ -571,7 +579,7 @@ impl Campaign {
             let stun = self.day + f64::from(self.rules.stun_days);
             match fleer {
                 Side::Player => {
-                    if let Some(enemy) = self.fleets.iter_mut().find(|f| f.id == pursued) {
+                    if let Some(enemy) = self.here.fleets.iter_mut().find(|f| f.id == pursued) {
                         enemy.stunned_until = stun;
                     }
                 }
@@ -587,6 +595,7 @@ impl Campaign {
     /// The arena scenario for `round`, which becomes the encounter's phase.
     fn start_round(&mut self, round: Encounter<Round>) -> ScenarioDef {
         let enemy = self
+            .here
             .fleets
             .iter()
             .find(|f| f.id == round.fleet())
@@ -638,7 +647,7 @@ impl Campaign {
             }
         };
         carry(&mut self.ships, round.player_slots(), &result.player);
-        if let Some(enemy) = self.fleets.iter_mut().find(|f| f.id == round.fleet()) {
+        if let Some(enemy) = self.here.fleets.iter_mut().find(|f| f.id == round.fleet()) {
             carry(&mut enemy.ships, round.enemy_slots(), &result.enemy);
         }
         match round.finish(result) {
@@ -674,6 +683,7 @@ impl Campaign {
         };
         self.encounter = None;
         let faction = self
+            .here
             .fleets
             .iter()
             .find(|f| f.id == core.fleet)
@@ -714,7 +724,12 @@ pub(crate) mod tests {
     fn beside_pirate(db: &ContentDb) -> (Campaign, FleetId) {
         for seed in 0..60 {
             let mut campaign = Campaign::new(db, generate(db, seed).unwrap(), None).unwrap();
-            let Some(pirate) = campaign.fleets.iter().find(|f| f.role == FleetRole::Pirate) else {
+            let Some(pirate) = campaign
+                .here
+                .fleets
+                .iter()
+                .find(|f| f.role == FleetRole::Pirate)
+            else {
                 continue;
             };
             let (id, position) = (pirate.id, pirate.position);
@@ -728,6 +743,7 @@ pub(crate) mod tests {
 
     fn enemy_ships(campaign: &Campaign, fleet: FleetId) -> usize {
         campaign
+            .here
             .fleets
             .iter()
             .find(|f| f.id == fleet)
@@ -862,7 +878,12 @@ pub(crate) mod tests {
         let after = campaign.withdraw().unwrap();
         assert!(!after.enemy_destroyed && after.ships_lost == 0);
         assert!(campaign.encounter().is_none());
-        let fleet = campaign.fleets.iter().find(|f| f.id == pirate).unwrap();
+        let fleet = campaign
+            .here
+            .fleets
+            .iter()
+            .find(|f| f.id == pirate)
+            .unwrap();
         assert!(
             fleet.engaged_until > campaign.day,
             "it leaves the player be"
@@ -941,7 +962,12 @@ pub(crate) mod tests {
     fn engaging_trader(db: &ContentDb) -> (Campaign, FleetId) {
         for seed in 0..60 {
             let mut campaign = Campaign::new(db, generate(db, seed).unwrap(), None).unwrap();
-            let Some(trader) = campaign.fleets.iter().find(|f| f.role == FleetRole::Trader) else {
+            let Some(trader) = campaign
+                .here
+                .fleets
+                .iter()
+                .find(|f| f.role == FleetRole::Trader)
+            else {
                 continue;
             };
             let (id, position) = (trader.id, trader.position);
@@ -953,7 +979,7 @@ pub(crate) mod tests {
     }
 
     fn fleet(campaign: &Campaign, id: FleetId) -> &crate::fleets::NpcFleet {
-        campaign.fleets.iter().find(|f| f.id == id).unwrap()
+        campaign.here.fleets.iter().find(|f| f.id == id).unwrap()
     }
 
     #[test]

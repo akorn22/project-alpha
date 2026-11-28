@@ -12,7 +12,7 @@ mod retreat;
 mod station;
 mod transit;
 
-use alpha_campaign::{Campaign, TimeSpeed, generate};
+use alpha_campaign::{Campaign, TimeSpeed};
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::math::DVec2;
 use bevy::prelude::*;
@@ -125,26 +125,10 @@ fn start(
     };
     let db = content.db();
     let seed = choose_seed();
-    let system = match generate(db, seed) {
-        Ok(system) => system,
-        Err(error) => {
-            error!(%error, "cannot generate a system; is a mod with systems and stations loaded?");
-            next.set(AppState::MainMenu);
-            return;
-        }
-    };
-    info!(seed, system = %system.name, "campaign started");
-    let shipyard = system
-        .stations
-        .iter()
-        .find(|station| {
-            db.station_archetype(&station.archetype)
-                .is_some_and(|archetype| archetype.shipyard)
-        })
-        .map(|station| station.id);
     clock.0 = 0.0;
-    match Campaign::new(db, system, shipyard) {
+    match Campaign::new_galaxy(db, seed) {
         Ok(mut campaign) => {
+            info!(seed, system = %campaign.here.system.name, systems = campaign.away.len(), "campaign started");
             // A new game begins docked at the shipyard, safe from anyone, with the
             // clock set to run at x1 once the player undocks.
             campaign.speed = TimeSpeed::X1;
@@ -154,7 +138,7 @@ fn start(
             commands.insert_resource(ActiveCampaign(campaign));
         }
         Err(error) => {
-            error!(%error, "cannot start the campaign economy");
+            error!(%error, "cannot start the campaign; is a mod with systems and stations loaded?");
             next.set(AppState::MainMenu);
         }
     }

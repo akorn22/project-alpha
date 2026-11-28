@@ -9,7 +9,7 @@
 use crate::campaign::Campaign;
 use crate::dock::Dock;
 use crate::fleets::FleetId;
-use crate::system::StationId;
+use crate::system::{Location, StationId};
 use alpha_content::prelude::{FactionId, GoodId};
 use serde::{Deserialize, Serialize};
 
@@ -28,8 +28,10 @@ pub enum Task {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Contract {
     pub id: ContractId,
-    /// The station that posted it, and its owner at the time.
+    /// The station that posted it, the system it is in, and its owner at the
+    /// time.
     pub issuer: StationId,
+    pub system: Location,
     pub faction: FactionId,
     pub task: Task,
     pub reward: i64,
@@ -68,25 +70,25 @@ impl Campaign {
     /// station fill its board.
     pub(crate) fn refresh_contracts(&mut self) {
         let day = self.day;
-        self.offers.retain(|offer| offer.deadline > day);
+        self.here.offers.retain(|offer| offer.deadline > day);
         let (late, kept): (Vec<Contract>, Vec<Contract>) =
             std::mem::take(&mut self.player.contracts)
                 .into_iter()
                 .partition(|contract| contract.deadline <= day);
         self.player.contracts = kept;
-        let penalty = f64::from(self.economy.rules.contracts.fail_penalty);
+        let penalty = f64::from(self.here.economy.rules.contracts.fail_penalty);
         for contract in late {
             self.change_standing(&contract.faction, -penalty);
             self.news
                 .push(format!("Contract failed: {}.", self.describe(&contract)));
         }
         // Bounties on fleets that are gone cannot be done any more.
-        let fleets: Vec<FleetId> = self.fleets.iter().map(|fleet| fleet.id).collect();
-        self.offers.retain(|offer| match &offer.task {
+        let fleets: Vec<FleetId> = self.here.fleets.iter().map(|fleet| fleet.id).collect();
+        self.here.offers.retain(|offer| match &offer.task {
             Task::Bounty { fleet, .. } => fleets.contains(fleet),
             Task::Delivery { .. } => true,
         });
-        for index in 0..self.system.stations.len() {
+        for index in 0..self.here.system.stations.len() {
             let station = StationId(u16::try_from(index).unwrap_or(u16::MAX));
             self.post_offers(station);
         }
@@ -94,15 +96,20 @@ impl Campaign {
 
     /// Fill `station`'s board up to the limit: deliveries first, then bounties.
     fn post_offers(&mut self, station: StationId) {
-        let rules = self.economy.rules.contracts;
-        let state = self.economy.station(station);
+        let rules = self.here.economy.rules.contracts;
+        let state = self.here.economy.station(station);
         if state.abandoned {
             return;
         }
         let owner = state.owner.clone();
-        let here = self.system.station_position(station, self.day);
-        let mut room = (rules.offers_per_station as usize)
-            .saturating_sub(self.offers.iter().filter(|o| o.issuer == station).count());
+        let here = self.here.system.station_position(station, self.day);
+        let mut room = (rules.offers_per_station as usize).saturating_sub(
+            self.here
+                .offers
+                .iter()
+                .filter(|o| o.issuer == station)
+                .count(),
+        );
 
         let short: Vec<(GoodId, u32)> = state
             .consumed()
@@ -129,6 +136,7 @@ impl Campaign {
                 continue;
             };
             let value = self
+                .here
                 .economy
                 .goods
                 .get(&good)
@@ -150,11 +158,12 @@ impl Campaign {
         // shortcut: "hostile to the player" stands in for "an enemy of the
         // station's owner" until factions have relations to each other.
         let targets: Vec<(FleetId, String, f64)> = self
+            .here
             .fleets
             .iter()
             .filter(|fleet| {
                 fleet.faction != owner
-                    && self.economy.is_hostile(&fleet.faction)
+                    && self.here.economy.is_hostile(&fleet.faction)
                     && fleet.position.distance(here) <= f64::from(rules.bounty_radius)
             })
             .map(|fleet| {
@@ -168,6 +177,7 @@ impl Campaign {
             }
             // One bounty per fleet in the whole system.
             if self
+                .here
                 .offers
                 .iter()
                 .chain(&self.player.contracts)
@@ -191,22 +201,24 @@ impl Campaign {
     /// Whether a contract with a task matching `same` is already offered by or
     /// taken from `station`.
     fn is_posted(&self, same: impl Fn(&Task) -> bool, station: StationId) -> bool {
-        self.offers
+        self.here
+            .offers
             .iter()
             .chain(&self.player.contracts)
-            .any(|c| c.issuer == station && same(&c.task))
+            .any(|c| c.issuer == station && c.system == self.here.location && same(&c.task))
     }
 
     /// Distance to the nearest other open station holding at least `qty` of
     /// `good`.
     fn nearest_source(&self, station: StationId, good: &GoodId, qty: u32) -> Option<f64> {
-        let here = self.system.station_position(station, self.day);
-        self.system
+        let here = self.here.system.station_position(station, self.day);
+        self.here
+            .system
             .stations
             .iter()
             .filter(|other| other.id != station)
             .filter(|other| {
-                let state = self.economy.station(other.id);
+                let state = self.here.economy.station(other.id);
                 !state.abandoned
                     && state
                         .stock
@@ -214,7 +226,8 @@ impl Campaign {
                         .is_some_and(|stock| stock.amount >= f64::from(qty))
             })
             .map(|other| {
-                self.system
+                self.here
+                    .system
                     .station_position(other.id, self.day)
                     .distance(here)
             })
@@ -224,13 +237,14 @@ impl Campaign {
     fn post(&mut self, issuer: StationId, faction: &FactionId, task: Task, reward: i64, days: f32) {
         let id = ContractId(self.next_contract);
         self.next_contract += 1;
-        self.offers.push(Contract {
+        self.here.offers.push(Contract {
             id,
             issuer,
+            system: self.here.location,
             faction: faction.clone(),
             task,
             reward: reward.max(1),
-            standing: f64::from(self.economy.rules.contracts.standing_reward),
+            standing: f64::from(self.here.economy.rules.contracts.standing_reward),
             deadline: self.day + f64::from(days),
         });
     }
@@ -251,7 +265,7 @@ impl Campaign {
     /// it go.
     pub(crate) fn complete_bounties(&mut self, fleet: FleetId) {
         let on = |c: &Contract| matches!(&c.task, Task::Bounty { fleet: f, .. } if *f == fleet);
-        self.offers.retain(|c| !on(c));
+        self.here.offers.retain(|c| !on(c));
         let (done, kept): (Vec<Contract>, Vec<Contract>) =
             std::mem::take(&mut self.player.contracts)
                 .into_iter()
@@ -262,10 +276,24 @@ impl Campaign {
         }
     }
 
+    /// The issuing station's name, with its system's when that is elsewhere.
+    #[must_use]
+    pub fn issuer_name(&self, contract: &Contract) -> String {
+        let Some(place) = self.place(contract.system) else {
+            return "an unknown station".to_owned();
+        };
+        let station = &place.system.station(contract.issuer).name;
+        if contract.system == self.here.location {
+            station.clone()
+        } else {
+            format!("{station} ({})", place.system.name)
+        }
+    }
+
     /// A short description, e.g. `deliver 40 Food to Marrow II by day 23`.
     #[must_use]
     pub fn describe(&self, contract: &Contract) -> String {
-        let station = &self.system.station(contract.issuer).name;
+        let station = self.issuer_name(contract);
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let by = contract.deadline.max(0.0).floor() as u64;
         match &contract.task {
@@ -291,6 +319,7 @@ impl Dock<'_> {
     pub fn offers(&self) -> Vec<Contract> {
         let station = self.station();
         self.campaign()
+            .here
             .offers
             .iter()
             .filter(|offer| offer.issuer == station)
@@ -305,16 +334,17 @@ impl Dock<'_> {
     pub fn take_contract(&mut self, id: ContractId) -> Result<(), ContractError> {
         let station = self.station();
         let campaign = self.campaign_mut();
-        let max = campaign.economy.rules.contracts.max_active;
+        let max = campaign.here.economy.rules.contracts.max_active;
         if campaign.player.contracts.len() >= max as usize {
             return Err(ContractError::TooMany(max));
         }
         let index = campaign
+            .here
             .offers
             .iter()
             .position(|offer| offer.id == id && offer.issuer == station)
             .ok_or(ContractError::NotOffered)?;
-        let contract = campaign.offers.remove(index);
+        let contract = campaign.here.offers.remove(index);
         campaign.player.contracts.push(contract);
         Ok(())
     }
@@ -338,7 +368,7 @@ impl Dock<'_> {
         let Task::Delivery { good, qty } = &contract.task else {
             return Err(ContractError::NotHeld);
         };
-        if contract.issuer != station {
+        if contract.issuer != station || contract.system != campaign.here.location {
             return Err(ContractError::WrongStation);
         }
         let carrying = campaign.player.cargo.get(good).copied().unwrap_or(0);
@@ -350,7 +380,7 @@ impl Dock<'_> {
         } else {
             campaign.player.cargo.insert(good.clone(), carrying - qty);
         }
-        campaign.economy.add_stock(station, good, *qty);
+        campaign.here.economy.add_stock(station, good, *qty);
         campaign.player.contracts.remove(index);
         campaign.complete(&contract);
         Ok(contract.reward)
@@ -381,24 +411,26 @@ mod tests {
     /// Starve station 0 of a good it consumes and refresh the boards.
     fn short_of_something(campaign: &mut Campaign) -> GoodId {
         let good = campaign
+            .here
             .economy
             .station(StationId(0))
             .consumed()
             .next()
             .expect("station 0 consumes something")
             .clone();
-        campaign.economy.stations[0]
+        campaign.here.economy.stations[0]
             .stock
             .get_mut(&good)
             .unwrap()
             .amount = 0.0;
-        campaign.offers.clear();
+        campaign.here.offers.clear();
         campaign.refresh_contracts();
         good
     }
 
     fn delivery_of(campaign: &Campaign, good: &GoodId) -> Contract {
         campaign
+            .here
             .offers
             .iter()
             .find(|c| matches!(&c.task, Task::Delivery { good: g, .. } if g == good))
@@ -411,7 +443,14 @@ mod tests {
         let db = db();
         let mut campaign = (0..20)
             .map(|seed| campaign(&db, seed))
-            .find(|c| c.economy.station(StationId(0)).consumed().next().is_some())
+            .find(|c| {
+                c.here
+                    .economy
+                    .station(StationId(0))
+                    .consumed()
+                    .next()
+                    .is_some()
+            })
             .unwrap();
         let good = short_of_something(&mut campaign);
         let offer = delivery_of(&campaign, &good);
@@ -421,7 +460,7 @@ mod tests {
             unreachable!()
         };
 
-        let owner = campaign.economy.station(StationId(0)).owner.clone();
+        let owner = campaign.here.economy.station(StationId(0)).owner.clone();
         let standing = campaign.standing(&owner);
         let mut dock = campaign.dock(StationId(0)).unwrap();
         dock.take_contract(offer.id).unwrap();
@@ -432,13 +471,13 @@ mod tests {
             .cargo
             .insert(good.clone(), qty + 2);
         let credits = dock.campaign().player.credits;
-        let stock = dock.campaign().economy.station(StationId(0)).stock[&good].amount;
+        let stock = dock.campaign().here.economy.station(StationId(0)).stock[&good].amount;
         assert_eq!(dock.deliver(offer.id), Ok(offer.reward));
         let after = dock.campaign();
         assert_eq!(after.player.credits, credits + offer.reward);
         assert_eq!(after.player.cargo.get(&good), Some(&2));
         assert!(
-            (after.economy.station(StationId(0)).stock[&good].amount - stock - f64::from(qty))
+            (after.here.economy.station(StationId(0)).stock[&good].amount - stock - f64::from(qty))
                 .abs()
                 < 1e-9
         );
@@ -451,7 +490,14 @@ mod tests {
         let db = db();
         let mut campaign = (0..20)
             .map(|seed| campaign(&db, seed))
-            .find(|c| c.economy.station(StationId(0)).consumed().next().is_some())
+            .find(|c| {
+                c.here
+                    .economy
+                    .station(StationId(0))
+                    .consumed()
+                    .next()
+                    .is_some()
+            })
             .unwrap();
         let good = short_of_something(&mut campaign);
         let offer = delivery_of(&campaign, &good);
@@ -480,14 +526,15 @@ mod tests {
         let mut found = None;
         for seed in 0..60 {
             let mut c = campaign(&db, seed);
-            let Some(pirate) = c.fleets.iter().find(|f| f.role == FleetRole::Pirate) else {
+            let Some(pirate) = c.here.fleets.iter().find(|f| f.role == FleetRole::Pirate) else {
                 continue;
             };
             let (id, at) = (pirate.id, pirate.position);
-            c.economy.rules.contracts.bounty_radius = 1.0e9;
-            c.offers.clear();
+            c.here.economy.rules.contracts.bounty_radius = 1.0e9;
+            c.here.offers.clear();
             c.refresh_contracts();
-            if c.offers
+            if c.here
+                .offers
                 .iter()
                 .any(|o| matches!(o.task, Task::Bounty { fleet, .. } if fleet == id))
             {
@@ -497,12 +544,16 @@ mod tests {
         }
         let (mut campaign, pirate, at) = found.expect("some station posts a bounty");
         let offer = campaign
+            .here
             .offers
             .iter()
             .find(|o| matches!(o.task, Task::Bounty { fleet, .. } if fleet == pirate))
             .unwrap()
             .clone();
-        let position = campaign.system.station_position(offer.issuer, campaign.day);
+        let position = campaign
+            .here
+            .system
+            .station_position(offer.issuer, campaign.day);
         campaign.fleet.position = position;
         campaign
             .dock(offer.issuer)
@@ -548,10 +599,11 @@ mod tests {
             campaign.step(glam::DVec2::ZERO);
         }
         assert!(campaign.contracts_day > 0);
-        let rules = campaign.economy.rules.contracts;
-        for station in 0..campaign.system.stations.len() {
+        let rules = campaign.here.economy.rules.contracts;
+        for station in 0..campaign.here.system.stations.len() {
             let station = StationId(u16::try_from(station).unwrap());
             let count = campaign
+                .here
                 .offers
                 .iter()
                 .filter(|o| o.issuer == station)
@@ -559,7 +611,7 @@ mod tests {
             assert!(count <= rules.offers_per_station as usize);
         }
         let restored = Campaign::restore(&db, campaign.snapshot()).unwrap();
-        assert_eq!(restored.offers, campaign.offers);
+        assert_eq!(restored.here.offers, campaign.here.offers);
         assert_eq!(restored.next_contract, campaign.next_contract);
     }
 }

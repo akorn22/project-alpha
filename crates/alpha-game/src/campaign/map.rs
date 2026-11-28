@@ -137,6 +137,7 @@ fn body_color(body: &Body) -> Color {
         BodyKind::Rocky => (0.78, 0.66, 0.5),
         BodyKind::Giant => (0.82, 0.68, 0.45),
         BodyKind::Belt { .. } => (0.6, 0.55, 0.5),
+        BodyKind::StarSystem(_) => (0.92, 0.9, 1.0),
     };
     Color::srgb(red, green, blue)
 }
@@ -153,7 +154,7 @@ fn spawn_map(
         return;
     };
     *view = MapView::default();
-    let system = &campaign.0.system;
+    let system = &campaign.0.here.system;
     let disc = assets.soft_disc.clone();
     let sprite = |color: Color| Sprite {
         image: disc.clone(),
@@ -212,8 +213,9 @@ fn spawn_map(
             .is_some_and(|archetype| archetype.shipyard);
         let hostile = campaign
             .0
+            .here
             .economy
-            .is_hostile(&campaign.0.economy.station(station.id).owner);
+            .is_hostile(&campaign.0.here.economy.station(station.id).owner);
         let color = if hostile {
             DANGER
         } else if shipyard {
@@ -239,8 +241,8 @@ fn spawn_map(
             11.0,
         );
     }
-    for fleet in &campaign.0.fleets {
-        spawn_fleet(&mut commands, &assets, &campaign.0.economy, fleet);
+    for fleet in &campaign.0.here.fleets {
+        spawn_fleet(&mut commands, &assets, &campaign.0.here.economy, fleet);
     }
     commands.spawn((
         Name::new("fleet"),
@@ -313,7 +315,7 @@ fn sync_fleets(
     let Some(assets) = assets else {
         return;
     };
-    let fleets = &campaign.0.fleets;
+    let fleets = &campaign.0.here.fleets;
     for (entity, marker) in &markers {
         if let Marker::Npc { id } = marker
             && fleets.iter().all(|fleet| fleet.id != *id)
@@ -333,7 +335,7 @@ fn sync_fleets(
             .iter()
             .any(|(_, marker)| matches!(marker, Marker::Npc { id } if *id == fleet.id));
         if !shown {
-            spawn_fleet(&mut commands, &assets, &campaign.0.economy, fleet);
+            spawn_fleet(&mut commands, &assets, &campaign.0.here.economy, fleet);
         }
     }
 }
@@ -372,7 +374,7 @@ fn camera(
         return;
     };
     let dt = time.delta_secs();
-    let system = &campaign.0.system;
+    let system = &campaign.0.here.system;
     let (target, scale) = if view.overview {
         let size = window.single().map_or(720.0, |w| w.width().min(w.height()));
         (Vec2::ZERO, system.edge_radius as f32 * 2.3 / size.max(1.0))
@@ -406,7 +408,7 @@ fn place_markers(
     };
     let scale = scale_of(projection);
     let campaign = &campaign.0;
-    let (system, day) = (&campaign.system, campaign.day);
+    let (system, day) = (&campaign.here.system, campaign.day);
     for (marker, mut transform, mut sprite) in &mut markers {
         let (position, world_size, min_px) = match *marker {
             Marker::Star { radius } => (DVec2::ZERO, radius * 2.0, 10.0),
@@ -415,7 +417,7 @@ fn place_markers(
             }
             Marker::Station { id, min_px } => (system.station_position(id, day), 0.0, min_px),
             Marker::Fleet => (campaign.fleet.position, 0.0, 12.0),
-            Marker::Npc { id } => match campaign.fleets.iter().find(|fleet| fleet.id == id) {
+            Marker::Npc { id } => match campaign.here.fleets.iter().find(|fleet| fleet.id == id) {
                 Some(fleet) => (fleet.position, 0.0, 6.0),
                 None => continue,
             },
@@ -443,7 +445,7 @@ fn place_labels(
     };
     let scale = scale_of(projection);
     let campaign = &campaign.0;
-    let (system, day) = (&campaign.system, campaign.day);
+    let (system, day) = (&campaign.here.system, campaign.day);
     let project = |position: DVec2| {
         camera
             .world_to_viewport(camera_transform, position.as_vec2().extend(0.0))
@@ -466,13 +468,15 @@ fn place_labels(
                 system.station_position(id, day),
                 Some(system.body_position(system.station(id).host, day)),
             ),
-            LabelTarget::Fleet(id) => match campaign.fleets.iter().find(|fleet| fleet.id == id) {
-                Some(fleet) if scale < FLEET_LABEL_SCALE => (fleet.position, None),
-                _ => {
-                    *visibility = Visibility::Hidden;
-                    continue;
+            LabelTarget::Fleet(id) => {
+                match campaign.here.fleets.iter().find(|fleet| fleet.id == id) {
+                    Some(fleet) if scale < FLEET_LABEL_SCALE => (fleet.position, None),
+                    _ => {
+                        *visibility = Visibility::Hidden;
+                        continue;
+                    }
                 }
-            },
+            }
         };
         let screen = project(position);
         let crowded = match (screen, parent.and_then(project)) {
@@ -502,7 +506,7 @@ fn draw_orbits(
     };
     let scale = scale_of(projection);
     let campaign = &campaign.0;
-    let (system, day) = (&campaign.system, campaign.day);
+    let (system, day) = (&campaign.here.system, campaign.day);
 
     // How visible an orbit of this world radius is at the current zoom.
     let visibility = |radius: f64| -> f32 {

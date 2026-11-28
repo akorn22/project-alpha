@@ -239,7 +239,12 @@ fn update_screen(
     let Some(EncounterState::PreBattle(encounter)) = campaign.encounter() else {
         return;
     };
-    let Some(enemy) = campaign.fleets.iter().find(|f| f.id == encounter.fleet()) else {
+    let Some(enemy) = campaign
+        .here
+        .fleets
+        .iter()
+        .find(|f| f.id == encounter.fleet())
+    else {
         return;
     };
     let faction = content

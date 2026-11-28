@@ -329,7 +329,7 @@ Starts paused beside the first shipyard. Docking and stations' contents are C3.
 
 ## Stage 2 (C8 to C11)
 
-Accepted in DECISIONS 0036 (C8). All of C8 is built (see the notes below). Order chosen: consequences, contracts, a second
+Accepted in DECISIONS 0036 (C8) and 0037 (C10). C8 and C9 are built (see the notes below). After C11: visibility (sensors, signature, running dark, smuggling) on the interstellar map; supply and fuel by distance. Order chosen: consequences, contracts, a second
 system, then the economy balance pass. Combat balance stays deferred.
 
 | | Scope | Exit check |
@@ -338,7 +338,7 @@ system, then the economy balance pass. Combat balance stays deferred.
 | C8b | Encounter flow: engage order, pre-battle screen with ship selection, reserves deployed mid-fight, retreat at your own edge, flee with breakaway rounds, fatigue | deploy only the warship and bring the Tender in later; retreat and re-engage with fatigue; flee (one breakaway, one escape); engage a trader that tries to flee |
 | C8c | Per-faction standing replacing static relations in every campaign check | attack a neutral trader, become hostile, get refused at its station and chased by its patrols |
 | C9 | Contracts generated from state: deliveries from short stations, bounties on nearby hostile fleets; a job board tab | complete a delivery and a bounty; let one expire and lose standing |
-| C10 | `Galaxy` with lanes, jumps from beyond the shell (a `Jumping` phase), traders between systems, a save per system | leave, trade elsewhere, come back to prices that moved for a reason |
+| C10 | DECISIONS 0037: a galaxy of 15 to 30 systems; C10a galaxy model and every system simulated; C10b J at the shell, the interstellar map, launch windows readout; C10c save version 2 (older saves refused); C10d traders between systems | leave, fly to another system in a good window, trade there, come back to prices that moved for a reason |
 | C11 | Generator sizes producers against demand (including imports over lanes); credits created and destroyed per day | at least 90% of stations alive at day 600 over 40 seeds, as a test |
 
 ### C8 design notes
@@ -562,3 +562,30 @@ Added after playing step 5.
   Completed and failed contracts show as a notice on the map.
 * Not built: escort contracts, a map marker for a bounty's target, contracts
   between stations of different factions moving standing with both.
+
+### As built (C10a: the galaxy, and save version 2)
+
+* `generate_galaxy(db, seed)` (`alpha_campaign::galaxy`) makes 15 to 30 star
+  systems with the existing `generate`, each from a seed derived from the
+  galaxy's, and interstellar space as one more `System`: its well is the
+  galactic core, its bodies (`BodyKind::StarSystem`) are the systems on
+  circular galactic orbits spread over the radius range, with periods from
+  Kepler's third law (`galaxy` block of `system_gen`). Repeated names get a
+  Greek-letter suffix, since the name table is shorter than a galaxy.
+* `SystemState` holds what was per system in `Campaign` (system, economy,
+  fleets, rebuilds, contract offers) plus its `Location`. `Campaign` keeps the
+  place the fleet is in as `here` and every other one in `away`; the old field
+  accesses became `here.…`. Every place runs its economy and its fleets each
+  step, and rebuilds its fleets; distant systems see the player as absent.
+  Simulating a whole galaxy is cheap (a galaxy plus 600 steps at x100 run in
+  about 0.01 s in release), so there is no coarser off-screen rate.
+* Fleet ids are unique in the galaxy; contracts record the system they were
+  posted in, and only that system's station takes the delivery. Standing bands
+  apply to every economy.
+* `Campaign::new(db, system, shipyard)` still makes a one-system galaxy (tests);
+  the game starts with `Campaign::new_galaxy`.
+* Save format 2: one snapshot per place, every system regenerated from its seed
+  on load. Version 1 saves are refused with a clear message, with no upgrade
+  (DECISIONS 0037).
+* Not yet: jumping between systems and the interstellar map (C10b); contract
+  boards of away systems refresh only once jumps exist.

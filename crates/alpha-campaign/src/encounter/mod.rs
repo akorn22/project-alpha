@@ -11,8 +11,8 @@ pub use flow::{
 };
 
 use crate::campaign::Campaign;
-use crate::economy::{Buyer, Item};
-use crate::fleets::{FleetId, NpcFleet, Plan};
+use crate::economy::Item;
+use crate::fleets::{FleetId, NpcFleet};
 use alpha_content::prelude::{
     AiOrder, ContentDb, Difficulty, GoodId, Ingredient, ModuleKind, ScenarioDef, ScenarioId,
     ShipSpawn,
@@ -30,7 +30,7 @@ const SALVAGE_SHARE: f64 = 0.04;
 /// Days a faction takes to rebuild a destroyed fleet, and between attempts when
 /// its yard lacks the goods.
 const REBUILD_DAYS: f64 = 12.0;
-const REBUILD_RETRY_DAYS: f64 = 4.0;
+pub(crate) const REBUILD_RETRY_DAYS: f64 = 4.0;
 
 /// Arena size and where the sides start, in arena units.
 const ARENA: Vec2 = Vec2::new(4400.0, 2800.0);
@@ -223,8 +223,8 @@ impl Campaign {
         if self.encounter.is_some() || self.is_docked() {
             return;
         }
-        let caught = self.fleets.iter().find(|fleet| {
-            self.economy.is_hostile(&fleet.faction)
+        let caught = self.here.fleets.iter().find(|fleet| {
+            self.here.economy.is_hostile(&fleet.faction)
                 && self.day >= fleet.engaged_until
                 && fleet.position.distance(self.fleet.position) <= CONTACT_RADIUS
         });
@@ -241,11 +241,12 @@ impl Campaign {
 
     /// What the ingredients of `ship`'s hull are worth at their base value.
     pub(crate) fn hull_value(&self, ship: &ShipSpawn) -> f64 {
-        let Some(info) = self.economy.items.get(&Item::Hull(ship.ship.clone())) else {
+        let Some(info) = self.here.economy.items.get(&Item::Hull(ship.ship.clone())) else {
             return 0.0;
         };
         let cheapest = |family: &str, min_grade: u8| {
-            self.economy
+            self.here
+                .economy
                 .goods
                 .values()
                 .filter(|good| good.family.as_deref() == Some(family) && good.grade >= min_grade)
@@ -257,7 +258,12 @@ impl Campaign {
             .iter()
             .map(|ingredient| match ingredient {
                 Ingredient::Good { good, qty } => {
-                    self.economy.goods.get(good).map_or(0.0, |g| g.base_value) * f64::from(*qty)
+                    self.here
+                        .economy
+                        .goods
+                        .get(good)
+                        .map_or(0.0, |g| g.base_value)
+                        * f64::from(*qty)
                 }
                 Ingredient::Family {
                     family,
@@ -296,16 +302,16 @@ impl Campaign {
             salvage: 0,
             loot: Vec::new(),
         };
-        let Some(index) = self.fleets.iter().position(|f| f.id == fleet) else {
+        let Some(index) = self.here.fleets.iter().position(|f| f.id == fleet) else {
             return after;
         };
         assert_eq!(
             result.enemy_alive.len(),
-            self.fleets[index].ships.len(),
+            self.here.fleets[index].ships.len(),
             "enemy ships"
         );
 
-        let dead: Vec<ShipSpawn> = self.fleets[index]
+        let dead: Vec<ShipSpawn> = self.here.fleets[index]
             .ships
             .iter()
             .zip(&result.enemy_alive)
@@ -324,11 +330,11 @@ impl Campaign {
         self.player.earned += salvage;
 
         let mut alive = result.enemy_alive.iter();
-        self.fleets[index]
+        self.here.fleets[index]
             .ships
             .retain(|_| *alive.next().unwrap_or(&true));
-        if self.fleets[index].ships.is_empty() {
-            let mut gone = self.fleets.remove(index);
+        if self.here.fleets[index].ships.is_empty() {
+            let mut gone = self.here.fleets.remove(index);
             after.enemy_destroyed = true;
             after.loot = self.take_loot(&mut gone);
             let mut again = gone.clone();
@@ -338,12 +344,12 @@ impl Campaign {
             again.delivered = 0.0;
             again.fatigue = 0.0;
             again.stunned_until = 0.0;
-            self.rebuilds.push(Rebuild {
+            self.here.rebuilds.push(Rebuild {
                 fleet: again,
                 ready: self.day + REBUILD_DAYS,
             });
         } else {
-            self.fleets[index].engaged_until = self.day + RESPITE_DAYS;
+            self.here.fleets[index].engaged_until = self.day + RESPITE_DAYS;
         }
         after
     }
@@ -352,7 +358,7 @@ impl Campaign {
     fn take_loot(&mut self, wreck: &mut NpcFleet) -> Vec<(GoodId, u32)> {
         let mut taken = Vec::new();
         for (good, units) in std::mem::take(&mut wreck.cargo) {
-            let volume = self.economy.goods[&good].volume;
+            let volume = self.here.economy.goods[&good].volume;
             let free = (self.player.capacity - self.cargo_volume()).max(0.0);
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let fits = ((free / volume).floor().max(0.0) as u32).min(units);
@@ -363,62 +369,6 @@ impl Campaign {
         }
         taken
     }
-
-    /// Build fleets again whose time has come, paying in goods from a yard of
-    /// their faction. A faction with no yard cannot replace its losses.
-    pub(crate) fn process_rebuilds(&mut self) {
-        if self.rebuilds.iter().all(|rebuild| rebuild.ready > self.day) {
-            return;
-        }
-        let mut waiting = Vec::new();
-        for mut rebuild in std::mem::take(&mut self.rebuilds) {
-            if rebuild.ready > self.day {
-                waiting.push(rebuild);
-                continue;
-            }
-            let yard = self.economy.stations.iter().position(|station| {
-                station.shipyard && !station.abandoned && station.owner == rebuild.fleet.faction
-            });
-            let Some(yard) = yard else {
-                continue; // nowhere to build it: the fleet is gone for good
-            };
-            let station = crate::system::StationId(u16::try_from(yard).unwrap_or(0));
-            if let Some(economy) = self.build_at(station, &rebuild.fleet) {
-                self.economy = economy;
-                let mut fleet = rebuild.fleet;
-                fleet.position = self.system.station_position(station, self.day);
-                fleet.plan = match fleet.home {
-                    Some(body) => Plan::Lurk { body },
-                    None => Plan::Docked {
-                        station,
-                        until: self.day,
-                    },
-                };
-                self.fleets.push(fleet);
-            } else {
-                rebuild.ready = self.day + REBUILD_RETRY_DAYS;
-                waiting.push(rebuild);
-            }
-        }
-        self.rebuilds = waiting;
-    }
-
-    /// The economy after `station` has built every hull of `fleet`, or `None`
-    /// when its stock cannot cover them all.
-    fn build_at(
-        &self,
-        station: crate::system::StationId,
-        fleet: &NpcFleet,
-    ) -> Option<crate::economy::Economy> {
-        let mut trial = self.economy.clone();
-        for ship in &fleet.ships {
-            let quote = trial
-                .item_quote_as(station, &Item::Hull(ship.ship.clone()), Buyer::Npc)
-                .ok()?;
-            trial.take_goods(station, &quote.goods);
-        }
-        Some(trial)
-    }
 }
 
 #[cfg(test)]
@@ -426,6 +376,7 @@ mod tests {
     use super::*;
     use crate::campaign::TimeSpeed;
     use crate::encounter::flow::tests::round_started;
+    use crate::fleets::Plan;
     use crate::fleets::Presence;
     use crate::generate;
     use alpha_content::load_mods;
@@ -444,7 +395,12 @@ mod tests {
     fn with_pirate(db: &ContentDb) -> (Campaign, FleetId) {
         for seed in 0..60 {
             let campaign = Campaign::new(db, generate(db, seed).unwrap(), None).unwrap();
-            if let Some(pirate) = campaign.fleets.iter().find(|f| f.role == FleetRole::Pirate) {
+            if let Some(pirate) = campaign
+                .here
+                .fleets
+                .iter()
+                .find(|f| f.role == FleetRole::Pirate)
+            {
                 let id = pirate.id;
                 return (campaign, id);
             }
@@ -463,7 +419,12 @@ mod tests {
     }
 
     fn fleet_mut(campaign: &mut Campaign, id: FleetId) -> &mut NpcFleet {
-        campaign.fleets.iter_mut().find(|f| f.id == id).unwrap()
+        campaign
+            .here
+            .fleets
+            .iter_mut()
+            .find(|f| f.id == id)
+            .unwrap()
     }
 
     #[test]
@@ -474,7 +435,12 @@ mod tests {
         campaign.engage(pirate).unwrap();
         let scenario = round_started(campaign.fight(&db));
         assert_eq!(1 + scenario.allies.len(), campaign.ships.len());
-        let enemy = campaign.fleets.iter().find(|f| f.id == pirate).unwrap();
+        let enemy = campaign
+            .here
+            .fleets
+            .iter()
+            .find(|f| f.id == pirate)
+            .unwrap();
         assert_eq!(scenario.hostiles.len(), enemy.ships.len());
         for ship in std::iter::once(&scenario.player)
             .chain(&scenario.allies)
@@ -505,7 +471,7 @@ mod tests {
         let spot = fleet_mut(&mut campaign, pirate).position;
         campaign.fleet.position = spot;
         // Other fleets may sit nearby too: all of them are resting.
-        for fleet in &mut campaign.fleets {
+        for fleet in &mut campaign.here.fleets {
             fleet.engaged_until = 10.0;
         }
         campaign.step(DVec2::ZERO);
@@ -529,9 +495,9 @@ mod tests {
         for _ in 0..40 {
             day += 0.01;
             crate::fleets::advance(
-                &mut campaign.fleets,
-                &campaign.system,
-                &mut campaign.economy,
+                &mut campaign.here.fleets,
+                &campaign.here.system,
+                &mut campaign.here.economy,
                 day,
                 0.01,
                 Presence {
@@ -550,9 +516,9 @@ mod tests {
         // The player slips away: back to the belt.
         let far = near + DVec2::new(5000.0, 0.0);
         crate::fleets::advance(
-            &mut campaign.fleets,
-            &campaign.system,
-            &mut campaign.economy,
+            &mut campaign.here.fleets,
+            &campaign.here.system,
+            &mut campaign.here.economy,
             day + 0.01,
             0.01,
             Presence {
@@ -567,9 +533,9 @@ mod tests {
         // A docked player is never a target.
         let here = fleet_mut(&mut campaign, pirate).position;
         crate::fleets::advance(
-            &mut campaign.fleets,
-            &campaign.system,
-            &mut campaign.economy,
+            &mut campaign.here.fleets,
+            &campaign.here.system,
+            &mut campaign.here.economy,
             day + 0.02,
             0.01,
             Presence {
@@ -638,8 +604,8 @@ mod tests {
         assert_eq!(campaign.player.earned, after.salvage);
         assert_eq!(campaign.player.cargo.get(&ore), Some(&7));
         assert_eq!(after.loot, vec![(ore, 7)]);
-        assert!(campaign.fleets.iter().all(|f| f.id != pirate));
-        assert_eq!(campaign.rebuilds.len(), 1);
+        assert!(campaign.here.fleets.iter().all(|f| f.id != pirate));
+        assert_eq!(campaign.here.rebuilds.len(), 1);
     }
 
     #[test]
@@ -668,6 +634,7 @@ mod tests {
         // A trader belongs to the player's own faction, which has a yard.
         let mut campaign = Campaign::new(&db, generate(&db, 3).unwrap(), None).unwrap();
         let trader = campaign
+            .here
             .fleets
             .iter()
             .find(|f| f.role == FleetRole::Trader)
@@ -681,9 +648,9 @@ mod tests {
                 enemy_alive: vec![false; ships],
             },
         );
-        let fleets = campaign.fleets.len();
+        let fleets = campaign.here.fleets.len();
         // Give the yards the goods a Tender hull takes.
-        for station in &mut campaign.economy.stations {
+        for station in &mut campaign.here.economy.stations {
             if station.shipyard {
                 let goods: Vec<GoodId> = station.stock.keys().cloned().collect();
                 for good in goods {
@@ -694,7 +661,8 @@ mod tests {
             }
         }
         let stock = |c: &Campaign| -> f64 {
-            c.economy
+            c.here
+                .economy
                 .stations
                 .iter()
                 .flat_map(|s| s.stock.values())
@@ -705,22 +673,28 @@ mod tests {
 
         // Too soon.
         campaign.day += 1.0;
-        campaign.process_rebuilds();
-        assert_eq!(campaign.fleets.len(), fleets);
+        campaign.here.process_rebuilds(campaign.day);
+        assert_eq!(campaign.here.fleets.len(), fleets);
 
         campaign.day += 20.0;
-        campaign.process_rebuilds();
-        assert_eq!(campaign.fleets.len(), fleets + 1, "rebuilt");
-        assert_eq!(campaign.rebuilds.len(), 0);
+        campaign.here.process_rebuilds(campaign.day);
+        assert_eq!(campaign.here.fleets.len(), fleets + 1, "rebuilt");
+        assert_eq!(campaign.here.rebuilds.len(), 0);
         assert!(stock(&campaign) < before, "the yard paid in goods");
-        let new = campaign.fleets.iter().find(|f| f.id == trader).unwrap();
+        let new = campaign
+            .here
+            .fleets
+            .iter()
+            .find(|f| f.id == trader)
+            .unwrap();
         assert_eq!(new.ships, new.original);
 
         // A faction with no yard cannot replace its losses.
         let (mut campaign, pirate) = with_pirate(&db);
-        for station in &mut campaign.economy.stations {
+        for station in &mut campaign.here.economy.stations {
             station.shipyard &= station.owner
                 != campaign
+                    .here
                     .fleets
                     .iter()
                     .find(|f| f.id == pirate)
@@ -736,10 +710,10 @@ mod tests {
             },
         );
         campaign.day += 100.0;
-        campaign.process_rebuilds();
-        assert_eq!(campaign.rebuilds.len(), 0);
+        campaign.here.process_rebuilds(campaign.day);
+        assert_eq!(campaign.here.rebuilds.len(), 0);
         assert!(
-            campaign.fleets.iter().all(|f| f.id != pirate),
+            campaign.here.fleets.iter().all(|f| f.id != pirate),
             "gone for good"
         );
     }

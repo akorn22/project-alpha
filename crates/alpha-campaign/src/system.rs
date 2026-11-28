@@ -12,6 +12,18 @@ pub struct BodyId(pub u16);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct StationId(pub u16);
 
+/// A star system of the galaxy, by its index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct SystemId(pub u16);
+
+/// Where something is in the galaxy: in one of its star systems, or in the
+/// interstellar space between them (DECISIONS 0037).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Location {
+    System(SystemId),
+    Interstellar,
+}
+
 /// The gravity well everything orbits: a star.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Well {
@@ -31,6 +43,8 @@ pub enum BodyKind {
         inner: f64,
         outer: f64,
     },
+    /// On the interstellar map: a whole star system on its galactic orbit.
+    StarSystem(SystemId),
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -278,6 +278,8 @@ pub enum Refusal {
 
 #[derive(Debug, thiserror::Error)]
 pub enum EconomyError {
+    #[error(transparent)]
+    Generate(#[from] crate::generate::GenError),
     #[error("the content set has no economy tuning")]
     NoEconomy,
     #[error("the content set has no campaign start")]

@@ -68,7 +68,7 @@ fn contract_line(
     campaign: &alpha_campaign::Campaign,
     contract: &Contract,
 ) -> String {
-    let station = &campaign.system.station(contract.issuer).name;
+    let station = campaign.issuer_name(contract);
     let task = match &contract.task {
         Task::Delivery { good, qty } => {
             let name = content
@@ -450,8 +450,8 @@ fn update_screen(
     let db = content.db();
     let id = dock.station();
     let campaign = dock.campaign();
-    let station = campaign.system.station(id);
-    let state = campaign.economy.station(id);
+    let station = campaign.here.system.station(id);
+    let state = campaign.here.economy.station(id);
     let owner_name = db
         .faction(&state.owner)
         .map_or("unknown", |faction| faction.name.as_str());

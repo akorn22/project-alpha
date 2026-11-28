@@ -17,7 +17,7 @@ fn main() {
     let system = generate(&report.db, seed).expect("generation");
     let mut campaign = Campaign::new(&report.db, system, None).expect("campaign");
     if !fleets {
-        campaign.fleets.clear();
+        campaign.here.fleets.clear();
     }
     campaign.speed = TimeSpeed::X100;
     // Nobody can catch a player this far away, so no fight stops the clock.
@@ -26,14 +26,15 @@ fn main() {
         campaign.step(DVec2::ZERO);
     }
 
-    let system = &campaign.system;
+    let system = &campaign.here.system;
     println!(
         "{} seed {seed}, day {:.0}, {} fleet(s)",
         system.name,
         campaign.day,
-        campaign.fleets.len()
+        campaign.here.fleets.len()
     );
     let alive = campaign
+        .here
         .economy
         .stations
         .iter()
@@ -41,11 +42,11 @@ fn main() {
         .count();
     println!(
         "stations alive {alive} of {}",
-        campaign.economy.stations.len()
+        campaign.here.economy.stations.len()
     );
     for (index, station) in system.stations.iter().enumerate() {
         let id = StationId(u16::try_from(index).expect("few stations"));
-        let state = campaign.economy.station(id);
+        let state = campaign.here.economy.station(id);
         let line: Vec<String> = state
             .stock
             .keys()
@@ -65,7 +66,7 @@ fn main() {
             line.join(" ")
         );
     }
-    for fleet in &campaign.fleets {
+    for fleet in &campaign.here.fleets {
         println!(
             "fleet {:>2} {:<16} {:?} at ({:.0}, {:.0}): {} trips, {:.0} volume delivered, {:?}",
             fleet.id.0,

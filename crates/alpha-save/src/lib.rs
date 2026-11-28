@@ -1,16 +1,16 @@
 //! Campaign save files.
 //!
 //! A save is a RON text file: a schema [`VERSION`], a fingerprint of the content
-//! it was made with, and the campaign's [`Snapshot`]. The system itself is not
+//! it was made with, and the campaign's [`Snapshot`]. The galaxy itself is not
 //! stored, only what changed since a fresh start (see `alpha-campaign`), so a
 //! save is only valid against the content it was made with; the fingerprint
 //! makes that a clear refusal instead of a corrupted game.
 //!
 //! # Changing the format
 //!
-//! Bump [`VERSION`] and add a step to [`upgrade`] that turns the old text into
-//! the next version's, one version at a time, so a save from any older version
-//! reaches the current one. Nothing is released yet, so there is only version 1.
+//! Bump [`VERSION`]. While the game is in alpha older saves are refused with a
+//! clear message and nothing upgrades them (DECISIONS 0037); [`upgrade`] is
+//! where steps would go once saves need to last.
 
 use alpha_campaign::{Campaign, RestoreError, Snapshot};
 use alpha_content::ContentDb;
@@ -21,7 +21,7 @@ use std::io;
 use std::path::Path;
 
 /// The schema version this build writes.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 #[derive(Serialize, Deserialize)]
 struct SaveFile {
@@ -191,7 +191,7 @@ mod tests {
         let db = db();
         let campaign = played(&db);
         let text = to_text(&db, &campaign).unwrap();
-        assert!(text.starts_with("(\n    version: 1,"));
+        assert!(text.starts_with("(\n    version: 2,"));
         assert_eq!(from_text(&db, &text).unwrap(), campaign);
     }
 
@@ -199,8 +199,8 @@ mod tests {
     fn a_campaign_in_a_fight_is_not_saved() {
         let db = db();
         let mut campaign = played(&db);
-        let target = campaign.fleets[0].id;
-        campaign.fleet.position = campaign.fleets[0].position;
+        let target = campaign.here.fleets[0].id;
+        campaign.fleet.position = campaign.here.fleets[0].position;
         campaign.engage(target).unwrap();
         assert!(matches!(
             to_text(&db, &campaign),
@@ -236,15 +236,15 @@ mod tests {
         let campaign = played(&db);
         let text = to_text(&db, &campaign).unwrap();
 
-        let newer = text.replacen("version: 1,", "version: 99,", 1);
+        let newer = text.replacen("version: 2,", "version: 99,", 1);
         assert!(matches!(
             from_text(&db, &newer),
             Err(LoadError::TooNew { found: 99, .. })
         ));
-        let older = text.replacen("version: 1,", "version: 0,", 1);
+        let older = text.replacen("version: 2,", "version: 1,", 1);
         assert!(matches!(
             from_text(&db, &older),
-            Err(LoadError::Unsupported(0))
+            Err(LoadError::Unsupported(1))
         ));
 
         let other_content = text.replacen(

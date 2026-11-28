@@ -140,7 +140,7 @@ impl<'a> Dock<'a> {
     /// The goods this station deals in, with prices.
     #[must_use]
     pub fn rows(&self) -> Vec<MarketRow> {
-        let economy = &self.campaign.economy;
+        let economy = &self.campaign.here.economy;
         let state = economy.station(self.station);
         state
             .stock
@@ -162,7 +162,7 @@ impl<'a> Dock<'a> {
     /// at a station without a shipyard.
     #[must_use]
     pub fn items(&self) -> Vec<ItemRow> {
-        let economy = &self.campaign.economy;
+        let economy = &self.campaign.here.economy;
         if !economy.station(self.station).shipyard {
             return Vec::new();
         }
@@ -192,12 +192,12 @@ impl<'a> Dock<'a> {
     /// credits. Nothing changes then.
     pub fn buy_item(&mut self, item: &Item) -> Result<i64, ItemError> {
         let campaign = &mut *self.campaign;
-        let quote = campaign.economy.item_quote(self.station, item)?;
+        let quote = campaign.here.economy.item_quote(self.station, item)?;
         let cost = to_credits(quote.price);
         if cost > campaign.player.credits {
             return Err(ItemError::CannotAfford(cost));
         }
-        campaign.economy.take_goods(self.station, &quote.goods);
+        campaign.here.economy.take_goods(self.station, &quote.goods);
         campaign.player.credits -= cost;
         campaign.player.spent += cost;
         match item {
@@ -205,7 +205,7 @@ impl<'a> Dock<'a> {
                 *campaign.player.modules.entry(module.clone()).or_insert(0) += 1;
             }
             Item::Hull(ship) => {
-                let cargo = campaign.economy.items[item].cargo;
+                let cargo = campaign.here.economy.items[item].cargo;
                 let faction = campaign.ships.first().and_then(|ship| ship.faction.clone());
                 campaign.ships.push(ShipSpawn {
                     ship: ship.clone(),
@@ -231,7 +231,7 @@ impl<'a> Dock<'a> {
     /// When this yard cannot repair it.
     pub fn repair_quote(&self, index: usize) -> Result<Option<ItemQuote>, ItemRefusal> {
         match self.campaign.ships.get(index) {
-            Some(ship) => self.campaign.economy.repair_quote(self.station, ship),
+            Some(ship) => self.campaign.here.economy.repair_quote(self.station, ship),
             None => Ok(None),
         }
     }
@@ -251,7 +251,7 @@ impl<'a> Dock<'a> {
         if cost > campaign.player.credits {
             return Err(ItemError::CannotAfford(cost));
         }
-        campaign.economy.take_goods(self.station, &quote.goods);
+        campaign.here.economy.take_goods(self.station, &quote.goods);
         campaign.player.credits -= cost;
         campaign.player.spent += cost;
         campaign.ships[index].condition = None;
@@ -269,16 +269,18 @@ impl<'a> Dock<'a> {
     #[must_use]
     pub fn max_buy(&self, good: &GoodId) -> u32 {
         let campaign = &*self.campaign;
-        let Some(info) = campaign.economy.goods.get(good) else {
+        let Some(info) = campaign.here.economy.goods.get(good) else {
             return 0;
         };
         let space = ((campaign.player.capacity - campaign.cargo_volume()) / info.volume)
             .floor()
             .max(0.0);
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let mut high = space.min(f64::from(campaign.economy.max_buy(self.station, good))) as u32;
+        let mut high =
+            space.min(f64::from(campaign.here.economy.max_buy(self.station, good))) as u32;
         let affordable = |units: u32| {
             campaign
+                .here
                 .economy
                 .buy_cost(self.station, good, units)
                 .is_ok_and(|cost| to_credits(cost) <= campaign.player.credits)
@@ -304,12 +306,12 @@ impl<'a> Dock<'a> {
     /// credits. Nothing changes then.
     pub fn buy(&mut self, good: &GoodId, units: u32) -> Result<i64, TradeError> {
         let campaign = &mut *self.campaign;
-        let cost = to_credits(campaign.economy.buy_cost(self.station, good, units)?);
-        let volume = campaign.economy.goods[good].volume * f64::from(units);
+        let cost = to_credits(campaign.here.economy.buy_cost(self.station, good, units)?);
+        let volume = campaign.here.economy.goods[good].volume * f64::from(units);
         if campaign.cargo_volume() + volume > campaign.player.capacity + 1e-9 {
             let free = campaign.player.capacity - campaign.cargo_volume();
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let fits = (free / campaign.economy.goods[good].volume)
+            let fits = (free / campaign.here.economy.goods[good].volume)
                 .floor()
                 .max(0.0) as u32;
             return Err(TradeError::NoCargoSpace(fits));
@@ -317,7 +319,10 @@ impl<'a> Dock<'a> {
         if cost > campaign.player.credits {
             return Err(TradeError::CannotAfford(cost));
         }
-        campaign.economy.remove_stock(self.station, good, units);
+        campaign
+            .here
+            .economy
+            .remove_stock(self.station, good, units);
         campaign.player.credits -= cost;
         campaign.player.spent += cost;
         *campaign.player.cargo.entry(good.clone()).or_insert(0) += units;
@@ -336,8 +341,13 @@ impl<'a> Dock<'a> {
         if units > carrying {
             return Err(TradeError::NotCarrying(carrying));
         }
-        let income = to_credits(campaign.economy.sell_income(self.station, good, units)?);
-        campaign.economy.add_stock(self.station, good, units);
+        let income = to_credits(
+            campaign
+                .here
+                .economy
+                .sell_income(self.station, good, units)?,
+        );
+        campaign.here.economy.add_stock(self.station, good, units);
         campaign.player.credits += income;
         campaign.player.earned += income;
         if units == carrying {
@@ -427,11 +437,11 @@ mod tests {
         let (mut hostile, mut abandoned) = (false, false);
         for seed in 0..60 {
             let mut campaign = campaign(&db, seed);
-            for index in 0..campaign.system.stations.len() {
+            for index in 0..campaign.here.system.stations.len() {
                 let id = StationId(u16::try_from(index).unwrap());
-                campaign.fleet.position = campaign.system.station_position(id, 0.0);
+                campaign.fleet.position = campaign.here.system.station_position(id, 0.0);
                 let owner_hostile = db
-                    .faction(&campaign.economy.station(id).owner)
+                    .faction(&campaign.here.economy.station(id).owner)
                     .unwrap()
                     .relation
                     == Relation::Hostile;
@@ -440,8 +450,8 @@ mod tests {
                     hostile = true;
                 }
             }
-            campaign.economy.stations[0].abandoned = true;
-            campaign.fleet.position = campaign.system.station_position(StationId(0), 0.0);
+            campaign.here.economy.stations[0].abandoned = true;
+            campaign.fleet.position = campaign.here.system.station_position(StationId(0), 0.0);
             assert_eq!(campaign.dock(StationId(0)).err(), Some(DockError::Closed));
             abandoned = true;
         }
@@ -506,7 +516,7 @@ mod tests {
         let mut campaign = self::campaign(&db, 4);
         campaign.player.capacity = 1.0;
         let mut dock = campaign.dock(StationId(0)).unwrap();
-        let volume = dock.campaign().economy.goods[&good].volume;
+        let volume = dock.campaign().here.economy.goods[&good].volume;
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let units = (1.0 / volume).floor() as u32;
         let snapshot = dock.campaign().clone();
@@ -572,6 +582,7 @@ mod tests {
         let hold: Item = Item::Module("base.module.cargo_hold_small".parse().unwrap());
         let quote = dock
             .campaign()
+            .here
             .economy
             .item_quote(StationId(0), &hold)
             .unwrap();
@@ -603,6 +614,7 @@ mod tests {
         }
         let again = dock
             .campaign()
+            .here
             .economy
             .item_quote(StationId(0), &hold)
             .unwrap();
@@ -646,11 +658,13 @@ mod tests {
 
         // A station without a yard sells nothing.
         let mut campaign = self::campaign(&db, 4);
-        let plain = (0..campaign.system.stations.len())
+        let plain = (0..campaign.here.system.stations.len())
             .map(|index| StationId(u16::try_from(index).unwrap()))
-            .find(|id| !campaign.economy.station(*id).shipyard && campaign.economy.is_open(*id))
+            .find(|id| {
+                !campaign.here.economy.station(*id).shipyard && campaign.here.economy.is_open(*id)
+            })
             .expect("a system has a station without a yard");
-        campaign.fleet.position = campaign.system.station_position(plain, 0.0);
+        campaign.fleet.position = campaign.here.system.station_position(plain, 0.0);
         let mut dock = campaign.dock(plain).unwrap();
         assert_eq!(dock.items().len(), 0);
         assert_eq!(
@@ -692,6 +706,7 @@ mod tests {
         let hull = Item::Hull(dock.campaign().ships[0].ship.clone());
         let new = dock
             .campaign()
+            .here
             .economy
             .item_quote(StationId(0), &hull)
             .unwrap();
@@ -699,6 +714,7 @@ mod tests {
             let mut ship = dock.campaign().ships[0].clone();
             ship.condition.as_mut().unwrap().modules.clear();
             dock.campaign()
+                .here
                 .economy
                 .repair_quote(StationId(0), &ship)
                 .unwrap()
@@ -743,6 +759,6 @@ mod tests {
         assert!(campaign.day > 10.0);
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let expected = (campaign.day * 24.0).floor() as u64;
-        assert_eq!(campaign.economy.hours, expected);
+        assert_eq!(campaign.here.economy.hours, expected);
     }
 }
