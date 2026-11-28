@@ -234,9 +234,13 @@ impl Campaign {
         }
     }
 
-    /// Credits the wreck of `ship` is worth: a share of its ingredients at their
-    /// base value.
+    /// Credits the wreck of `ship` is worth: a share of its hull value.
     fn salvage_value(&self, ship: &ShipSpawn) -> f64 {
+        self.hull_value(ship) * SALVAGE_SHARE
+    }
+
+    /// What the ingredients of `ship`'s hull are worth at their base value.
+    pub(crate) fn hull_value(&self, ship: &ShipSpawn) -> f64 {
         let Some(info) = self.economy.items.get(&Item::Hull(ship.ship.clone())) else {
             return 0.0;
         };
@@ -269,7 +273,7 @@ impl Campaign {
                 }
             })
             .sum();
-        total * SALVAGE_SHARE
+        total
     }
 
     /// Apply the result of the fight with `fleet`: remove the dead on both

@@ -6,8 +6,8 @@
 
 use crate::system::{StationId, System};
 use alpha_content::prelude::{
-    ContentDb, EconomyDef, FactionId, GoodId, Ingredient, ModuleId, Relation, ShipId, ShipSpawn,
-    StandingDef,
+    ContentDb, ContractsDef, EconomyDef, FactionId, GoodId, Ingredient, ModuleId, Relation, ShipId,
+    ShipSpawn, StandingDef,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -36,6 +36,8 @@ pub struct Rules {
     pub friendly_spread: f64,
     /// How the player's standing with factions starts and moves.
     pub standing: StandingDef,
+    /// How stations post contracts.
+    pub contracts: ContractsDef,
 }
 
 impl Rules {
@@ -56,6 +58,7 @@ impl Rules {
             build_fee: f64::from(def.build_fee),
             friendly_spread: f64::from(def.friendly_spread),
             standing: def.standing,
+            contracts: def.contracts,
         }
     }
 
@@ -182,6 +185,11 @@ impl StationState {
         } else {
             1.0
         })
+    }
+
+    /// The goods the station uses up.
+    pub fn consumed(&self) -> impl Iterator<Item = &GoodId> {
+        self.consumes.iter().map(|flow| &flow.good)
     }
 
     fn consumes_food(&self, food: &GoodId) -> bool {

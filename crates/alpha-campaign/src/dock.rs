@@ -39,6 +39,9 @@ pub struct Player {
     pub traded_standing: BTreeMap<FactionId, f64>,
     #[serde(default)]
     pub trade_day: u64,
+    /// Contracts the player has taken.
+    #[serde(default)]
+    pub contracts: Vec<crate::contracts::Contract>,
 }
 
 impl Player {
@@ -55,6 +58,7 @@ impl Player {
             standing: BTreeMap::new(),
             traded_standing: BTreeMap::new(),
             trade_day: 0,
+            contracts: Vec::new(),
         }
     }
 }
@@ -126,6 +130,10 @@ impl<'a> Dock<'a> {
 
     #[must_use]
     pub fn campaign(&self) -> &Campaign {
+        self.campaign
+    }
+
+    pub(crate) fn campaign_mut(&mut self) -> &mut Campaign {
         self.campaign
     }
 

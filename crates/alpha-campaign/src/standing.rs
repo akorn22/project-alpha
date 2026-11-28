@@ -59,7 +59,7 @@ impl Campaign {
     }
 
     /// Change the standing with `faction` and apply the bands.
-    fn change_standing(&mut self, faction: &FactionId, delta: f64) {
+    pub(crate) fn change_standing(&mut self, faction: &FactionId, delta: f64) {
         *self.player.standing.entry(faction.clone()).or_insert(0.0) += delta;
         self.apply_bands();
     }

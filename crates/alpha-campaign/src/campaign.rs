@@ -125,6 +125,15 @@ pub struct Campaign {
     pub(crate) encounter: Option<crate::encounter::EncounterState>,
     /// Fleeing and fatigue rules, from the content.
     pub(crate) rules: EncounterRulesDef,
+    /// Contracts the stations offer.
+    pub offers: Vec<crate::contracts::Contract>,
+    /// The id the next contract gets.
+    pub(crate) next_contract: u32,
+    /// The game day the boards were last refreshed.
+    pub(crate) contracts_day: u64,
+    /// Messages for the player about contracts (completed, failed), taken by
+    /// the game with [`Campaign::take_news`].
+    pub(crate) news: Vec<String>,
     /// Where the fleet is docked, if it is.
     pub(crate) docked: Option<StationId>,
     /// The speed to go back to when undocking.
@@ -172,11 +181,16 @@ impl Campaign {
             rebuilds: Vec::new(),
             encounter: None,
             rules: encounter_rules(db),
+            offers: Vec::new(),
+            next_contract: 0,
+            contracts_day: 0,
+            news: Vec::new(),
             docked: None,
             resume: TimeSpeed::Paused,
         })
         .and_then(|mut campaign| {
             campaign.seed_standing(db);
+            campaign.refresh_contracts();
             campaign.refresh_capacity(db)?;
             Ok(campaign)
         })
@@ -226,6 +240,12 @@ impl Campaign {
             presence,
         );
         self.process_rebuilds();
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let today = self.day.max(0.0) as u64;
+        if today != self.contracts_day {
+            self.contracts_day = today;
+            self.refresh_contracts();
+        }
         self.detect_contact();
         let decay = f64::from(self.rules.fatigue_decay_per_day) * dt;
         self.player.fatigue = (self.player.fatigue - decay).max(0.0);

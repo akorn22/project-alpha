@@ -87,7 +87,7 @@ impl Plugin for CampaignPlugin {
             .add_systems(OnEnter(AppState::MainMenu), end_campaign)
             .add_systems(
                 Update,
-                (quicksave, input, step)
+                (quicksave, input, step, show_news)
                     .chain()
                     .run_if(in_state(AppState::Campaign)),
             );
@@ -168,6 +168,30 @@ fn leave(mut brightness: ResMut<SkyBrightness>) {
 
 fn end_campaign(mut commands: Commands) {
     commands.remove_resource::<ActiveCampaign>();
+}
+
+/// Contract news (completed, failed) appears as a notice, after any notice
+/// still showing.
+fn show_news(
+    campaign: Option<ResMut<ActiveCampaign>>,
+    time: Res<Time<Real>>,
+    mut notice: ResMut<battle::CampaignNotice>,
+) {
+    let Some(mut campaign) = campaign else {
+        return;
+    };
+    let news = campaign.0.take_news();
+    if news.is_empty() {
+        return;
+    }
+    let now = time.elapsed_secs();
+    let text = news.join(" ");
+    notice.text = if now < notice.until {
+        format!("{} {text}", notice.text)
+    } else {
+        text
+    };
+    notice.until = now + 10.0;
 }
 
 /// F6 saves the campaign.

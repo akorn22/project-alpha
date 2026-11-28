@@ -688,6 +688,9 @@ impl Campaign {
         if let Some(faction) = faction {
             self.standing_from_kills(&faction, after.enemy_ships_destroyed);
         }
+        if after.enemy_destroyed {
+            self.complete_bounties(core.fleet);
+        }
         after
     }
 }

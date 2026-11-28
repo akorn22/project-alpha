@@ -1,0 +1,565 @@
+//! Contracts stations post for the player (C9). They come from the state of the
+//! system, not from authored content: a station short of a good it consumes
+//! asks for a delivery, and a station with a fleet hostile to the player
+//! nearby posts a bounty on it. Boards are refreshed once a game day: offers
+//! and taken contracts past their deadline go, and stations fill their boards
+//! again. A completed contract pays credits and standing with the issuer's
+//! faction; one that runs out costs standing.
+
+use crate::campaign::Campaign;
+use crate::dock::Dock;
+use crate::fleets::FleetId;
+use crate::system::StationId;
+use alpha_content::prelude::{FactionId, GoodId};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct ContractId(pub u32);
+
+/// What a contract asks for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Task {
+    /// Bring `qty` of `good` to the issuing station.
+    Delivery { good: GoodId, qty: u32 },
+    /// Destroy the fleet `fleet` (called `name`).
+    Bounty { fleet: FleetId, name: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Contract {
+    pub id: ContractId,
+    /// The station that posted it, and its owner at the time.
+    pub issuer: StationId,
+    pub faction: FactionId,
+    pub task: Task,
+    pub reward: i64,
+    pub standing: f64,
+    /// The game day it runs out.
+    pub deadline: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ContractError {
+    #[error("this station does not offer that contract")]
+    NotOffered,
+    #[error("you already hold {0} contracts")]
+    TooMany(u32),
+    #[error("you hold no such contract")]
+    NotHeld,
+    #[error("deliver it at the station that asked for it")]
+    WrongStation,
+    #[error("you carry only {0}")]
+    NotCarrying(u32),
+}
+
+impl Campaign {
+    /// Contracts the player holds.
+    #[must_use]
+    pub fn contracts(&self) -> &[Contract] {
+        &self.player.contracts
+    }
+
+    /// Messages about contracts since the last call (completed, failed).
+    pub fn take_news(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.news)
+    }
+
+    /// Drop what ran out, fail the player's late contracts, and let every
+    /// station fill its board.
+    pub(crate) fn refresh_contracts(&mut self) {
+        let day = self.day;
+        self.offers.retain(|offer| offer.deadline > day);
+        let (late, kept): (Vec<Contract>, Vec<Contract>) =
+            std::mem::take(&mut self.player.contracts)
+                .into_iter()
+                .partition(|contract| contract.deadline <= day);
+        self.player.contracts = kept;
+        let penalty = f64::from(self.economy.rules.contracts.fail_penalty);
+        for contract in late {
+            self.change_standing(&contract.faction, -penalty);
+            self.news
+                .push(format!("Contract failed: {}.", self.describe(&contract)));
+        }
+        // Bounties on fleets that are gone cannot be done any more.
+        let fleets: Vec<FleetId> = self.fleets.iter().map(|fleet| fleet.id).collect();
+        self.offers.retain(|offer| match &offer.task {
+            Task::Bounty { fleet, .. } => fleets.contains(fleet),
+            Task::Delivery { .. } => true,
+        });
+        for index in 0..self.system.stations.len() {
+            let station = StationId(u16::try_from(index).unwrap_or(u16::MAX));
+            self.post_offers(station);
+        }
+    }
+
+    /// Fill `station`'s board up to the limit: deliveries first, then bounties.
+    fn post_offers(&mut self, station: StationId) {
+        let rules = self.economy.rules.contracts;
+        let state = self.economy.station(station);
+        if state.abandoned {
+            return;
+        }
+        let owner = state.owner.clone();
+        let here = self.system.station_position(station, self.day);
+        let mut room = (rules.offers_per_station as usize)
+            .saturating_sub(self.offers.iter().filter(|o| o.issuer == station).count());
+
+        let short: Vec<(GoodId, u32)> = state
+            .consumed()
+            .filter_map(|good| {
+                let ratio = state.ratio(good)?;
+                let missing = state.target(good)? - state.stock.get(good)?.amount;
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let qty =
+                    (missing.max(0.0) as u32).clamp(rules.delivery_qty[0], rules.delivery_qty[1]);
+                (ratio < f64::from(rules.short_ratio)).then(|| (good.clone(), qty))
+            })
+            .collect();
+        for (good, qty) in short {
+            if room == 0 {
+                return;
+            }
+            if self.is_posted(
+                |task| matches!(task, Task::Delivery { good: g, .. } if *g == good),
+                station,
+            ) {
+                continue;
+            }
+            let Some(distance) = self.nearest_source(station, &good, qty) else {
+                continue;
+            };
+            let value = self
+                .economy
+                .goods
+                .get(&good)
+                .map_or(0.0, |info| info.base_value);
+            let premium = f64::from(rules.delivery_premium)
+                + f64::from(rules.premium_per_1000) * distance / 1000.0;
+            #[allow(clippy::cast_possible_truncation)]
+            let reward = (f64::from(qty) * value * (1.0 + premium)).round() as i64;
+            self.post(
+                station,
+                &owner,
+                Task::Delivery { good, qty },
+                reward,
+                rules.delivery_days,
+            );
+            room -= 1;
+        }
+
+        // shortcut: "hostile to the player" stands in for "an enemy of the
+        // station's owner" until factions have relations to each other.
+        let targets: Vec<(FleetId, String, f64)> = self
+            .fleets
+            .iter()
+            .filter(|fleet| {
+                fleet.faction != owner
+                    && self.economy.is_hostile(&fleet.faction)
+                    && fleet.position.distance(here) <= f64::from(rules.bounty_radius)
+            })
+            .map(|fleet| {
+                let value: f64 = fleet.ships.iter().map(|ship| self.hull_value(ship)).sum();
+                (fleet.id, fleet.name.clone(), value)
+            })
+            .collect();
+        for (fleet, name, value) in targets {
+            if room == 0 {
+                return;
+            }
+            // One bounty per fleet in the whole system.
+            if self
+                .offers
+                .iter()
+                .chain(&self.player.contracts)
+                .any(|c| matches!(&c.task, Task::Bounty { fleet: f, .. } if *f == fleet))
+            {
+                continue;
+            }
+            #[allow(clippy::cast_possible_truncation)]
+            let reward = (value * f64::from(rules.bounty_share)).round() as i64;
+            self.post(
+                station,
+                &owner,
+                Task::Bounty { fleet, name },
+                reward,
+                rules.bounty_days,
+            );
+            room -= 1;
+        }
+    }
+
+    /// Whether a contract with a task matching `same` is already offered by or
+    /// taken from `station`.
+    fn is_posted(&self, same: impl Fn(&Task) -> bool, station: StationId) -> bool {
+        self.offers
+            .iter()
+            .chain(&self.player.contracts)
+            .any(|c| c.issuer == station && same(&c.task))
+    }
+
+    /// Distance to the nearest other open station holding at least `qty` of
+    /// `good`.
+    fn nearest_source(&self, station: StationId, good: &GoodId, qty: u32) -> Option<f64> {
+        let here = self.system.station_position(station, self.day);
+        self.system
+            .stations
+            .iter()
+            .filter(|other| other.id != station)
+            .filter(|other| {
+                let state = self.economy.station(other.id);
+                !state.abandoned
+                    && state
+                        .stock
+                        .get(good)
+                        .is_some_and(|stock| stock.amount >= f64::from(qty))
+            })
+            .map(|other| {
+                self.system
+                    .station_position(other.id, self.day)
+                    .distance(here)
+            })
+            .min_by(f64::total_cmp)
+    }
+
+    fn post(&mut self, issuer: StationId, faction: &FactionId, task: Task, reward: i64, days: f32) {
+        let id = ContractId(self.next_contract);
+        self.next_contract += 1;
+        self.offers.push(Contract {
+            id,
+            issuer,
+            faction: faction.clone(),
+            task,
+            reward: reward.max(1),
+            standing: f64::from(self.economy.rules.contracts.standing_reward),
+            deadline: self.day + f64::from(days),
+        });
+    }
+
+    /// Pay for a finished contract.
+    fn complete(&mut self, contract: &Contract) {
+        self.player.credits += contract.reward;
+        self.player.earned += contract.reward;
+        self.change_standing(&contract.faction, contract.standing);
+        self.news.push(format!(
+            "Contract done: {}. Paid {} credits.",
+            self.describe(contract),
+            contract.reward
+        ));
+    }
+
+    /// The fleet `fleet` was destroyed: bounties on it are paid, and offers of
+    /// it go.
+    pub(crate) fn complete_bounties(&mut self, fleet: FleetId) {
+        let on = |c: &Contract| matches!(&c.task, Task::Bounty { fleet: f, .. } if *f == fleet);
+        self.offers.retain(|c| !on(c));
+        let (done, kept): (Vec<Contract>, Vec<Contract>) =
+            std::mem::take(&mut self.player.contracts)
+                .into_iter()
+                .partition(on);
+        self.player.contracts = kept;
+        for contract in done {
+            self.complete(&contract);
+        }
+    }
+
+    /// A short description, e.g. `deliver 40 Food to Marrow II by day 23`.
+    #[must_use]
+    pub fn describe(&self, contract: &Contract) -> String {
+        let station = &self.system.station(contract.issuer).name;
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let by = contract.deadline.max(0.0).floor() as u64;
+        match &contract.task {
+            Task::Delivery { good, qty } => {
+                format!(
+                    "deliver {qty} {} to {station} by day {by}",
+                    short_name(good)
+                )
+            }
+            Task::Bounty { name, .. } => format!("destroy {name} for {station} by day {by}"),
+        }
+    }
+}
+
+/// The last part of an id, e.g. `food` for `base.good.food`.
+fn short_name(good: &GoodId) -> &str {
+    good.as_str().rsplit('.').next().unwrap_or(good.as_str())
+}
+
+impl Dock<'_> {
+    /// The contracts this station offers.
+    #[must_use]
+    pub fn offers(&self) -> Vec<Contract> {
+        let station = self.station();
+        self.campaign()
+            .offers
+            .iter()
+            .filter(|offer| offer.issuer == station)
+            .cloned()
+            .collect()
+    }
+
+    /// Take the offer `id` from this station's board.
+    ///
+    /// # Errors
+    /// When this station does not offer it or the player holds too many.
+    pub fn take_contract(&mut self, id: ContractId) -> Result<(), ContractError> {
+        let station = self.station();
+        let campaign = self.campaign_mut();
+        let max = campaign.economy.rules.contracts.max_active;
+        if campaign.player.contracts.len() >= max as usize {
+            return Err(ContractError::TooMany(max));
+        }
+        let index = campaign
+            .offers
+            .iter()
+            .position(|offer| offer.id == id && offer.issuer == station)
+            .ok_or(ContractError::NotOffered)?;
+        let contract = campaign.offers.remove(index);
+        campaign.player.contracts.push(contract);
+        Ok(())
+    }
+
+    /// Hand over the goods for the delivery `id` here, returning the reward.
+    /// The goods go into the station's stock.
+    ///
+    /// # Errors
+    /// When the player holds no such delivery, this is not the station that
+    /// asked for it, or the hold is short. Nothing changes then.
+    pub fn deliver(&mut self, id: ContractId) -> Result<i64, ContractError> {
+        let station = self.station();
+        let campaign = self.campaign_mut();
+        let index = campaign
+            .player
+            .contracts
+            .iter()
+            .position(|c| c.id == id)
+            .ok_or(ContractError::NotHeld)?;
+        let contract = campaign.player.contracts[index].clone();
+        let Task::Delivery { good, qty } = &contract.task else {
+            return Err(ContractError::NotHeld);
+        };
+        if contract.issuer != station {
+            return Err(ContractError::WrongStation);
+        }
+        let carrying = campaign.player.cargo.get(good).copied().unwrap_or(0);
+        if carrying < *qty {
+            return Err(ContractError::NotCarrying(carrying));
+        }
+        if carrying == *qty {
+            campaign.player.cargo.remove(good);
+        } else {
+            campaign.player.cargo.insert(good.clone(), carrying - qty);
+        }
+        campaign.economy.add_stock(station, good, *qty);
+        campaign.player.contracts.remove(index);
+        campaign.complete(&contract);
+        Ok(contract.reward)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::campaign::TimeSpeed;
+    use crate::encounter::{Fate, RoundResult};
+    use crate::generate;
+    use alpha_content::load_mods;
+    use alpha_content::prelude::{ContentDb, FleetRole};
+    use std::path::Path;
+
+    fn db() -> ContentDb {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../alpha-game/assets/mods");
+        let report = load_mods(&root);
+        assert!(report.errors.is_empty(), "{:#?}", report.errors);
+        report.db
+    }
+
+    fn campaign(db: &ContentDb, seed: u64) -> Campaign {
+        Campaign::new(db, generate(db, seed).unwrap(), Some(StationId(0))).unwrap()
+    }
+
+    /// Starve station 0 of a good it consumes and refresh the boards.
+    fn short_of_something(campaign: &mut Campaign) -> GoodId {
+        let good = campaign
+            .economy
+            .station(StationId(0))
+            .consumed()
+            .next()
+            .expect("station 0 consumes something")
+            .clone();
+        campaign.economy.stations[0]
+            .stock
+            .get_mut(&good)
+            .unwrap()
+            .amount = 0.0;
+        campaign.offers.clear();
+        campaign.refresh_contracts();
+        good
+    }
+
+    fn delivery_of(campaign: &Campaign, good: &GoodId) -> Contract {
+        campaign
+            .offers
+            .iter()
+            .find(|c| matches!(&c.task, Task::Delivery { good: g, .. } if g == good))
+            .expect("a delivery for the missing good")
+            .clone()
+    }
+
+    #[test]
+    fn a_short_station_asks_for_a_delivery_and_pays_for_it() {
+        let db = db();
+        let mut campaign = (0..20)
+            .map(|seed| campaign(&db, seed))
+            .find(|c| c.economy.station(StationId(0)).consumed().next().is_some())
+            .unwrap();
+        let good = short_of_something(&mut campaign);
+        let offer = delivery_of(&campaign, &good);
+        assert_eq!(offer.issuer, StationId(0));
+        assert!(offer.reward > 0 && offer.deadline > campaign.day);
+        let Task::Delivery { qty, .. } = offer.task.clone() else {
+            unreachable!()
+        };
+
+        let owner = campaign.economy.station(StationId(0)).owner.clone();
+        let standing = campaign.standing(&owner);
+        let mut dock = campaign.dock(StationId(0)).unwrap();
+        dock.take_contract(offer.id).unwrap();
+        assert_eq!(dock.offers().iter().filter(|o| o.id == offer.id).count(), 0);
+        assert_eq!(dock.deliver(offer.id), Err(ContractError::NotCarrying(0)));
+        dock.campaign_mut()
+            .player
+            .cargo
+            .insert(good.clone(), qty + 2);
+        let credits = dock.campaign().player.credits;
+        let stock = dock.campaign().economy.station(StationId(0)).stock[&good].amount;
+        assert_eq!(dock.deliver(offer.id), Ok(offer.reward));
+        let after = dock.campaign();
+        assert_eq!(after.player.credits, credits + offer.reward);
+        assert_eq!(after.player.cargo.get(&good), Some(&2));
+        assert!(
+            (after.economy.station(StationId(0)).stock[&good].amount - stock - f64::from(qty))
+                .abs()
+                < 1e-9
+        );
+        assert!(after.standing(&owner) > standing);
+        assert_eq!(after.contracts().len(), 0);
+    }
+
+    #[test]
+    fn a_late_contract_fails_and_costs_standing() {
+        let db = db();
+        let mut campaign = (0..20)
+            .map(|seed| campaign(&db, seed))
+            .find(|c| c.economy.station(StationId(0)).consumed().next().is_some())
+            .unwrap();
+        let good = short_of_something(&mut campaign);
+        let offer = delivery_of(&campaign, &good);
+        campaign
+            .dock(StationId(0))
+            .unwrap()
+            .take_contract(offer.id)
+            .unwrap();
+        let standing = campaign.standing(&offer.faction);
+        campaign.day = offer.deadline + 0.5;
+        campaign.refresh_contracts();
+        assert_eq!(campaign.contracts().len(), 0);
+        assert!(campaign.standing(&offer.faction) < standing);
+        let news = campaign.take_news();
+        assert!(
+            news.iter().any(|n| n.starts_with("Contract failed")),
+            "{news:?}"
+        );
+        assert!(campaign.take_news().is_empty(), "news is taken once");
+    }
+
+    #[test]
+    fn a_bounty_is_paid_when_its_fleet_is_destroyed() {
+        let db = db();
+        // A campaign with a pirate and a station near enough to post on it.
+        let mut found = None;
+        for seed in 0..60 {
+            let mut c = campaign(&db, seed);
+            let Some(pirate) = c.fleets.iter().find(|f| f.role == FleetRole::Pirate) else {
+                continue;
+            };
+            let (id, at) = (pirate.id, pirate.position);
+            c.economy.rules.contracts.bounty_radius = 1.0e9;
+            c.offers.clear();
+            c.refresh_contracts();
+            if c.offers
+                .iter()
+                .any(|o| matches!(o.task, Task::Bounty { fleet, .. } if fleet == id))
+            {
+                found = Some((c, id, at));
+                break;
+            }
+        }
+        let (mut campaign, pirate, at) = found.expect("some station posts a bounty");
+        let offer = campaign
+            .offers
+            .iter()
+            .find(|o| matches!(o.task, Task::Bounty { fleet, .. } if fleet == pirate))
+            .unwrap()
+            .clone();
+        let position = campaign.system.station_position(offer.issuer, campaign.day);
+        campaign.fleet.position = position;
+        campaign
+            .dock(offer.issuer)
+            .unwrap()
+            .take_contract(offer.id)
+            .unwrap();
+        campaign.docked().unwrap().undock();
+
+        campaign.fleet.position = at;
+        campaign.engage(pirate).unwrap();
+        assert!(matches!(
+            campaign.fight(&db),
+            Some(crate::encounter::FightStart::Round(_))
+        ));
+        let enemies = campaign.round().unwrap().enemy_slots().len();
+        let players = campaign.round().unwrap().player_slots().len();
+        let credits = campaign.player.credits;
+        let after = campaign
+            .finish_round(&RoundResult {
+                player: vec![Fate::Survived(None); players],
+                enemy: vec![Fate::Destroyed; enemies],
+            })
+            .unwrap();
+        assert_eq!(
+            campaign.player.credits,
+            credits + after.salvage + offer.reward
+        );
+        assert_eq!(campaign.contracts().len(), 0);
+        assert!(
+            campaign
+                .take_news()
+                .iter()
+                .any(|n| n.starts_with("Contract done"))
+        );
+    }
+
+    #[test]
+    fn boards_refresh_daily_and_survive_a_save() {
+        let db = db();
+        let mut campaign = campaign(&db, 3);
+        campaign.speed = TimeSpeed::X100;
+        for _ in 0..3000 {
+            campaign.step(glam::DVec2::ZERO);
+        }
+        assert!(campaign.contracts_day > 0);
+        let rules = campaign.economy.rules.contracts;
+        for station in 0..campaign.system.stations.len() {
+            let station = StationId(u16::try_from(station).unwrap());
+            let count = campaign
+                .offers
+                .iter()
+                .filter(|o| o.issuer == station)
+                .count();
+            assert!(count <= rules.offers_per_station as usize);
+        }
+        let restored = Campaign::restore(&db, campaign.snapshot()).unwrap();
+        assert_eq!(restored.offers, campaign.offers);
+        assert_eq!(restored.next_contract, campaign.next_contract);
+    }
+}

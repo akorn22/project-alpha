@@ -534,3 +534,31 @@ Added after playing step 5.
   raise standing with that faction's enemies, which replaces the `kill_reward`
   stand-in and gives a player everyone hates a way back (fighting one side
   earns favour with its enemies) without a special case for pirates.
+
+### As built (C9: contracts)
+
+* `alpha_campaign::contracts`. Contracts are generated from the system's
+  state and refreshed once a game day (and when an older save without any is
+  loaded): offers and taken contracts past their deadline go, then every open
+  station fills its board up to `offers_per_station`.
+* **Deliveries:** a station whose stock ratio of a good it consumes is below
+  `short_ratio` asks for the missing amount (clamped to `delivery_qty`), once
+  per good, and only if another open station has that much. The reward is the
+  goods' base value times `1 + delivery_premium + premium_per_1000 × distance /
+  1000` to the nearest such station. Handing the goods over at the issuer puts
+  them into its stock, so deliveries feed starving stations.
+* **Bounties:** a station posts one on a fleet within `bounty_radius` whose
+  faction is hostile to the player and not its own (one bounty per fleet in the
+  system; the same stand-in for relations between factions as the kill
+  reward). It pays `bounty_share` of the fleet's hull value, the moment an
+  encounter ends with that fleet destroyed.
+* Completing pays the reward and `standing_reward` with the issuer's faction;
+  running out costs `fail_penalty`. The player holds at most `max_active`.
+* The numbers are a `contracts` block on the economy definition, like
+  `standing`, rather than a separate definition.
+* The station screen has a **Jobs** tab at every station (Tab cycles Goods,
+  Shipyard, Repair, Jobs at a yard; Goods, Jobs elsewhere): the board's offers
+  and the contracts held; B takes an offer or hands over a delivery here.
+  Completed and failed contracts show as a notice on the map.
+* Not built: escort contracts, a map marker for a bounty's target, contracts
+  between stations of different factions moving standing with both.

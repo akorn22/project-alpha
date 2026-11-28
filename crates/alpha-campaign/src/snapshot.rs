@@ -45,6 +45,12 @@ pub struct Snapshot {
     pub ships: Vec<ShipSpawn>,
     pub fleets: Vec<NpcFleet>,
     pub rebuilds: Vec<Rebuild>,
+    #[serde(default)]
+    pub offers: Vec<crate::contracts::Contract>,
+    #[serde(default)]
+    pub next_contract: u32,
+    #[serde(default)]
+    pub contracts_day: u64,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -94,6 +100,9 @@ impl Campaign {
             ships: self.ships.clone(),
             fleets: self.fleets.clone(),
             rebuilds: self.rebuilds.clone(),
+            offers: self.offers.clone(),
+            next_contract: self.next_contract,
+            contracts_day: self.contracts_day,
         }
     }
 
@@ -173,11 +182,19 @@ impl Campaign {
             rebuilds: snapshot.rebuilds,
             encounter: None,
             rules: crate::campaign::encounter_rules(db),
+            offers: snapshot.offers,
+            next_contract: snapshot.next_contract,
+            contracts_day: snapshot.contracts_day,
+            news: Vec::new(),
             docked: snapshot.docked,
             resume: snapshot.resume,
         };
         // Older saves have no standing yet; they start from the relations.
         campaign.seed_standing(db);
+        // Nor any contracts: fill the boards.
+        if campaign.next_contract == 0 {
+            campaign.refresh_contracts();
+        }
         campaign.refresh_capacity(db)?;
         Ok(campaign)
     }

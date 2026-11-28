@@ -2,6 +2,7 @@
 //! shipyard a list to buy modules and hulls from and one to repair the fleet,
 //! while docked.
 
+use alpha_campaign::contracts::{Contract, Task};
 use alpha_campaign::{Item, ItemRefusal};
 use bevy::prelude::*;
 
@@ -23,6 +24,67 @@ enum Tab {
     Goods,
     Yard,
     Repair,
+    Jobs,
+}
+
+impl Tab {
+    fn label(self) -> &'static str {
+        match self {
+            Tab::Goods => "Goods",
+            Tab::Yard => "Shipyard",
+            Tab::Repair => "Repair",
+            Tab::Jobs => "Jobs",
+        }
+    }
+}
+
+/// The tabs a station shows: the yard and repairs only at a shipyard.
+fn tabs(has_yard: bool) -> &'static [Tab] {
+    if has_yard {
+        &[Tab::Goods, Tab::Yard, Tab::Repair, Tab::Jobs]
+    } else {
+        &[Tab::Goods, Tab::Jobs]
+    }
+}
+
+/// One line of the jobs tab: an offer on this station's board, or a contract
+/// the player holds.
+enum Job {
+    Offer(Contract),
+    Held(Contract),
+}
+
+fn jobs(dock: &alpha_campaign::Dock<'_>) -> Vec<Job> {
+    dock.offers()
+        .into_iter()
+        .map(Job::Offer)
+        .chain(dock.campaign().contracts().iter().cloned().map(Job::Held))
+        .collect()
+}
+
+/// A contract as the player reads it, with content names.
+fn contract_line(
+    content: &GameContent,
+    campaign: &alpha_campaign::Campaign,
+    contract: &Contract,
+) -> String {
+    let station = &campaign.system.station(contract.issuer).name;
+    let task = match &contract.task {
+        Task::Delivery { good, qty } => {
+            let name = content
+                .db()
+                .good(good)
+                .map_or_else(|| good.to_string(), |def| def.name.clone());
+            format!("Deliver {qty} {name} to {station}")
+        }
+        Task::Bounty { name, .. } => format!("Destroy {name} (for {station})"),
+    };
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let by = contract.deadline.max(0.0).floor() as u64;
+    format!(
+        "{task:<44} by day {by:<4} {:>8} cr  +{:.0} standing",
+        contract.reward, contract.standing
+    )
 }
 
 #[derive(Resource, Default)]
@@ -153,22 +215,21 @@ fn screen_input(
         next.set(AppState::Hangar);
         return;
     }
-    if keys.just_pressed(KeyCode::Tab) && has_yard {
-        screen.tab = match screen.tab {
-            Tab::Goods => Tab::Yard,
-            Tab::Yard => Tab::Repair,
-            Tab::Repair => Tab::Goods,
-        };
+    let shown = tabs(has_yard);
+    if !shown.contains(&screen.tab) {
+        screen.tab = Tab::Goods;
+    }
+    if keys.just_pressed(KeyCode::Tab) {
+        let at = shown.iter().position(|tab| *tab == screen.tab).unwrap_or(0);
+        screen.tab = shown[(at + 1) % shown.len()];
         screen.selected = 0;
         screen.message.clear();
-    }
-    if screen.tab != Tab::Goods && !has_yard {
-        screen.tab = Tab::Goods;
     }
     let len = match screen.tab {
         Tab::Goods => dock.rows().len(),
         Tab::Yard => dock.items().len(),
         Tab::Repair => dock.campaign().ships.len(),
+        Tab::Jobs => jobs(&dock).len(),
     };
     if len == 0 {
         return;
@@ -190,6 +251,20 @@ fn screen_input(
                 screen.message = match dock.buy_item(&item) {
                     Ok(cost) => format!("Bought {name} for {cost}"),
                     Err(error) => error.to_string(),
+                };
+            }
+        }
+        Tab::Jobs => {
+            if keys.just_pressed(KeyCode::KeyB) {
+                screen.message = match jobs(&dock).swap_remove(screen.selected) {
+                    Job::Offer(contract) => match dock.take_contract(contract.id) {
+                        Ok(()) => "Contract taken.".to_owned(),
+                        Err(error) => error.to_string(),
+                    },
+                    Job::Held(contract) => match dock.deliver(contract.id) {
+                        Ok(reward) => format!("Delivered. Paid {reward} credits."),
+                        Err(error) => error.to_string(),
+                    },
                 };
             }
         }
@@ -306,6 +381,25 @@ fn list_lines(
                 }
             })
             .collect(),
+        Tab::Jobs => jobs(dock)
+            .iter()
+            .map(|job| match job {
+                Job::Offer(contract) => (
+                    format!(
+                        "offer  {}",
+                        contract_line(content, dock.campaign(), contract)
+                    ),
+                    true,
+                ),
+                Job::Held(contract) => (
+                    format!(
+                        "taken  {}",
+                        contract_line(content, dock.campaign(), contract)
+                    ),
+                    contract.issuer == dock.station(),
+                ),
+            })
+            .collect(),
         Tab::Repair => dock
             .campaign()
             .ships
@@ -373,15 +467,17 @@ fn update_screen(
         );
     }
     if let Ok(mut text) = texts.p1().single_mut() {
-        let tabs = if has_yard {
-            match screen.tab {
-                Tab::Goods => "[Goods] Shipyard Repair",
-                Tab::Yard => "Goods [Shipyard] Repair",
-                Tab::Repair => "Goods Shipyard [Repair]",
-            }
-        } else {
-            "[Goods]"
-        };
+        let tabs = tabs(has_yard)
+            .iter()
+            .map(|tab| {
+                if *tab == screen.tab {
+                    format!("[{}]", tab.label())
+                } else {
+                    tab.label().to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
         text.0 = format!(
             "Credits {}   Hold {:.0}/{:.0}   {tabs}",
             campaign.player.credits,
@@ -395,10 +491,12 @@ fn update_screen(
     if let Ok(mut text) = texts.p3().single_mut() {
         text.0 = match screen.tab {
             Tab::Goods => format!(
-                "Up/Down good | Left/Right quantity ({}) | B buy | S sell | M buy max | A sell all{} | E or Esc undock",
+                "Up/Down good | Left/Right quantity ({}) | B buy | S sell | M buy max | A sell all | Tab next{} | E or Esc undock",
                 STEPS[screen.step],
-                if has_yard { " | Tab shipyard | R refit" } else { "" }
+                if has_yard { " | R refit" } else { "" }
             ),
+            Tab::Jobs => "Up/Down contract | B take an offer or hand over a delivery | Tab next | E or Esc undock"
+                .to_owned(),
             Tab::Yard => {
                 "Up/Down item | B buy (modules go to the hold's spares, hulls join the fleet) | Tab goods | R refit | E or Esc undock"
                     .to_owned()

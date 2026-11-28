@@ -5,6 +5,7 @@
 //! are `f64` in compressed system units, with the star at the origin.
 
 pub mod campaign;
+pub mod contracts;
 pub mod dock;
 pub mod economy;
 pub mod encounter;

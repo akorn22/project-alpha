@@ -1253,6 +1253,61 @@ pub struct EconomyDef {
     /// (DECISIONS 0036). Placeholders.
     #[serde(default)]
     pub standing: StandingDef,
+    /// How stations post contracts (deliveries and bounties). Placeholders.
+    #[serde(default)]
+    pub contracts: ContractsDef,
+}
+
+/// Contracts stations post for the player (DECISIONS 0036 stage 2, C9).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ContractsDef {
+    /// Most offers one station shows at a time.
+    pub offers_per_station: u32,
+    /// Most contracts the player can hold at once.
+    pub max_active: u32,
+    /// A station asks for a good it consumes once its stock ratio falls below
+    /// this.
+    pub short_ratio: f32,
+    /// Smallest and largest delivery asked for, in units.
+    pub delivery_qty: [u32; 2],
+    /// Game days to complete a delivery.
+    pub delivery_days: f32,
+    /// A delivery pays the goods' base value times
+    /// `1 + delivery_premium + premium_per_1000 * distance / 1000`, where the
+    /// distance is to the nearest other station that has the goods.
+    pub delivery_premium: f32,
+    pub premium_per_1000: f32,
+    /// A station posts a bounty on a fleet hostile to the player within this
+    /// distance.
+    pub bounty_radius: f32,
+    /// Game days to complete a bounty.
+    pub bounty_days: f32,
+    /// A bounty pays this share of the fleet's hull ingredient value.
+    pub bounty_share: f32,
+    /// Standing gained with the issuer's faction for a completed contract.
+    pub standing_reward: f32,
+    /// Standing lost with it for a contract that runs out.
+    pub fail_penalty: f32,
+}
+
+impl Default for ContractsDef {
+    fn default() -> Self {
+        Self {
+            offers_per_station: 3,
+            max_active: 5,
+            short_ratio: 0.5,
+            delivery_qty: [10, 80],
+            delivery_days: 10.0,
+            delivery_premium: 0.3,
+            premium_per_1000: 0.25,
+            bounty_radius: 800.0,
+            bounty_days: 20.0,
+            bounty_share: 0.15,
+            standing_reward: 3.0,
+            fail_penalty: 5.0,
+        }
+    }
 }
 
 /// Per-faction standing of the player: where it starts, what moves it, and the
