@@ -1,8 +1,8 @@
-//! Fights that start on the campaign map: handing a contact to the combat
-//! arena, keeping track of who is still alive, and writing the result back.
+//! Rounds of a campaign encounter in the combat arena: keeping track of who is
+//! still alive and what damage they carry, and writing the result back.
 
-use alpha_campaign::{BattleResult, FleetId};
-use alpha_content::defs::{ScenarioDef, ShipCondition};
+use alpha_campaign::{Aftermath, Fate, RoundResult};
+use alpha_content::defs::ScenarioDef;
 use bevy::prelude::*;
 use std::fmt::Write as _;
 
@@ -12,23 +12,17 @@ use crate::ship::arena::SpawnSlot;
 use crate::ship::{Health, ShipSystems, Team, condition_of};
 use crate::state::AppState;
 
-/// The fight in progress: set when a hostile fleet catches the player, taken
-/// away again once the result has been applied.
+/// The round in progress: set when the player starts one from the pre-battle
+/// screen, taken away again once its result has been applied.
 #[derive(Resource, Debug, Clone)]
 pub(crate) struct CampaignBattle {
-    pub fleet: FleetId,
     pub scenario: ScenarioDef,
 }
 
-/// Which ships of each side are still alive and what damage they carry,
-/// refreshed at the end of every frame so it is exact when combat ends.
+/// How every ship of each side stands, by arena slot, refreshed at the end of
+/// every frame so it is exact when combat ends.
 #[derive(Resource, Debug, Clone, Default)]
-struct BattleTally {
-    player_alive: Vec<bool>,
-    enemy_alive: Vec<bool>,
-    player_condition: Vec<Option<ShipCondition>>,
-    enemy_condition: Vec<Option<ShipCondition>>,
-}
+struct BattleTally(RoundResult);
 
 /// A one-line message about what just happened, shown for a few seconds.
 #[derive(Resource, Debug, Clone, Default)]
@@ -43,12 +37,6 @@ pub(super) struct BattlePlugin;
 impl Plugin for BattlePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CampaignNotice>()
-            .add_systems(
-                Update,
-                start_battle
-                    .run_if(in_state(AppState::Campaign))
-                    .run_if(resource_exists::<ActiveCampaign>),
-            )
             .add_systems(
                 OnEnter(AppState::Combat),
                 begin_tally.run_if(resource_exists::<CampaignBattle>),
@@ -70,52 +58,28 @@ impl Plugin for BattlePlugin {
     }
 }
 
-/// A hostile fleet has caught the player: build the arena and go to combat.
-fn start_battle(
-    mut commands: Commands,
-    mut campaign: ResMut<ActiveCampaign>,
-    mut next: ResMut<NextState<AppState>>,
-) {
-    let Some(fleet) = campaign.0.take_contact() else {
-        return;
-    };
-    let Some(scenario) = campaign.0.battle_scenario(fleet) else {
-        return;
-    };
-    info!(fleet = fleet.0, scenario = %scenario.id, "contact");
-    commands.insert_resource(CampaignBattle { fleet, scenario });
-    next.set(AppState::Combat);
-}
-
 fn begin_tally(mut commands: Commands, battle: Res<CampaignBattle>) {
     let scenario = &battle.scenario;
-    let players = 1 + scenario.allies.len();
-    let enemies = scenario.hostiles.len();
-    commands.insert_resource(BattleTally {
-        player_alive: vec![true; players],
-        enemy_alive: vec![true; enemies],
-        player_condition: vec![None; players],
-        enemy_condition: vec![None; enemies],
-    });
+    commands.insert_resource(BattleTally(RoundResult {
+        player: vec![Fate::Destroyed; 1 + scenario.allies.len()],
+        enemy: vec![Fate::Destroyed; scenario.hostiles.len()],
+    }));
 }
 
 fn update_tally(mut tally: ResMut<BattleTally>, ships: Query<(&SpawnSlot, &Health, &ShipSystems)>) {
-    let tally = &mut *tally;
-    tally.player_alive.fill(false);
-    tally.enemy_alive.fill(false);
+    let tally = &mut tally.0;
+    tally.player.fill(Fate::Destroyed);
+    tally.enemy.fill(Fate::Destroyed);
     for (slot, health, systems) in &ships {
         if health.is_destroyed() {
             continue;
         }
-        let (alive, condition) = match slot.team {
-            Team::Player => (&mut tally.player_alive, &mut tally.player_condition),
-            Team::Hostile => (&mut tally.enemy_alive, &mut tally.enemy_condition),
+        let side = match slot.team {
+            Team::Player => &mut tally.player,
+            Team::Hostile => &mut tally.enemy,
         };
-        if let (Some(alive), Some(condition)) =
-            (alive.get_mut(slot.index), condition.get_mut(slot.index))
-        {
-            *alive = true;
-            *condition = condition_of(health, systems);
+        if let Some(fate) = side.get_mut(slot.index) {
+            *fate = Fate::Survived(condition_of(health, systems));
         }
     }
 }
@@ -126,7 +90,6 @@ fn update_tally(mut tally: ResMut<BattleTally>, ships: Query<(&SpawnSlot, &Healt
 fn resolve(
     mut commands: Commands,
     state: Res<State<AppState>>,
-    battle: Res<CampaignBattle>,
     tally: Option<Res<BattleTally>>,
     campaign: Option<ResMut<ActiveCampaign>>,
     content: Res<GameContent>,
@@ -140,23 +103,22 @@ fn resolve(
         next.set(AppState::MainMenu);
         return;
     };
-    let mut result = BattleResult {
-        player_alive: tally.player_alive.clone(),
-        enemy_alive: tally.enemy_alive.clone(),
-        player_condition: tally.player_condition.clone(),
-        enemy_condition: tally.enemy_condition.clone(),
-    };
+    let mut result = tally.0.clone();
     // The outcome check is exact about the two ends of a fight, whatever the
     // last frame's tally saw.
     match state.get() {
         AppState::Dead => {
-            if let Some(flagship) = result.player_alive.first_mut() {
-                *flagship = false;
+            if let Some(flagship) = result.player.first_mut() {
+                *flagship = Fate::Destroyed;
             }
         }
-        _ => result.enemy_alive.fill(false),
+        _ => result.enemy.fill(Fate::Destroyed),
     }
-    let after = campaign.0.resolve_battle(battle.fleet, &result);
+    let Some(after) = campaign.0.finish_round(&result) else {
+        // Both sides have ships left: back to the pre-battle screen.
+        next.set(AppState::Campaign);
+        return;
+    };
     if after.fleet_lost {
         info!("the whole fleet was lost; the campaign is over");
         commands.remove_resource::<ActiveCampaign>();
@@ -166,6 +128,13 @@ fn resolve(
     if let Err(error) = campaign.0.refresh_capacity(content.db()) {
         warn!(%error, "could not recompute the hold after the fight");
     }
+    notice.text = aftermath_text(&after);
+    notice.until = time.elapsed_secs() + 12.0;
+    next.set(AppState::Campaign);
+}
+
+/// One line about how an encounter ended.
+pub(super) fn aftermath_text(after: &Aftermath) -> String {
     let mut text = if after.enemy_destroyed {
         format!("Enemy fleet destroyed. Salvage {} credits.", after.salvage)
     } else if after.enemy_ships_destroyed > 0 {
@@ -179,7 +148,5 @@ fn resolve(
     if after.ships_lost > 0 {
         let _ = write!(text, " Lost {} ship(s).", after.ships_lost);
     }
-    notice.text = text;
-    notice.until = time.elapsed_secs() + 12.0;
-    next.set(AppState::Campaign);
+    text
 }

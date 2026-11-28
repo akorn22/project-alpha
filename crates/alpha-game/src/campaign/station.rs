@@ -313,19 +313,10 @@ fn list_lines(
             .enumerate()
             .map(|(index, ship)| {
                 let name = ship_name(content, ship);
-                let Some(condition) = &ship.condition else {
+                if ship.condition.is_none() {
                     return (format!("{name:<28} undamaged"), false);
-                };
-                let down = condition
-                    .modules
-                    .iter()
-                    .filter(|module| module.offline)
-                    .count();
-                let damage = format!(
-                    "hull {:>3.0}% damaged, {} module(s) damaged, {down} down",
-                    condition.hull_damage() * 100.0,
-                    condition.modules.len()
-                );
+                }
+                let damage = super::prebattle::damage_summary(ship.condition.as_ref());
                 match dock.repair_quote(index) {
                     Ok(Some(quote)) => (
                         format!("{name:<28} {damage}  repair {:>8.0}", quote.price),

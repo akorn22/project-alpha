@@ -40,6 +40,8 @@ struct Header {
 
 #[derive(Debug, thiserror::Error)]
 pub enum SaveError {
+    #[error("you cannot save during a fight")]
+    InEncounter,
     #[error("could not write the save: {0}")]
     Encode(#[from] ron::Error),
     #[error("{0}")]
@@ -67,8 +69,12 @@ pub enum LoadError {
 /// The text of a save of `campaign`.
 ///
 /// # Errors
-/// When the campaign cannot be written (not expected for real campaigns).
+/// During an encounter, which a save does not hold, or when the campaign cannot
+/// be written (not expected for real campaigns).
 pub fn to_text(db: &ContentDb, campaign: &Campaign) -> Result<String, SaveError> {
+    if campaign.encounter().is_some() {
+        return Err(SaveError::InEncounter);
+    }
     let file = SaveFile {
         version: VERSION,
         fingerprint: db.fingerprint(),
@@ -187,6 +193,19 @@ mod tests {
         let text = to_text(&db, &campaign).unwrap();
         assert!(text.starts_with("(\n    version: 1,"));
         assert_eq!(from_text(&db, &text).unwrap(), campaign);
+    }
+
+    #[test]
+    fn a_campaign_in_a_fight_is_not_saved() {
+        let db = db();
+        let mut campaign = played(&db);
+        let target = campaign.fleets[0].id;
+        campaign.fleet.position = campaign.fleets[0].position;
+        campaign.engage(target).unwrap();
+        assert!(matches!(
+            to_text(&db, &campaign),
+            Err(SaveError::InEncounter)
+        ));
     }
 
     #[test]

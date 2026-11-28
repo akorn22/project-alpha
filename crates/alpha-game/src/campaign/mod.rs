@@ -6,6 +6,7 @@
 mod battle;
 mod hud;
 mod map;
+mod prebattle;
 mod station;
 
 use alpha_campaign::{Campaign, TimeSpeed, generate};
@@ -59,6 +60,7 @@ impl Plugin for CampaignPlugin {
                 map::MapPlugin,
                 hud::CampaignHudPlugin,
                 battle::BattlePlugin,
+                prebattle::PreBattlePlugin,
                 station::StationPlugin,
             ))
             .add_systems(OnEnter(AppState::Campaign), start)
@@ -190,6 +192,11 @@ fn input(
         return;
     };
     let campaign = &mut campaign.0;
+    // During an encounter the pre-battle screen owns the keys.
+    if campaign.encounter().is_some() {
+        steering.0 = DVec2::ZERO;
+        return;
+    }
     // E docks and undocks. It is handled here and only here, so one key press
     // cannot do both. While docked the station screen owns the other keys.
     if campaign.is_docked() {
@@ -210,6 +217,12 @@ fn input(
         && let Err(error) = campaign.dock(station)
     {
         info!(%error, "cannot dock");
+    }
+    if keys.just_pressed(KeyCode::KeyG)
+        && let Some(fleet) = campaign.engage_target()
+        && let Err(error) = campaign.engage(fleet)
+    {
+        info!(%error, "cannot engage");
     }
 
     if keys.just_pressed(KeyCode::Space) {

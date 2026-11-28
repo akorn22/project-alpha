@@ -30,7 +30,7 @@ impl Plugin for CampaignHudPlugin {
     }
 }
 
-const HINTS: &str = "WASD fly | RMB move to | E dock | wheel zoom | Tab overview | Space pause | 1/2/3 speed | F6 save | Esc leave";
+const HINTS: &str = "WASD fly | RMB move to | E dock | G engage | wheel zoom | Tab overview | Space pause | 1/2/3 speed | F6 save | Esc leave";
 
 fn spawn(mut commands: Commands) {
     commands
@@ -72,7 +72,7 @@ fn spawn(mut commands: Commands) {
 
 /// What the player should know about the station in docking range, if any.
 fn dock_prompt(campaign: &alpha_campaign::Campaign) -> Option<String> {
-    if campaign.is_docked() {
+    if campaign.is_docked() || campaign.encounter().is_some() {
         return None;
     }
     let id = campaign.station_in_range()?;
@@ -85,6 +85,13 @@ fn dock_prompt(campaign: &alpha_campaign::Campaign) -> Option<String> {
     } else {
         format!("{name} is hostile; you cannot dock.")
     })
+}
+
+/// The fleet the player could engage, if one is in reach.
+fn engage_prompt(campaign: &alpha_campaign::Campaign) -> Option<String> {
+    let id = campaign.engage_target()?;
+    let fleet = campaign.fleets.iter().find(|fleet| fleet.id == id)?;
+    Some(format!("G: engage {}", fleet.name))
 }
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // the clock is never negative
@@ -128,7 +135,7 @@ fn update(
         let beyond = campaign.distance_from_star() > campaign.system.edge_radius;
         let line = if time.elapsed_secs() < notice.until {
             notice.text.clone()
-        } else if let Some(prompt) = dock_prompt(campaign) {
+        } else if let Some(prompt) = dock_prompt(campaign).or_else(|| engage_prompt(campaign)) {
             prompt
         } else if beyond {
             "Beyond the system edge. There is nothing out here.".to_owned()

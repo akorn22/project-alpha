@@ -171,7 +171,7 @@ impl Campaign {
             ships: snapshot.ships,
             fleets: snapshot.fleets,
             rebuilds: snapshot.rebuilds,
-            pending_contact: None,
+            encounter: None,
             docked: snapshot.docked,
             resume: snapshot.resume,
         };
@@ -228,7 +228,6 @@ mod tests {
             &BattleResult {
                 player_alive: vec![true; campaign.ships.len()],
                 enemy_alive: vec![false; ships],
-                ..BattleResult::default()
             },
         );
         for _ in 0..500 {

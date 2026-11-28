@@ -8,7 +8,7 @@
 use crate::dock::{DOCK_RADIUS, Dock, DockError, Player};
 use crate::economy::{Economy, EconomyError};
 use crate::encounter::Rebuild;
-use crate::fleets::{self, FleetId, NpcFleet};
+use crate::fleets::{self, NpcFleet};
 use crate::system::{StationId, System};
 use alpha_content::prelude::{ContentDb, ShipSpawn};
 use glam::DVec2;
@@ -111,9 +111,8 @@ pub struct Campaign {
     pub fleets: Vec<NpcFleet>,
     /// Fleets that were destroyed and are being built again.
     pub rebuilds: Vec<Rebuild>,
-    /// A hostile fleet has caught the player; the game takes it with
-    /// [`Campaign::take_contact`] and starts the fight.
-    pub(crate) pending_contact: Option<FleetId>,
+    /// The fight under way, if any; the clock stands still meanwhile.
+    pub(crate) encounter: Option<crate::encounter::EncounterState>,
     /// Where the fleet is docked, if it is.
     pub(crate) docked: Option<StationId>,
     /// The speed to go back to when undocking.
@@ -158,7 +157,7 @@ impl Campaign {
             ships: start.ships.clone(),
             fleets,
             rebuilds: Vec::new(),
-            pending_contact: None,
+            encounter: None,
             docked: None,
             resume: TimeSpeed::Paused,
         })
@@ -191,10 +190,10 @@ impl Campaign {
 
     /// Advance one fixed step. `steer` is a direct-flight direction (any
     /// length; zero for none): it cancels a move order. Nothing changes while
-    /// paused.
+    /// paused or during an encounter.
     pub fn step(&mut self, steer: DVec2) {
         let dt = self.speed.step_days();
-        if dt == 0.0 {
+        if dt == 0.0 || self.encounter.is_some() {
             return;
         }
         self.day += dt;

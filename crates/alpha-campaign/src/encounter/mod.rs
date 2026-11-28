@@ -3,11 +3,18 @@
 //! decides when a fight starts, what the arena is made of, and how the survivors
 //! change the system afterwards.
 
+mod flow;
+
+pub use flow::{
+    ENGAGE_RADIUS, Encounter, EncounterState, EngageError, Fate, PreBattle, Round, RoundResult,
+    Status,
+};
+
 use crate::campaign::Campaign;
 use crate::economy::{Buyer, Item};
 use crate::fleets::{FleetId, NpcFleet, Plan};
 use alpha_content::prelude::{
-    AiOrder, Difficulty, GoodId, Ingredient, ScenarioDef, ScenarioId, ShipCondition, ShipSpawn,
+    AiOrder, Difficulty, GoodId, Ingredient, ScenarioDef, ScenarioId, ShipSpawn,
 };
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
@@ -40,25 +47,10 @@ pub struct Rebuild {
 
 /// Who was still alive when the fight ended, by index into the player's ships and
 /// the enemy fleet's ships as the fight began.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BattleResult {
     pub player_alive: Vec<bool>,
     pub enemy_alive: Vec<bool>,
-    /// The damage each ship carries out of the fight, by the same index; empty
-    /// leaves every ship's condition as it was.
-    pub player_condition: Vec<Option<ShipCondition>>,
-    pub enemy_condition: Vec<Option<ShipCondition>>,
-}
-
-/// Give each ship the condition it came out of the fight in.
-fn carry_damage(ships: &mut [ShipSpawn], conditions: &[Option<ShipCondition>]) {
-    if conditions.is_empty() {
-        return;
-    }
-    assert_eq!(conditions.len(), ships.len(), "conditions");
-    for (ship, condition) in ships.iter_mut().zip(conditions) {
-        ship.condition.clone_from(condition);
-    }
 }
 
 /// What a fight changed.
@@ -93,12 +85,18 @@ fn placed(mut spawn: ShipSpawn, x: f32, y: f32, heading: f32, ai: Option<AiOrder
     spawn
 }
 
-/// The arena scenario for the player's ships against `enemy`.
+/// The arena scenario for the player's ships against `enemy_ships` of the
+/// fleet called `enemy_name`.
 ///
 /// # Panics
 /// If `player_ships` is empty, or the generated id is not a valid id.
 #[must_use]
-pub fn scenario(id: &str, player_ships: &[ShipSpawn], enemy: &NpcFleet) -> ScenarioDef {
+pub fn scenario(
+    id: &str,
+    player_ships: &[ShipSpawn],
+    enemy_ships: &[ShipSpawn],
+    enemy_name: &str,
+) -> ScenarioDef {
     let mut ships = player_ships
         .iter()
         .cloned()
@@ -115,8 +113,7 @@ pub fn scenario(id: &str, player_ships: &[ShipSpawn], enemy: &NpcFleet) -> Scena
         });
     let player = ships.next().expect("a campaign always has a ship");
     let allies: Vec<ShipSpawn> = ships.collect();
-    let hostiles = enemy
-        .ships
+    let hostiles = enemy_ships
         .iter()
         .cloned()
         .enumerate()
@@ -132,7 +129,7 @@ pub fn scenario(id: &str, player_ships: &[ShipSpawn], enemy: &NpcFleet) -> Scena
         .collect();
     ScenarioDef {
         id: ScenarioId::new(id).expect("a valid encounter id"),
-        name: format!("Encounter with {}", enemy.name),
+        name: format!("Encounter with {enemy_name}"),
         description: String::new(),
         difficulty: Difficulty::Normal,
         player,
@@ -143,24 +140,10 @@ pub fn scenario(id: &str, player_ships: &[ShipSpawn], enemy: &NpcFleet) -> Scena
 }
 
 impl Campaign {
-    /// A fleet that has caught the player, if one has. Taking it clears it.
-    pub fn take_contact(&mut self) -> Option<FleetId> {
-        self.pending_contact.take()
-    }
-
-    /// The arena scenario for the fight with `fleet`.
-    #[must_use]
-    pub fn battle_scenario(&self, fleet: FleetId) -> Option<ScenarioDef> {
-        let enemy = self.fleets.iter().find(|f| f.id == fleet)?;
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let day = self.day.max(0.0) as u64;
-        let id = format!("campaign.encounter.{}.{day}", fleet.0);
-        Some(scenario(&id, &self.ships, enemy))
-    }
-
-    /// Notice a hostile fleet within reach of the player and stop the clock.
+    /// Notice a hostile fleet within reach of the player: it attacks, and the
+    /// encounter opens.
     pub(crate) fn detect_contact(&mut self) {
-        if self.pending_contact.is_some() || self.is_docked() {
+        if self.encounter.is_some() || self.is_docked() {
             return;
         }
         let caught = self.fleets.iter().find(|fleet| {
@@ -169,8 +152,8 @@ impl Campaign {
                 && fleet.position.distance(self.fleet.position) <= CONTACT_RADIUS
         });
         if let Some(fleet) = caught {
-            self.pending_contact = Some(fleet.id);
-            self.speed = crate::campaign::TimeSpeed::Paused;
+            let (id, ships) = (fleet.id, fleet.ships.len());
+            self.open_encounter(id, false, ships);
         }
     }
 
@@ -221,7 +204,6 @@ impl Campaign {
     pub fn resolve_battle(&mut self, fleet: FleetId, result: &BattleResult) -> Aftermath {
         assert_eq!(result.player_alive.len(), self.ships.len(), "player ships");
         let ships_lost = result.player_alive.iter().filter(|alive| !**alive).count();
-        carry_damage(&mut self.ships, &result.player_condition);
         let mut alive = result.player_alive.iter();
         self.ships.retain(|_| *alive.next().unwrap_or(&true));
 
@@ -260,7 +242,6 @@ impl Campaign {
         self.player.credits += salvage;
         self.player.earned += salvage;
 
-        carry_damage(&mut self.fleets[index].ships, &result.enemy_condition);
         let mut alive = result.enemy_alive.iter();
         self.fleets[index]
             .ships
@@ -387,6 +368,16 @@ mod tests {
         panic!("no seed has a pirate");
     }
 
+    /// The fleet that attacked the player, if one has.
+    fn contact(campaign: &Campaign) -> Option<FleetId> {
+        match campaign.encounter()? {
+            EncounterState::PreBattle(encounter) if !encounter.player_attacked() => {
+                Some(encounter.fleet())
+            }
+            _ => None,
+        }
+    }
+
     fn fleet_mut(campaign: &mut Campaign, id: FleetId) -> &mut NpcFleet {
         campaign.fleets.iter_mut().find(|f| f.id == id).unwrap()
     }
@@ -394,8 +385,10 @@ mod tests {
     #[test]
     fn the_scenario_has_both_sides_and_every_ship_builds() {
         let db = db();
-        let (campaign, pirate) = with_pirate(&db);
-        let scenario = campaign.battle_scenario(pirate).unwrap();
+        let (mut campaign, pirate) = with_pirate(&db);
+        campaign.fleet.position = fleet_mut(&mut campaign, pirate).position;
+        campaign.engage(pirate).unwrap();
+        let scenario = campaign.fight().unwrap();
         assert_eq!(1 + scenario.allies.len(), campaign.ships.len());
         let enemy = campaign.fleets.iter().find(|f| f.id == pirate).unwrap();
         assert_eq!(scenario.hostiles.len(), enemy.ships.len());
@@ -417,8 +410,7 @@ mod tests {
         campaign.fleet.position = fleet_mut(&mut campaign, pirate).position + DVec2::new(10.0, 0.0);
         campaign.step(DVec2::ZERO);
         assert_eq!(campaign.speed, TimeSpeed::Paused);
-        assert_eq!(campaign.take_contact(), Some(pirate));
-        assert_eq!(campaign.take_contact(), None, "taking it clears it");
+        assert_eq!(contact(&campaign), Some(pirate));
     }
 
     #[test]
@@ -433,13 +425,13 @@ mod tests {
             fleet.engaged_until = 10.0;
         }
         campaign.step(DVec2::ZERO);
-        assert_eq!(campaign.take_contact(), None, "still catching its breath");
+        assert_eq!(contact(&campaign), None, "still catching its breath");
         // Rested at last. The belt has moved on, so go to where it is now.
         campaign.day = 11.0;
         campaign.step(DVec2::ZERO);
         campaign.fleet.position = fleet_mut(&mut campaign, pirate).position;
         campaign.step(DVec2::ZERO);
-        assert_eq!(campaign.take_contact(), Some(pirate));
+        assert_eq!(contact(&campaign), Some(pirate));
     }
 
     #[test]
@@ -508,45 +500,6 @@ mod tests {
     }
 
     #[test]
-    fn survivors_keep_the_damage_they_came_out_with() {
-        let db = db();
-        let (mut campaign, pirate) = with_pirate(&db);
-        let enemy_ships = fleet_mut(&mut campaign, pirate).ships.len();
-        let hurt = Some(ShipCondition {
-            structure: 0.4,
-            armor: Vec::new(),
-            modules: Vec::new(),
-        });
-        campaign.resolve_battle(
-            pirate,
-            &BattleResult {
-                player_alive: vec![true; campaign.ships.len()],
-                enemy_alive: vec![true; enemy_ships],
-                player_condition: vec![hurt.clone(); campaign.ships.len()],
-                enemy_condition: vec![hurt.clone(); enemy_ships],
-            },
-        );
-        assert!(campaign.ships.iter().all(|ship| ship.condition == hurt));
-        assert!(
-            fleet_mut(&mut campaign, pirate)
-                .ships
-                .iter()
-                .all(|ship| ship.condition == hurt)
-        );
-
-        // No conditions reported: nothing changes.
-        campaign.resolve_battle(
-            pirate,
-            &BattleResult {
-                player_alive: vec![true; campaign.ships.len()],
-                enemy_alive: vec![true; enemy_ships],
-                ..BattleResult::default()
-            },
-        );
-        assert!(campaign.ships.iter().all(|ship| ship.condition == hurt));
-    }
-
-    #[test]
     fn losing_ships_removes_them_and_losing_them_all_ends_the_campaign() {
         let db = db();
         let (mut campaign, pirate) = with_pirate(&db);
@@ -559,7 +512,6 @@ mod tests {
             &BattleResult {
                 player_alive: vec![true, false],
                 enemy_alive: vec![true; enemy_ships],
-                ..BattleResult::default()
             },
         );
         assert_eq!(campaign.ships.len(), 1);
@@ -574,7 +526,6 @@ mod tests {
             &BattleResult {
                 player_alive: vec![false],
                 enemy_alive: vec![true; enemy_ships],
-                ..BattleResult::default()
             },
         );
         assert!(after.fleet_lost && campaign.ships.is_empty());
@@ -595,7 +546,6 @@ mod tests {
             &BattleResult {
                 player_alive: vec![true; campaign.ships.len()],
                 enemy_alive: vec![false; enemy_ships],
-                ..BattleResult::default()
             },
         );
         assert!(after.enemy_destroyed && after.enemy_ships_destroyed == enemy_ships);
@@ -623,7 +573,6 @@ mod tests {
             &BattleResult {
                 player_alive: vec![true; campaign.ships.len()],
                 enemy_alive: vec![false; enemy_ships],
-                ..BattleResult::default()
             },
         );
         assert_eq!(campaign.player.cargo.get(&ore), Some(&5));
@@ -646,7 +595,6 @@ mod tests {
             &BattleResult {
                 player_alive: vec![true; campaign.ships.len()],
                 enemy_alive: vec![false; ships],
-                ..BattleResult::default()
             },
         );
         let fleets = campaign.fleets.len();
@@ -701,7 +649,6 @@ mod tests {
             &BattleResult {
                 player_alive: vec![true; campaign.ships.len()],
                 enemy_alive: vec![false; ships],
-                ..BattleResult::default()
             },
         );
         campaign.day += 100.0;
