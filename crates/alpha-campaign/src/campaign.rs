@@ -360,7 +360,15 @@ impl Campaign {
     /// nothing is selected or it is no longer there.
     #[must_use]
     pub fn target_position(&self) -> Option<(DVec2, f64)> {
-        match self.fleet.target? {
+        self.position_of(self.fleet.target?)
+    }
+
+    /// Where `target` is now and how big it is, or `None` when it is not
+    /// there (a fleet that is gone, a system marker when the fleet is inside
+    /// a system).
+    #[must_use]
+    pub fn position_of(&self, target: Target) -> Option<(DVec2, f64)> {
+        match target {
             Target::Point(point) => Some((point, 0.0)),
             Target::Station(id) => {
                 let station = self.here.system.stations.get(usize::from(id.0))?;

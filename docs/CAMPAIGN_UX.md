@@ -1,6 +1,6 @@
 # Campaign UX pass
 
-Status: **accepted in DECISIONS 0040; U1 and U2 are built (see "As built" at the end).** The UI of the campaign is still the C2 prototype. This is the design for the pass over everything Stage 2 (C8 to C11) added, in nine milestones (U1 to U9), built and handed over one at a time.
+Status: **accepted in DECISIONS 0040; U1 to U3 are built (see "As built" at the end).** The UI of the campaign is still the C2 prototype. This is the design for the pass over everything Stage 2 (C8 to C11) added, in nine milestones (U1 to U9), built and handed over one at a time.
 
 ## Why
 
@@ -122,4 +122,14 @@ An overlay menu on Esc that pauses time; options through the settings screen wit
 * **Labels:** they are placed by priority (star, stations, planets, moons, fleets) and one that would overlap a more important one is hidden, so zooming out leaves a readable map instead of a pile of names.
 * Checked in play (dev bridge, seed 3): the overview with icons and decluttered labels, the free camera and a middle-drag pan.
 * Not done: a pan with the keyboard or the screen edge, zoom towards the cursor, and system-marker icons on the interstellar map (those markers are large already).
+
+### U3 System sidebar
+
+* `campaign/sidebar.rs`: a scrollable list under the HUD panel, opened and closed by the "List (L)" button or L (open by default). In a system it shows the stations grouped by owner (a header with the standing, each name in the colour of the standing: red hostile, blue friendly; `[yard]` and `[abandoned]` tags), the fleets (hostile first; `[trader]`, `[patrol]`, `[pirate]`) and the bodies, each with its distance. On the interstellar map it lists the star systems with the trip in days.
+* A click on a station, fleet or system selects it as the target (auto-flight on), exactly like clicking it on the map. A click on a body puts the free camera on it (`MapView::focus_on`), since bodies are not targets. The row of the selected target is lit, and so is the row under the pointer.
+* The rows are rebuilt only when what the list shows changes (`entries` compared with what is on screen); distances update in place.
+* The wheel scrolls the list (`PointerScroll`, clamped to the content) and does not zoom the map while the pointer is over it. `BlocksMap` marks everything on the HUD that takes the pointer (buttons and the list); the map ignores presses and the wheel over those.
+* `Campaign::position_of(Target)` was split out of `target_position`, for the distances.
+* Checked in play (dev bridge, seed 3): the list in a system, a click on a station row sets the target and flies, a click on a body turns the free camera on, L closes the list.
+* Not done: the hover cards (the widget comes with U4), a search or filter box, and icons in the rows.
 

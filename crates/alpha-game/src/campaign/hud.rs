@@ -24,7 +24,12 @@ struct PurseText;
 #[derive(Component)]
 struct TargetText;
 
-/// A clickable button of the HUD. The map ignores clicks that start on one.
+/// Anything on the HUD that takes the pointer: the map ignores clicks and the
+/// wheel while the pointer is over one.
+#[derive(Component)]
+pub(super) struct BlocksMap;
+
+/// A clickable button of the HUD.
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub(super) enum HudButton {
     /// Switch flying to the target by itself on or off.
@@ -33,6 +38,8 @@ pub(super) enum HudButton {
     JumpOut,
     /// Look away from the fleet (pan with the middle mouse button).
     FreeCamera,
+    /// Open or close the system list.
+    List,
 }
 
 #[derive(Component)]
@@ -83,6 +90,7 @@ fn spawn(mut commands: Commands) {
                             ..default()
                         })
                         .with_children(|row| {
+                            spawn_button(row, HudButton::List);
                             spawn_button(row, HudButton::FreeCamera);
                             spawn_button(row, HudButton::AutoFlight);
                             spawn_button(row, HudButton::JumpOut);
@@ -92,6 +100,7 @@ fn spawn(mut commands: Commands) {
                         WarningText,
                     ));
                 });
+            super::sidebar::spawn(root);
         });
 }
 
@@ -105,6 +114,7 @@ fn spawn_button(row: &mut ChildSpawnerCommands, button: HudButton) {
         BackgroundColor(kit::button_background(false, false)),
         Outline::new(px(1.0), px(0.0), kit::button_outline(false, false)),
         button,
+        BlocksMap,
     ))
     .with_children(|node| {
         node.spawn((label("", kit::size::BODY, VALUE), ButtonLabel(button)));
@@ -117,6 +127,7 @@ fn on_button_click(
     buttons: Query<&HudButton>,
     mut campaign: Option<ResMut<ActiveCampaign>>,
     mut view: ResMut<super::map::MapView>,
+    mut sidebar: ResMut<super::sidebar::Sidebar>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     let Ok(button) = buttons.get(click.event_target()) else {
@@ -135,6 +146,7 @@ fn on_button_click(
             let on = !view.free();
             view.set_free(on);
         }
+        HudButton::List => sidebar.open = !sidebar.open,
         HudButton::JumpOut => {
             if campaign.jump().is_ok() {
                 // Entering the state again rebuilds the map for the new place.
@@ -245,6 +257,7 @@ fn update(
         ),
     >,
     view: Res<super::map::MapView>,
+    sidebar: Res<super::sidebar::Sidebar>,
     mut buttons: Query<(&HudButton, &mut Node, &mut BackgroundColor, &mut Outline)>,
     mut button_labels: Query<(&ButtonLabel, &mut Text)>,
 ) {
@@ -286,6 +299,7 @@ fn update(
             HudButton::AutoFlight => (campaign.fleet.target.is_some(), campaign.fleet.auto_flight),
             HudButton::JumpOut => (campaign.can_jump_out(), false),
             HudButton::FreeCamera => (true, view.free()),
+            HudButton::List => (true, sidebar.open),
         };
         let display = if shown { Display::Flex } else { Display::None };
         if node.display != display {
@@ -301,6 +315,8 @@ fn update(
             HudButton::JumpOut => "Jump out (J)",
             HudButton::FreeCamera if view.free() => "Free camera: on",
             HudButton::FreeCamera => "Free camera: off",
+            HudButton::List if sidebar.open => "List (L): on",
+            HudButton::List => "List (L): off",
         };
         if text.0 != line {
             line.clone_into(&mut text.0);

@@ -10,6 +10,7 @@ mod pick;
 mod prebattle;
 mod reserves;
 mod retreat;
+mod sidebar;
 mod station;
 mod transit;
 
@@ -100,6 +101,7 @@ impl Plugin for CampaignPlugin {
                 prebattle::PreBattlePlugin,
                 reserves::ReservesPlugin,
                 retreat::RetreatPlugin,
+                sidebar::SidebarPlugin,
                 station::StationPlugin,
                 transit::TransitPlugin,
             ))
@@ -244,7 +246,7 @@ fn input(
     window: Query<&Window, With<PrimaryWindow>>,
     camera: Query<(&Camera, &GlobalTransform, &Projection), With<Camera2d>>,
     hovered: Res<HoverMap>,
-    buttons: Query<(), With<hud::HudButton>>,
+    blockers: Query<(), With<hud::BlocksMap>>,
     time: Res<Time<Real>>,
     mut pointer: ResMut<Pointer>,
     campaign: Option<ResMut<ActiveCampaign>>,
@@ -333,15 +335,15 @@ fn input(
         ),
     );
 
+    let over_button = hovered
+        .values()
+        .any(|entities| entities.keys().any(|entity| blockers.contains(*entity)));
     if let (Ok(window), Ok((camera, transform, projection))) = (window.single(), camera.single()) {
         let cursor = cursor_world(window, camera, transform).map(Vec2::as_dvec2);
         let world_per_px = f64::from(match projection {
             Projection::Orthographic(ortho) => ortho.scale,
             _ => 1.0,
         });
-        let over_button = hovered
-            .values()
-            .any(|entities| entities.keys().any(|entity| buttons.contains(*entity)));
         let now = time.elapsed_secs();
         if mouse.just_pressed(MouseButton::Left)
             && !over_button
@@ -380,7 +382,7 @@ fn input(
         }
     }
 
-    if scroll.delta.y != 0.0 {
+    if scroll.delta.y != 0.0 && !over_button {
         let lines = match scroll.unit {
             MouseScrollUnit::Line => scroll.delta.y,
             MouseScrollUnit::Pixel => scroll.delta.y / 40.0,

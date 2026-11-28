@@ -113,6 +113,12 @@ impl MapView {
         self.focus = on.then_some(self.center);
     }
 
+    /// Put the free camera on `point`.
+    pub fn focus_on(&mut self, point: Vec2) {
+        self.saved = None;
+        self.focus = Some(point);
+    }
+
     /// Move the free camera by `pixels` on the screen (y down).
     pub fn pan(&mut self, pixels: Vec2) {
         self.saved = None;
