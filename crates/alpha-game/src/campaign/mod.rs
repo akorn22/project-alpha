@@ -6,15 +6,17 @@
 mod battle;
 mod hud;
 mod map;
+mod pick;
 mod prebattle;
 mod reserves;
 mod retreat;
 mod station;
 mod transit;
 
-use alpha_campaign::{Campaign, TimeSpeed};
+use alpha_campaign::{Campaign, Target, TimeSpeed};
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::math::DVec2;
+use bevy::picking::hover::HoverMap;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
@@ -36,6 +38,24 @@ struct StepClock(f64);
 /// The direction the player steers the fleet this frame.
 #[derive(Resource, Default)]
 struct Steering(DVec2);
+
+/// A left button press on the map, remembered until it is released: a short
+/// press selects what it started on (an interactible, or a waypoint in empty
+/// space); holding one that started in empty space steers towards the cursor.
+#[derive(Resource, Default)]
+struct Pointer {
+    press: Option<Press>,
+}
+
+struct Press {
+    /// The interactible the press started on, if any. Such a press never steers.
+    on: Option<Target>,
+    /// Real time when it started, in seconds.
+    since: f32,
+}
+
+/// A press held at least this long in empty space is steering, not a click.
+const HOLD_SECS: f32 = 0.18;
 
 /// The speed to return to when unpausing.
 #[derive(Resource)]
@@ -71,6 +91,7 @@ impl Plugin for CampaignPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<StepClock>()
             .init_resource::<Steering>()
+            .init_resource::<Pointer>()
             .insert_resource(ResumeSpeed(TimeSpeed::X1))
             .add_plugins((
                 map::MapPlugin,
@@ -132,8 +153,17 @@ fn start(
             // A new game begins docked at the shipyard, safe from anyone, with the
             // clock set to run at x1 once the player undocks.
             campaign.speed = TimeSpeed::X1;
-            if let Some(station) = campaign.station_in_range() {
-                let _ = campaign.dock(station);
+            let stations: Vec<_> = campaign
+                .here
+                .system
+                .stations
+                .iter()
+                .map(|station| station.id)
+                .collect();
+            for station in stations {
+                if campaign.dock(station).is_ok() {
+                    break;
+                }
             }
             commands.insert_resource(ActiveCampaign(campaign));
         }
@@ -202,13 +232,21 @@ fn quicksave(
     notice.until = time.elapsed_secs() + 6.0;
 }
 
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+#[allow(
+    clippy::too_many_arguments,
+    clippy::type_complexity,
+    clippy::too_many_lines
+)]
 fn input(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     scroll: Res<AccumulatedMouseScroll>,
     window: Query<&Window, With<PrimaryWindow>>,
-    camera: Query<(&Camera, &GlobalTransform), With<Camera2d>>,
+    camera: Query<(&Camera, &GlobalTransform, &Projection), With<Camera2d>>,
+    hovered: Res<HoverMap>,
+    buttons: Query<(), With<hud::HudButton>>,
+    time: Res<Time<Real>>,
+    mut pointer: ResMut<Pointer>,
     campaign: Option<ResMut<ActiveCampaign>>,
     mut resume: ResMut<ResumeSpeed>,
     mut steering: ResMut<Steering>,
@@ -222,12 +260,14 @@ fn input(
     // During an encounter the pre-battle screen owns the keys.
     if campaign.encounter().is_some() {
         steering.0 = DVec2::ZERO;
+        pointer.press = None;
         return;
     }
     // E docks and undocks. It is handled here and only here, so one key press
     // cannot do both. While docked the station screen owns the other keys.
     if campaign.is_docked() {
         steering.0 = DVec2::ZERO;
+        pointer.press = None;
         if (keys.just_pressed(KeyCode::KeyE) || keys.just_pressed(KeyCode::Escape))
             && let Some(dock) = campaign.docked()
         {
@@ -239,19 +279,7 @@ fn input(
         next.set(AppState::MainMenu);
         return;
     }
-    if keys.just_pressed(KeyCode::KeyE)
-        && let Some(station) = campaign.station_in_range()
-        && let Err(error) = campaign.dock(station)
-    {
-        info!(%error, "cannot dock");
-    }
-    if keys.just_pressed(KeyCode::KeyG)
-        && let Some(fleet) = campaign.engage_target()
-        && let Err(error) = campaign.engage(fleet)
-    {
-        info!(%error, "cannot engage");
-    }
-    if keys.just_pressed(KeyCode::KeyJ) && campaign.jump_target().is_some() {
+    if keys.just_pressed(KeyCode::KeyJ) && campaign.can_jump_out() {
         match campaign.jump() {
             Ok(location) => {
                 info!(?location, "jumped");
@@ -305,11 +333,51 @@ fn input(
         ),
     );
 
-    if mouse.just_pressed(MouseButton::Right)
-        && let (Ok(window), Ok((camera, transform))) = (window.single(), camera.single())
-        && let Some(point) = cursor_world(window, camera, transform)
-    {
-        campaign.order_move(point.as_dvec2());
+    if let (Ok(window), Ok((camera, transform, projection))) = (window.single(), camera.single()) {
+        let cursor = cursor_world(window, camera, transform).map(Vec2::as_dvec2);
+        let world_per_px = f64::from(match projection {
+            Projection::Orthographic(ortho) => ortho.scale,
+            _ => 1.0,
+        });
+        let over_button = hovered
+            .values()
+            .any(|entities| entities.keys().any(|entity| buttons.contains(*entity)));
+        let now = time.elapsed_secs();
+        if mouse.just_pressed(MouseButton::Left)
+            && !over_button
+            && let Some(point) = cursor
+        {
+            pointer.press = Some(Press {
+                on: pick::pick(campaign, point, world_per_px),
+                since: now,
+            });
+        }
+        if let Some(press) = &pointer.press {
+            let held = now - press.since;
+            if mouse.pressed(MouseButton::Left)
+                && press.on.is_none()
+                && held >= HOLD_SECS
+                && let Some(point) = cursor
+            {
+                let to = point - campaign.fleet.position;
+                if to.length() > 1e-6 {
+                    steering.0 = (steering.0 + to.normalize()).clamp_length_max(1.0);
+                }
+            }
+            if mouse.just_released(MouseButton::Left) {
+                if let Some(target) = press.on {
+                    campaign.select(target);
+                } else if held < HOLD_SECS
+                    && let Some(point) = cursor
+                {
+                    campaign.select(Target::Point(point));
+                }
+                pointer.press = None;
+            }
+        }
+        if mouse.just_pressed(MouseButton::Right) && !over_button {
+            campaign.clear_target();
+        }
     }
 
     if scroll.delta.y != 0.0 {

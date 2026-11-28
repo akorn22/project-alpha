@@ -1,6 +1,6 @@
 # Campaign UX pass
 
-Status: **accepted in DECISIONS 0040; nothing built yet.** The UI of the campaign is still the C2 prototype. This is the design for the pass over everything Stage 2 (C8 to C11) added, in nine milestones (U1 to U9), built and handed over one at a time.
+Status: **accepted in DECISIONS 0040; U1 is built (see "As built" at the end).** The UI of the campaign is still the C2 prototype. This is the design for the pass over everything Stage 2 (C8 to C11) added, in nine milestones (U1 to U9), built and handed over one at a time.
 
 ## Why
 
@@ -99,3 +99,17 @@ An overlay menu on Esc that pauses time; options through the settings screen wit
 * Real fleet sizes are tiny at today's default zoom; the default scale needs tuning by eye in U1.
 * A fast-orbiting station has to be catchable: fleet speed against orbital speed.
 * Drag and drop through Bevy picking has only been used for hangar panning; the ghost-icon layer is new in U6.
+
+## As built
+
+### U1 Map interaction model
+
+* `alpha-campaign`: `Fleet.order` is now `Fleet.target: Option<Target>` plus `Fleet.auto_flight` (`Target` is `Point`, `Station`, `Fleet`, `System`). `Campaign::select`, `order_move` (a waypoint), `clear_target`, `set_auto_flight`, `target_position`. Any steering turns auto-flight off and keeps the target; reaching a waypoint turns it off and keeps it too; a target on a fleet that is gone is dropped. Both fields are saved with `#[serde(default)]`, so older saves still load (there is no version bump).
+* Auto-flight flies at cruise speed. A station, fleet or system target is flown at flat out (touching it stops the fleet); only a waypoint brakes, on a curve that stops it on the point. (The first version slowed in proportion to the distance for every target and crawled the last stretch.)
+* Radii: `fleet_radius(ships)` (`5 + 2·sqrt(ships)` system units, for the player and every NPC fleet, `NpcFleet::radius`) and `STATION_RADIUS` (6). `DOCK_RADIUS`, `ENGAGE_RADIUS`, `CONTACT_RADIUS`, `station_in_range` and `engage_target` are gone.
+* Touching only interacts when selected or wanted: `touch_target` after each step docks at a selected station (a closed one clears the target and posts news), engages a selected fleet, enters a selected system marker; `detect_contact` lets only a hostile fleet that is intercepting (`Plan::Intercept`) attack on touching. A hostile patrol that drifts past no longer starts a fight.
+* Jumping: `jump()` is only for leaving a system beyond its shell (`can_jump_out`); `JumpTarget` and J-to-enter are gone. Entering a system is touching its marker (`system_marker`), which has the marker's own radius (300 units).
+* `alpha-game`: `campaign/pick.rs` (`pick`, a world-space hit test with a 14-pixel tolerance, fleets before stations, tested). Left button: a press that starts on an interactible selects it on release and never steers; a short press in empty space sets a waypoint; holding one in empty space (0.18 s) steers towards the cursor. Right-click clears the target. E and G are gone; J stays and a "Jump out (J)" button shows beyond the shell. The HUD (`HudButton`) has the target line (name, distance, trip time, flying or manual), the "Auto-flight: on/off" button and no key hints; the map ignores presses that start on a button (`HoverMap`). Map: the player and NPC fleets and the stations are drawn at their real size; a ring marks the target and a guide arrow around the fleet points at it, bright while auto-flight is on and dim once it is off. The default zoom is 1 world unit per pixel (was 4).
+* Checked in play (dev bridge, seed 3): a click in empty space makes a waypoint with the ring, arrow, target line and button; the button toggles it; holding in empty space steers and leaves the target selected.
+* Not done in U1, on purpose: the minimum pixel size of fleets (2 to 2.5 px) and of stations (4 px) stays as a floor until the strategic map of U2; planets and belts are not selectable (they are not targets in the model); selecting a non-hostile fleet attacks it on touching (the hail of U5 replaces that); the hover card and the sidebar are U3 and U4.
+

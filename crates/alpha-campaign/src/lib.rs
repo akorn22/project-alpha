@@ -20,17 +20,19 @@ pub mod state;
 pub mod system;
 mod trade;
 
-pub use campaign::{CRUISE_SPEED, Campaign, Fleet, TimeSpeed};
-pub use dock::{DOCK_RADIUS, Dock, DockError, ItemError, ItemRow, MarketRow, Player, TradeError};
+pub use campaign::{
+    CRUISE_SPEED, Campaign, Fleet, STATION_RADIUS, Target, TimeSpeed, fleet_radius,
+};
+pub use dock::{Dock, DockError, ItemError, ItemRow, MarketRow, Player, TradeError};
 pub use economy::{Buyer, Economy, EconomyError, Item, ItemQuote, ItemRefusal, Refusal};
 pub use encounter::{
-    Aftermath, BattleResult, CONTACT_RADIUS, ENGAGE_RADIUS, Encounter, EncounterState, EngageError,
-    Fate, FightStart, PreBattle, Rebuild, Round, RoundResult, Side, Status,
+    Aftermath, BattleResult, Encounter, EncounterState, EngageError, Fate, FightStart, PreBattle,
+    Rebuild, Round, RoundResult, Side, Status,
 };
 pub use fleets::{FleetId, NpcFleet, Plan, Presence};
 pub use galaxy::{Galaxy, generate_galaxy};
 pub use generate::{GenError, generate};
-pub use jump::{JumpError, JumpTarget};
+pub use jump::JumpError;
 pub use orbit::Orbit;
 pub use snapshot::{RestoreError, Snapshot, StationSnapshot};
 pub use standing::Band;

@@ -13,9 +13,6 @@ use crate::fleets::FleetId;
 use alpha_content::prelude::{ContentDb, FleetRole, ScenarioDef, ShipCondition, ShipSpawn};
 use alpha_sim::rng::Rng;
 
-/// The player can engage a fleet this close, in system units.
-pub const ENGAGE_RADIUS: f64 = 120.0;
-
 /// One side of an encounter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
@@ -386,27 +383,12 @@ impl Campaign {
         }
     }
 
-    /// The nearest NPC fleet the player could engage now.
-    #[must_use]
-    pub fn engage_target(&self) -> Option<FleetId> {
-        if self.is_docked() || self.encounter.is_some() || self.day < self.fleet.stunned_until {
-            return None;
-        }
-        self.here
-            .fleets
-            .iter()
-            .map(|fleet| (fleet.id, fleet.position.distance(self.fleet.position)))
-            .filter(|(_, distance)| *distance <= ENGAGE_RADIUS)
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(id, _)| id)
-    }
-
     /// The player attacks `fleet`. The clock stops and the encounter opens in
     /// its pre-battle phase.
     ///
     /// # Errors
-    /// When docked, already in a fight, or the fleet is not within
-    /// [`ENGAGE_RADIUS`].
+    /// When docked, already in a fight, stunned, or the fleet is not touching
+    /// the player's.
     pub fn engage(&mut self, fleet: FleetId) -> Result<(), EngageError> {
         if self.is_docked() {
             return Err(EngageError::Docked);
@@ -422,7 +404,9 @@ impl Campaign {
             .fleets
             .iter()
             .find(|f| f.id == fleet)
-            .filter(|f| f.position.distance(self.fleet.position) <= ENGAGE_RADIUS)
+            .filter(|f| {
+                f.position.distance(self.fleet.position) <= f.radius() + self.fleet_radius()
+            })
             .ok_or(EngageError::TooFar)?;
         let (enemy, faction) = (target.ships.len(), target.faction.clone());
         self.open_encounter(fleet, true, enemy);
@@ -440,7 +424,7 @@ impl Campaign {
         )));
         self.speed = TimeSpeed::Paused;
         self.fleet.velocity = glam::DVec2::ZERO;
-        self.fleet.order = None;
+        self.clear_target();
     }
 
     /// Leave the pre-battle phase for a round with the deployed ships of both
@@ -767,7 +751,6 @@ pub(crate) mod tests {
         let db = db();
         let (mut campaign, pirate) = beside_pirate(&db);
         campaign.speed = TimeSpeed::X1;
-        assert_eq!(campaign.engage_target(), Some(pirate));
         campaign.engage(pirate).unwrap();
         assert_eq!(campaign.speed, TimeSpeed::Paused);
         assert_eq!(campaign.engage(pirate), Err(EngageError::Busy));
@@ -782,11 +765,54 @@ pub(crate) mod tests {
         assert!((campaign.day - day).abs() < f64::EPSILON);
     }
 
+    /// Nobody attacks the player: every fleet is in its respite.
+    fn quiet_pirate(campaign: &mut Campaign, _pirate: FleetId) {
+        for fleet in &mut campaign.here.fleets {
+            fleet.engaged_until = f64::MAX;
+        }
+    }
+
+    #[test]
+    fn touching_a_fleet_that_is_not_selected_does_nothing() {
+        let db = db();
+        let (mut campaign, pirate) = beside_pirate(&db);
+        quiet_pirate(&mut campaign, pirate);
+        campaign.speed = TimeSpeed::X1;
+        for _ in 0..60 {
+            campaign.step(glam::DVec2::ZERO);
+        }
+        assert!(campaign.encounter().is_none());
+    }
+
+    #[test]
+    fn a_selected_fleet_is_engaged_on_touching_it() {
+        let db = db();
+        let (mut campaign, pirate) = beside_pirate(&db);
+        quiet_pirate(&mut campaign, pirate);
+        campaign.speed = TimeSpeed::X1;
+        campaign.select(crate::Target::Fleet(pirate));
+        campaign.step(glam::DVec2::ZERO);
+        let encounter = campaign.pre_battle().expect("an encounter opened");
+        assert!(encounter.player_attacked());
+        assert_eq!(campaign.fleet.target, None, "the target is spent");
+    }
+
+    #[test]
+    fn a_hostile_fleet_that_is_intercepting_attacks_on_touching() {
+        let db = db();
+        let (mut campaign, pirate) = beside_pirate(&db);
+        campaign.speed = TimeSpeed::X1;
+        campaign.step(glam::DVec2::ZERO);
+        let encounter = campaign.pre_battle().expect("the pirate attacked");
+        assert!(!encounter.player_attacked());
+        assert_eq!(encounter.fleet(), pirate);
+    }
+
     #[test]
     fn a_far_fleet_cannot_be_engaged() {
         let db = db();
         let (mut campaign, pirate) = beside_pirate(&db);
-        campaign.fleet.position.x += ENGAGE_RADIUS * 2.0;
+        campaign.fleet.position.x += 500.0;
         assert_eq!(campaign.engage(pirate), Err(EngageError::TooFar));
         assert!(campaign.encounter().is_none());
     }

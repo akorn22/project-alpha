@@ -295,7 +295,7 @@ Where the code differs from the parts above:
 C2 as built: main menu "Campaign (prototype)" starts a system (seed from
 `ALPHA_CAMPAIGN_SEED`, otherwise the clock). The campaign simulation steps at a
 fixed 60 Hz from real time, independent of Bevy's fixed schedule. Controls: WASD
-or arrows fly (cancels a move order), right-click moves to a point, wheel zooms,
+or arrows fly (cancels a move order), right-click moves to a point, wheel zooms (the controls changed in the UX pass: `docs/CAMPAIGN_UX.md`),
 Tab shows the whole system, Space pauses, 1/2/3 or `[` `]` set the speed
 (x1 = one game hour per second, x10, x100), Esc leaves. Markers keep a minimum
 pixel size at any zoom; orbit lines and moon/station labels fade in as you zoom

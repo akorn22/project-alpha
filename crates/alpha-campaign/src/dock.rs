@@ -11,9 +11,6 @@ use alpha_content::prelude::{FactionId, GoodId, ModuleId, ShipSpawn};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// The fleet can dock at a station this close, in system units.
-pub const DOCK_RADIUS: f64 = 25.0;
-
 /// What the player owns. The only money in the simulation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Player {
@@ -412,7 +409,6 @@ mod tests {
         campaign.fleet.position = far;
         assert_eq!(campaign.dock(StationId(0)).err(), Some(DockError::TooFar));
         campaign.fleet.position = near;
-        assert_eq!(campaign.station_in_range(), Some(StationId(0)));
 
         let dock = campaign.dock(StationId(0)).unwrap();
         assert_eq!(dock.station(), StationId(0));

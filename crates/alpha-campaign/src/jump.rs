@@ -9,18 +9,16 @@ use crate::campaign::{CRUISE_SPEED, Campaign};
 use crate::system::{BodyId, Location, System, SystemId};
 use glam::DVec2;
 
-/// Where a jump from here would take the fleet.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum JumpTarget {
-    /// Out of the current system into interstellar space.
+/// Which way a jump goes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Leg {
     Out,
-    /// Into this system.
     In(SystemId),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum JumpError {
-    #[error("jump out beyond the system's shell, or in near a system")]
+    #[error("jump out beyond the system's shell")]
     NowhereToGo,
     #[error("you are docked")]
     Docked,
@@ -82,25 +80,27 @@ impl Campaign {
         }
     }
 
-    /// Where J would take the fleet now, if anywhere.
+    /// Whether the fleet is beyond its system's shell, where it can jump out.
     #[must_use]
-    pub fn jump_target(&self) -> Option<JumpTarget> {
-        match self.here.location {
-            Location::System(_) => (self.fleet.position.length() > self.here.system.edge_radius)
-                .then_some(JumpTarget::Out),
-            Location::Interstellar => self
-                .here
-                .system
-                .bodies
-                .iter()
-                .map(|body| {
-                    let at = self.here.system.body_position(body.id, self.day);
-                    (body, at.distance(self.fleet.position))
-                })
-                .filter(|(_, distance)| *distance <= f64::from(self.galaxy.entry_radius))
-                .min_by(|a, b| a.1.total_cmp(&b.1))
-                .map(|(body, _)| JumpTarget::In(SystemId(body.id.0))),
+    pub fn can_jump_out(&self) -> bool {
+        matches!(self.here.location, Location::System(_))
+            && self.fleet.position.length() > self.here.system.edge_radius
+    }
+
+    /// The marker of the star system `system` on the interstellar map, when
+    /// the fleet is there: its position and radius.
+    #[must_use]
+    pub fn system_marker(&self, system: SystemId) -> Option<(DVec2, f64)> {
+        if self.here.location != Location::Interstellar
+            || usize::from(system.0) >= self.here.system.bodies.len()
+        {
+            return None;
         }
+        let body = self.here.system.body(BodyId(system.0));
+        Some((
+            self.here.system.body_position(body.id, self.day),
+            body.radius,
+        ))
     }
 
     /// The galactic position of `system` on `day`.
@@ -110,13 +110,23 @@ impl Campaign {
             .then(|| space.body_position(BodyId(system.0), day))
     }
 
-    /// Jump out of the current system or into the one nearby. The fleet stops
-    /// and keeps its speed setting.
+    /// Jump out of the current system; the fleet must be beyond its shell. The
+    /// fleet stops and keeps its speed setting.
     ///
     /// # Errors
-    /// When there is nowhere to jump to, or the fleet is docked, fighting or
+    /// When the fleet is not beyond the shell, or is docked, fighting or
     /// stunned.
     pub fn jump(&mut self) -> Result<Location, JumpError> {
+        self.cross(Leg::Out)
+    }
+
+    /// Enter the star system `system` from the interstellar map, on the side
+    /// the fleet came from.
+    pub(crate) fn enter(&mut self, system: SystemId) -> Result<Location, JumpError> {
+        self.cross(Leg::In(system))
+    }
+
+    fn cross(&mut self, leg: Leg) -> Result<Location, JumpError> {
         if self.is_docked() {
             return Err(JumpError::Docked);
         }
@@ -126,15 +136,17 @@ impl Campaign {
         if self.day < self.fleet.stunned_until {
             return Err(JumpError::Stunned);
         }
-        let target = self.jump_target().ok_or(JumpError::NowhereToGo)?;
+        if leg == Leg::Out && !self.can_jump_out() {
+            return Err(JumpError::NowhereToGo);
+        }
         let entry = f64::from(self.galaxy.entry_radius);
-        let (location, position) = match (target, self.here.location) {
-            (JumpTarget::Out, Location::System(id)) => {
+        let (location, position) = match (leg, self.here.location) {
+            (Leg::Out, Location::System(id)) => {
                 let marker = self.galactic(id, self.day).ok_or(JumpError::NowhereToGo)?;
                 let side = self.fleet.position.normalize_or(DVec2::X);
                 (Location::Interstellar, marker + side * entry * EXIT_OFFSET)
             }
-            (JumpTarget::In(id), _) => {
+            (Leg::In(id), Location::Interstellar) => {
                 let marker = self.galactic(id, self.day).ok_or(JumpError::NowhereToGo)?;
                 let side = (self.fleet.position - marker).normalize_or(DVec2::X);
                 let edge = self
@@ -142,7 +154,7 @@ impl Campaign {
                     .map_or(0.0, |state| state.system.edge_radius);
                 (Location::System(id), side * edge * ENTER_INSET)
             }
-            (JumpTarget::Out, Location::Interstellar) => return Err(JumpError::NowhereToGo),
+            _ => return Err(JumpError::NowhereToGo),
         };
         let index = self
             .away
@@ -152,7 +164,7 @@ impl Campaign {
         std::mem::swap(&mut self.here, &mut self.away[index]);
         self.fleet.position = position;
         self.fleet.velocity = DVec2::ZERO;
-        self.fleet.order = None;
+        self.fleet.target = None;
         // The boards here have not been looked at since the fleet left.
         self.refresh_contracts();
         Ok(location)
@@ -192,11 +204,11 @@ mod tests {
     fn a_fleet_jumps_out_flies_over_and_jumps_into_another_system() {
         let db = db();
         let mut campaign = Campaign::new_galaxy(&db, 11).unwrap();
-        assert_eq!(campaign.jump_target(), None, "inside the shell");
+        assert!(!campaign.can_jump_out(), "inside the shell");
         assert_eq!(campaign.jump(), Err(JumpError::NowhereToGo));
         let edge = campaign.here.system.edge_radius;
         campaign.fleet.position = DVec2::new(edge * 1.05, 0.0);
-        assert_eq!(campaign.jump_target(), Some(JumpTarget::Out));
+        assert!(campaign.can_jump_out());
         assert_eq!(campaign.jump(), Ok(Location::Interstellar));
         assert_eq!(campaign.location(), Location::Interstellar);
         let home = campaign.galactic(SystemId(0), campaign.day).unwrap();
@@ -204,19 +216,15 @@ mod tests {
             campaign.fleet.position.x > home.x,
             "it leaves on the side it left"
         );
-        assert_eq!(
-            campaign.jump_target(),
-            None,
-            "just outside the entry radius"
-        );
+        assert!(!campaign.can_jump_out(), "no jumping out of space");
+        assert_eq!(campaign.jump(), Err(JumpError::NowhereToGo));
 
         // Fly to another system's marker and enter it.
         let target = SystemId(1);
         assert!(campaign.trip_days(target).unwrap() > 0.0);
         let marker = campaign.galactic(target, campaign.day).unwrap();
         campaign.fleet.position = marker + DVec2::new(0.0, 100.0);
-        assert_eq!(campaign.jump_target(), Some(JumpTarget::In(target)));
-        assert_eq!(campaign.jump(), Ok(Location::System(target)));
+        assert_eq!(campaign.enter(target), Ok(Location::System(target)));
         let position = campaign.fleet.position;
         let edge = campaign.here.system.edge_radius;
         assert!(position.length() < edge && position.length() > edge * 0.9);
@@ -229,6 +237,28 @@ mod tests {
         places.sort_unstable();
         places.dedup();
         assert_eq!(places.len(), 1 + campaign.away.len());
+    }
+
+    #[test]
+    fn a_selected_system_marker_is_entered_on_touching_it() {
+        let db = db();
+        let mut campaign = Campaign::new_galaxy(&db, 11).unwrap();
+        campaign.fleet.position = DVec2::new(campaign.here.system.edge_radius * 1.05, 0.0);
+        campaign.jump().unwrap();
+        let target = SystemId(1);
+        campaign.speed = crate::TimeSpeed::X1;
+        let (marker, radius) = campaign.system_marker(target).unwrap();
+        campaign.select(crate::Target::System(target));
+        // Far from it: nothing happens yet.
+        campaign.fleet.position = marker + DVec2::new(radius * 5.0, 0.0);
+        campaign.step(DVec2::ZERO);
+        assert_eq!(campaign.location(), Location::Interstellar);
+        // Touching it, the fleet enters; the target is spent.
+        let (marker, radius) = campaign.system_marker(target).unwrap();
+        campaign.fleet.position = marker + DVec2::new(radius * 0.5, 0.0);
+        campaign.step(DVec2::ZERO);
+        assert_eq!(campaign.location(), Location::System(target));
+        assert_eq!(campaign.fleet.target, None);
     }
 
     #[test]

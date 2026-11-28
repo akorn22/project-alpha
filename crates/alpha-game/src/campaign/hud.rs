@@ -1,6 +1,7 @@
-//! The campaign HUD: system name, date, time speed and the controls.
+//! The campaign HUD: system name, date, time speed, the selected target and
+//! the buttons that act on it.
 
-use alpha_campaign::{BodyKind, JumpTarget, Location};
+use alpha_campaign::{BodyKind, Campaign, Location, Target};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
@@ -19,6 +20,22 @@ struct WarningText;
 #[derive(Component)]
 struct PurseText;
 
+/// The selected target: its name, distance and trip time.
+#[derive(Component)]
+struct TargetText;
+
+/// A clickable button of the HUD. The map ignores clicks that start on one.
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub(super) enum HudButton {
+    /// Switch flying to the target by itself on or off.
+    AutoFlight,
+    /// Jump out of the system; shown beyond its shell.
+    JumpOut,
+}
+
+#[derive(Component)]
+struct ButtonLabel(HudButton);
+
 pub(super) struct CampaignHudPlugin;
 
 impl Plugin for CampaignHudPlugin {
@@ -29,11 +46,10 @@ impl Plugin for CampaignHudPlugin {
                 update
                     .run_if(in_state(AppState::Campaign))
                     .run_if(resource_exists::<ActiveCampaign>),
-            );
+            )
+            .add_observer(on_button_click);
     }
 }
-
-const HINTS: &str = "WASD fly | RMB move to | E dock | G engage | J jump | wheel zoom | Tab overview | Space pause | 1/2/3 speed | F6 save | Esc leave";
 
 fn spawn(mut commands: Commands) {
     commands
@@ -58,66 +74,98 @@ fn spawn(mut commands: Commands) {
                 .with_children(|panel| {
                     panel.spawn((label("", kit::size::BODY + 3.0, VALUE), StatusText));
                     panel.spawn((label("", kit::size::BODY, DIM), PurseText));
+                    panel.spawn((label("", kit::size::BODY, VALUE), TargetText));
+                    panel
+                        .spawn(Node {
+                            column_gap: px(6.0),
+                            ..default()
+                        })
+                        .with_children(|row| {
+                            spawn_button(row, HudButton::AutoFlight);
+                            spawn_button(row, HudButton::JumpOut);
+                        });
                     panel.spawn((
                         label("", kit::size::BODY, crate::render::style::WARNING),
                         WarningText,
                     ));
                 });
-            root.spawn((
-                label(HINTS, kit::size::SMALL, DIM),
-                Node {
-                    align_self: AlignSelf::Center,
-                    ..default()
-                },
-            ));
         });
 }
 
-/// What the player should know about the station in docking range, if any.
-fn dock_prompt(campaign: &alpha_campaign::Campaign) -> Option<String> {
-    if campaign.is_docked() || campaign.encounter().is_some() {
-        return None;
-    }
-    let id = campaign.station_in_range()?;
-    let name = &campaign.here.system.station(id).name;
-    let state = campaign.here.economy.station(id);
-    Some(if state.abandoned {
-        format!("{name} is abandoned.")
-    } else if campaign.here.economy.is_open(id) {
-        format!("E: dock at {name}")
-    } else {
-        format!("{name} is hostile; you cannot dock.")
-    })
+fn spawn_button(row: &mut ChildSpawnerCommands, button: HudButton) {
+    row.spawn((
+        Node {
+            padding: UiRect::axes(px(9.0), px(5.0)),
+            display: Display::None,
+            ..default()
+        },
+        BackgroundColor(kit::button_background(false, false)),
+        Outline::new(px(1.0), px(0.0), kit::button_outline(false, false)),
+        button,
+    ))
+    .with_children(|node| {
+        node.spawn((label("", kit::size::BODY, VALUE), ButtonLabel(button)));
+    });
 }
 
-/// The fleet the player could engage, if one is in reach.
-fn engage_prompt(campaign: &alpha_campaign::Campaign) -> Option<String> {
-    let id = campaign.engage_target()?;
-    let fleet = campaign.here.fleets.iter().find(|fleet| fleet.id == id)?;
-    Some(if campaign.here.economy.is_hostile(&fleet.faction) {
-        format!("G: engage {}", fleet.name)
-    } else {
-        format!(
-            "G: engage {} (they are not hostile: it costs standing)",
-            fleet.name
-        )
-    })
-}
-
-/// Where J would take the fleet.
-fn jump_prompt(campaign: &alpha_campaign::Campaign) -> Option<String> {
-    if campaign.is_docked() || campaign.encounter().is_some() {
-        return None;
-    }
-    Some(match campaign.jump_target()? {
-        JumpTarget::Out => "J: jump to interstellar space".to_owned(),
-        JumpTarget::In(id) => {
-            let name = campaign
-                .place(Location::System(id))
-                .map_or("the system", |state| state.system.name.as_str());
-            format!("J: enter {name}")
+#[allow(clippy::needless_pass_by_value)]
+fn on_button_click(
+    click: On<PointerClick>,
+    buttons: Query<&HudButton>,
+    mut campaign: Option<ResMut<ActiveCampaign>>,
+    mut next: ResMut<NextState<AppState>>,
+) {
+    let Ok(button) = buttons.get(click.event_target()) else {
+        return;
+    };
+    let Some(campaign) = campaign.as_mut() else {
+        return;
+    };
+    let campaign = &mut campaign.0;
+    match button {
+        HudButton::AutoFlight => {
+            let on = !campaign.fleet.auto_flight;
+            campaign.set_auto_flight(on);
         }
-    })
+        HudButton::JumpOut => {
+            if campaign.jump().is_ok() {
+                // Entering the state again rebuilds the map for the new place.
+                next.set(AppState::Campaign);
+            }
+        }
+    }
+}
+
+/// The selected target as one line: what it is, how far, and how long the
+/// flight takes at the current speed.
+fn target_line(campaign: &Campaign) -> String {
+    let Some(target) = campaign.fleet.target else {
+        return String::new();
+    };
+    let name = match target {
+        Target::Point(_) => "Waypoint".to_owned(),
+        Target::Station(id) => campaign.here.system.station(id).name.clone(),
+        Target::Fleet(id) => campaign
+            .here
+            .fleets
+            .iter()
+            .find(|fleet| fleet.id == id)
+            .map_or_else(|| "Lost contact".to_owned(), |fleet| fleet.name.clone()),
+        Target::System(id) => campaign
+            .place(Location::System(id))
+            .map_or_else(|| "A system".to_owned(), |state| state.system.name.clone()),
+    };
+    let Some((position, _)) = campaign.target_position() else {
+        return name;
+    };
+    let distance = position.distance(campaign.fleet.position);
+    let days = distance / campaign.cruise_speed();
+    let state = if campaign.fleet.auto_flight {
+        "flying"
+    } else {
+        "manual"
+    };
+    format!("{name}   {distance:.0} units   {days:.1} d   ({state})")
 }
 
 /// On the interstellar map: how long the trip to the system under `cursor`
@@ -151,9 +199,45 @@ fn update(
     time: Res<Time<Real>>,
     window: Query<&Window, With<PrimaryWindow>>,
     camera: Query<(&Camera, &GlobalTransform, &Projection), With<Camera2d>>,
-    mut status: Query<&mut Text, (With<StatusText>, Without<WarningText>, Without<PurseText>)>,
-    mut purse: Query<&mut Text, (With<PurseText>, Without<WarningText>, Without<StatusText>)>,
-    mut warning: Query<&mut Text, (With<WarningText>, Without<StatusText>, Without<PurseText>)>,
+    mut status: Query<
+        &mut Text,
+        (
+            With<StatusText>,
+            Without<WarningText>,
+            Without<PurseText>,
+            Without<ButtonLabel>,
+        ),
+    >,
+    mut purse: Query<
+        &mut Text,
+        (
+            With<PurseText>,
+            Without<WarningText>,
+            Without<StatusText>,
+            Without<ButtonLabel>,
+        ),
+    >,
+    mut warning: Query<
+        &mut Text,
+        (
+            With<WarningText>,
+            Without<StatusText>,
+            Without<PurseText>,
+            Without<ButtonLabel>,
+        ),
+    >,
+    mut target_text: Query<
+        &mut Text,
+        (
+            With<TargetText>,
+            Without<WarningText>,
+            Without<StatusText>,
+            Without<PurseText>,
+            Without<ButtonLabel>,
+        ),
+    >,
+    mut buttons: Query<(&HudButton, &mut Node, &mut BackgroundColor, &mut Outline)>,
+    mut button_labels: Query<(&ButtonLabel, &mut Text)>,
 ) {
     let campaign = &campaign.0;
     let whole_days = campaign.day.floor();
@@ -182,6 +266,34 @@ fn update(
             text.0 = line;
         }
     }
+    if let Ok(mut text) = target_text.single_mut() {
+        let line = target_line(campaign);
+        if text.0 != line {
+            text.0 = line;
+        }
+    }
+    for (button, mut node, mut background, mut outline) in &mut buttons {
+        let (shown, lit) = match button {
+            HudButton::AutoFlight => (campaign.fleet.target.is_some(), campaign.fleet.auto_flight),
+            HudButton::JumpOut => (campaign.can_jump_out(), false),
+        };
+        let display = if shown { Display::Flex } else { Display::None };
+        if node.display != display {
+            node.display = display;
+        }
+        background.0 = kit::button_background(lit, lit);
+        outline.color = kit::button_outline(lit, lit);
+    }
+    for (button, mut text) in &mut button_labels {
+        let line = match button.0 {
+            HudButton::AutoFlight if campaign.fleet.auto_flight => "Auto-flight: on",
+            HudButton::AutoFlight => "Auto-flight: off",
+            HudButton::JumpOut => "Jump out (J)",
+        };
+        if text.0 != line {
+            line.clone_into(&mut text.0);
+        }
+    }
     if let Ok(mut text) = warning.single_mut() {
         let beyond = campaign.distance_from_star() > campaign.here.system.edge_radius;
         let readout = match (window.single(), camera.single()) {
@@ -197,11 +309,7 @@ fn update(
         };
         let line = if time.elapsed_secs() < notice.until {
             notice.text.clone()
-        } else if let Some(prompt) = dock_prompt(campaign)
-            .or_else(|| jump_prompt(campaign))
-            .or_else(|| engage_prompt(campaign))
-            .or(readout)
-        {
+        } else if let Some(prompt) = readout {
             prompt
         } else if beyond {
             "Beyond the edge of the galaxy. There is nothing out here.".to_owned()

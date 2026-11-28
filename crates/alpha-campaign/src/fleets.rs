@@ -126,6 +126,14 @@ pub struct NpcFleet {
     pub stunned_until: f64,
 }
 
+impl NpcFleet {
+    /// The fleet's radius, in system units.
+    #[must_use]
+    pub fn radius(&self) -> f64 {
+        crate::campaign::fleet_radius(self.ships.len())
+    }
+}
+
 /// Place the NPC fleets a new campaign starts with.
 ///
 /// # Panics

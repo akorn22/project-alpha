@@ -1,0 +1,93 @@
+//! Finding what the cursor is on in the campaign map.
+//!
+//! Everything the player can select is an interactible: a station, a fleet,
+//! and on the interstellar map a star system's marker. A click lands on the
+//! nearest one, with a tolerance in screen pixels so small things stay easy to
+//! hit. The tolerance only helps the click find its target; the fleet still has
+//! to touch the target to interact with it.
+
+use alpha_campaign::{BodyKind, Campaign, Location, STATION_RADIUS, Target};
+use bevy::math::DVec2;
+
+/// How far from an interactible, in screen pixels, a click still selects it.
+pub const PICK_PX: f64 = 14.0;
+
+/// The interactible under `point` (world units), given the zoom in world
+/// units per pixel. The nearest wins, measured against its own reach.
+#[must_use]
+pub fn pick(campaign: &Campaign, point: DVec2, world_per_px: f64) -> Option<Target> {
+    let tolerance = PICK_PX * world_per_px;
+    let mut best: Option<(f64, Target)> = None;
+    let mut consider = |position: DVec2, radius: f64, target: Target| {
+        let reach = radius.max(tolerance);
+        let closeness = position.distance(point) / reach;
+        if closeness <= 1.0 && best.is_none_or(|(score, _)| closeness < score) {
+            best = Some((closeness, target));
+        }
+    };
+    for fleet in &campaign.here.fleets {
+        consider(fleet.position, fleet.radius(), Target::Fleet(fleet.id));
+    }
+    match campaign.here.location {
+        Location::System(_) => {
+            for station in &campaign.here.system.stations {
+                let at = campaign
+                    .here
+                    .system
+                    .station_position(station.id, campaign.day);
+                consider(at, STATION_RADIUS, Target::Station(station.id));
+            }
+        }
+        Location::Interstellar => {
+            for body in &campaign.here.system.bodies {
+                if let BodyKind::StarSystem(id) = body.kind {
+                    let at = campaign.here.system.body_position(body.id, campaign.day);
+                    consider(at, body.radius, Target::System(id));
+                }
+            }
+        }
+    }
+    best.map(|(_, target)| target)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alpha_campaign::StationId;
+    use alpha_content::load_mods;
+    use std::path::Path;
+
+    fn campaign() -> Campaign {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/mods");
+        let db = load_mods(&root).db;
+        Campaign::new_galaxy(&db, 11).unwrap()
+    }
+
+    #[test]
+    fn a_click_near_a_station_picks_it_and_far_from_everything_picks_nothing() {
+        let campaign = campaign();
+        let station = StationId(0);
+        let at = campaign.here.system.station_position(station, campaign.day);
+        // Zoomed far out the tolerance is wide; zoomed in it is tight.
+        assert_eq!(
+            pick(&campaign, at + DVec2::new(20.0, 0.0), 2.0),
+            Some(Target::Station(station))
+        );
+        assert_eq!(pick(&campaign, at + DVec2::new(200.0, 0.0), 1.0), None);
+        let far = DVec2::new(campaign.here.system.edge_radius * 5.0, 0.0);
+        assert_eq!(pick(&campaign, far, 1.0), None);
+    }
+
+    #[test]
+    fn a_fleet_wins_over_the_station_it_sits_beside() {
+        let mut campaign = campaign();
+        let station = StationId(0);
+        let at = campaign.here.system.station_position(station, campaign.day);
+        let fleet = campaign.here.fleets.first_mut().expect("some fleet");
+        let id = fleet.id;
+        fleet.position = at + DVec2::new(4.0, 0.0);
+        // Closer to the fleet than to the station's centre.
+        let click = at + DVec2::new(8.0, 0.0);
+        assert_eq!(pick(&campaign, click, 1.0), Some(Target::Fleet(id)));
+    }
+}

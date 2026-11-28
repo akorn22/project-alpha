@@ -6,8 +6,8 @@
 mod flow;
 
 pub use flow::{
-    ENGAGE_RADIUS, Encounter, EncounterState, EngageError, Fate, FightStart, PreBattle, Round,
-    RoundResult, Side, Status,
+    Encounter, EncounterState, EngageError, Fate, FightStart, PreBattle, Round, RoundResult, Side,
+    Status,
 };
 
 use crate::campaign::Campaign;
@@ -20,8 +20,6 @@ use alpha_content::prelude::{
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
-/// A hostile fleet this close to the player starts a fight, in system units.
-pub const CONTACT_RADIUS: f64 = 40.0;
 /// Days the survivors of a fight leave the player alone.
 const RESPITE_DAYS: f64 = 3.0;
 /// Share of a destroyed ship's ingredient value the player salvages. A
@@ -217,8 +215,9 @@ pub fn scenario(
 }
 
 impl Campaign {
-    /// Notice a hostile fleet within reach of the player: it attacks, and the
-    /// encounter opens.
+    /// A hostile fleet that is after the player (it is intercepting) and
+    /// touches the fleet attacks, and the encounter opens. Fleets that merely
+    /// drift past do nothing.
     pub(crate) fn detect_contact(&mut self) {
         if self.encounter.is_some() || self.is_docked() {
             return;
@@ -226,7 +225,9 @@ impl Campaign {
         let caught = self.here.fleets.iter().find(|fleet| {
             self.here.economy.is_hostile(&fleet.faction)
                 && self.day >= fleet.engaged_until
-                && fleet.position.distance(self.fleet.position) <= CONTACT_RADIUS
+                && matches!(fleet.plan, crate::fleets::Plan::Intercept { .. })
+                && fleet.position.distance(self.fleet.position)
+                    <= fleet.radius() + self.fleet_radius()
         });
         if let Some(fleet) = caught {
             let (id, ships) = (fleet.id, fleet.ships.len());

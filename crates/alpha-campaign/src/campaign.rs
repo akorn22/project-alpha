@@ -5,9 +5,9 @@
 //! The player's fleet is one marker that flies at a compressed scale; combat
 //! happens in the separate arena (DECISIONS 0034).
 
-use crate::dock::{DOCK_RADIUS, Dock, DockError, Player};
+use crate::dock::{Dock, DockError, Player};
 use crate::economy::EconomyError;
-use crate::fleets;
+use crate::fleets::{self, FleetId};
 use crate::galaxy::{Galaxy, generate_galaxy};
 use crate::state::SystemState;
 use crate::system::{Location, StationId, System, SystemId};
@@ -26,8 +26,11 @@ pub const DAYS_PER_SECOND: f64 = 1.0 / 24.0;
 pub const CRUISE_SPEED: f64 = 1600.0;
 /// Time to reach cruise speed from rest, in game days.
 const SPIN_UP_DAYS: f64 = 0.25;
-/// A move order is complete inside this distance.
+/// A waypoint is reached inside this distance.
 const ARRIVE_RADIUS: f64 = 12.0;
+/// Size of a station, in system units. Fleets and stations interact only by
+/// touching: when the distance between them is below the sum of their radii.
+pub const STATION_RADIUS: f64 = 6.0;
 /// How far from a shipyard the fleet starts, in system units.
 const START_OFFSET: f64 = 2.0;
 
@@ -85,6 +88,27 @@ impl TimeSpeed {
     }
 }
 
+/// The radius of a fleet of `ships` ships, in system units.
+#[must_use]
+pub fn fleet_radius(ships: usize) -> f64 {
+    #[allow(clippy::cast_precision_loss)]
+    let count = ships as f64;
+    5.0 + 2.0 * count.sqrt()
+}
+
+/// What the player's fleet has been told to go to.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum Target {
+    /// A point in space; reaching it only ends the auto-flight.
+    Point(DVec2),
+    /// A station of the current system: touching it docks.
+    Station(StationId),
+    /// A fleet of the current place: touching it opens an encounter.
+    Fleet(FleetId),
+    /// A star system on the interstellar map: touching its marker enters it.
+    System(SystemId),
+}
+
 /// The player's fleet as one marker on the system map.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Fleet {
@@ -93,8 +117,13 @@ pub struct Fleet {
     pub velocity: DVec2,
     /// Radians; follows the velocity.
     pub heading: f64,
-    /// Where the fleet is flying to, if it has been ordered somewhere.
-    pub order: Option<DVec2>,
+    /// What the fleet has been told to go to. Steering by hand does not clear
+    /// it; it only switches `auto_flight` off.
+    #[serde(default)]
+    pub target: Option<Target>,
+    /// Whether the fleet flies to its target by itself.
+    #[serde(default)]
+    pub auto_flight: bool,
     /// The fleet cannot move before this day: an enemy got away from it.
     #[serde(default)]
     pub stunned_until: f64,
@@ -238,7 +267,8 @@ impl Campaign {
                 position: anchor + DVec2::new(START_OFFSET, 0.0),
                 velocity: DVec2::ZERO,
                 heading: TAU / 4.0,
-                order: None,
+                target: None,
+                auto_flight: false,
                 stunned_until: 0.0,
             },
             day: 0.0,
@@ -297,13 +327,61 @@ impl Campaign {
         Ok(())
     }
 
-    pub fn order_move(&mut self, target: DVec2) {
-        self.fleet.order = Some(target);
+    /// The radius of the player's fleet.
+    #[must_use]
+    pub fn fleet_radius(&self) -> f64 {
+        fleet_radius(self.ships.len())
+    }
+
+    /// Select `target` and fly to it by itself.
+    pub fn select(&mut self, target: Target) {
+        self.fleet.target = Some(target);
+        self.fleet.auto_flight = true;
+    }
+
+    /// Fly to a point; shorthand for [`Campaign::select`].
+    pub fn order_move(&mut self, point: DVec2) {
+        self.select(Target::Point(point));
+    }
+
+    /// Forget the selected target and stop flying to it.
+    pub fn clear_target(&mut self) {
+        self.fleet.target = None;
+        self.fleet.auto_flight = false;
+    }
+
+    /// Switch auto-flight on or off. It can only be on while there is a
+    /// target.
+    pub fn set_auto_flight(&mut self, on: bool) {
+        self.fleet.auto_flight = on && self.fleet.target.is_some();
+    }
+
+    /// Where the selected target is now and how big it is, or `None` when
+    /// nothing is selected or it is no longer there.
+    #[must_use]
+    pub fn target_position(&self) -> Option<(DVec2, f64)> {
+        match self.fleet.target? {
+            Target::Point(point) => Some((point, 0.0)),
+            Target::Station(id) => {
+                let station = self.here.system.stations.get(usize::from(id.0))?;
+                Some((
+                    self.here.system.station_position(station.id, self.day),
+                    STATION_RADIUS,
+                ))
+            }
+            Target::Fleet(id) => self
+                .here
+                .fleets
+                .iter()
+                .find(|fleet| fleet.id == id)
+                .map(|fleet| (fleet.position, fleet.radius())),
+            Target::System(id) => self.system_marker(id),
+        }
     }
 
     /// Advance one fixed step. `steer` is a direct-flight direction (any
-    /// length; zero for none): it cancels a move order. Nothing changes while
-    /// paused or during an encounter.
+    /// length; zero for none): it switches auto-flight off but keeps the
+    /// selected target. Nothing changes while paused or during an encounter.
     pub fn step(&mut self, steer: DVec2) {
         let dt = self.speed.step_days();
         if dt == 0.0 || self.encounter.is_some() {
@@ -337,27 +415,50 @@ impl Campaign {
                 fleet.fatigue = (fleet.fatigue - decay).max(0.0);
             }
         }
+        if self.encounter.is_some() {
+            return;
+        }
         let cruise = self.cruise_speed();
-        let fleet = &mut self.fleet;
-        if self.day < fleet.stunned_until {
-            fleet.velocity = DVec2::ZERO;
+        if self.day < self.fleet.stunned_until {
+            self.fleet.velocity = DVec2::ZERO;
             return;
         }
 
+        if steer.length_squared() > 1e-9 {
+            self.fleet.auto_flight = false;
+        }
+        let aim = if self.fleet.auto_flight {
+            self.target_position()
+        } else {
+            None
+        };
+        let fleet = &mut self.fleet;
         let desired = if steer.length_squared() > 1e-9 {
-            fleet.order = None;
             steer.normalize() * cruise
-        } else if let Some(target) = fleet.order {
+        } else if let Some((target, _)) = aim {
             let to_target = target - fleet.position;
             let distance = to_target.length();
-            if distance < ARRIVE_RADIUS {
-                fleet.order = None;
+            if distance < ARRIVE_RADIUS && matches!(fleet.target, Some(Target::Point(_))) {
+                fleet.auto_flight = false;
                 DVec2::ZERO
+            } else if distance < 1e-6 {
+                DVec2::ZERO
+            } else if matches!(fleet.target, Some(Target::Point(_))) {
+                // Brake so the fleet stops on the waypoint: the speed it can
+                // still shed over the distance left, with some margin.
+                let braking = cruise / SPIN_UP_DAYS * 0.8;
+                to_target / distance * cruise.min((2.0 * braking * distance).sqrt())
             } else {
-                // Slow down on the approach so the fleet stops at the target.
-                to_target / distance * cruise.min(distance / SPIN_UP_DAYS * 0.5)
+                // Anything else is interacted with on touching it, so fly at
+                // it flat out.
+                to_target / distance * cruise
             }
         } else {
+            if fleet.auto_flight {
+                // The target is gone.
+                fleet.auto_flight = false;
+                fleet.target = None;
+            }
             DVec2::ZERO
         };
 
@@ -367,26 +468,35 @@ impl Campaign {
         if fleet.velocity.length() > 1.0 {
             fleet.heading = fleet.velocity.to_angle();
         }
+        self.touch_target();
     }
 
-    /// The nearest station within docking range, open or not.
-    #[must_use]
-    pub fn station_in_range(&self) -> Option<StationId> {
-        self.here
-            .system
-            .stations
-            .iter()
-            .map(|station| {
-                let distance = self
-                    .here
-                    .system
-                    .station_position(station.id, self.day)
-                    .distance(self.fleet.position);
-                (station.id, distance)
-            })
-            .filter(|(_, distance)| *distance <= DOCK_RADIUS)
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(id, _)| id)
+    /// The selected target interacts when the fleet touches it, however it got
+    /// there: a station docks, a fleet opens an encounter, a star system's
+    /// marker is entered.
+    fn touch_target(&mut self) {
+        let Some((position, radius)) = self.target_position() else {
+            return;
+        };
+        if position.distance(self.fleet.position) > radius + self.fleet_radius() {
+            return;
+        }
+        match self.fleet.target {
+            Some(Target::Station(id)) => {
+                if let Err(DockError::Closed) = self.dock(id).map(|_| ()) {
+                    let name = self.here.system.station(id).name.clone();
+                    self.news.push(format!("{name} will not let you dock."));
+                    self.clear_target();
+                }
+            }
+            Some(Target::Fleet(id)) => {
+                let _ = self.engage(id);
+            }
+            Some(Target::System(id)) => {
+                let _ = self.enter(id);
+            }
+            Some(Target::Point(_)) | None => {}
+        }
     }
 
     /// Dock at `station`. The fleet stops and the clock pauses while docked.
@@ -399,7 +509,7 @@ impl Campaign {
             return Err(DockError::AlreadyDocked);
         }
         let position = self.here.system.station_position(station, self.day);
-        if position.distance(self.fleet.position) > DOCK_RADIUS {
+        if position.distance(self.fleet.position) > STATION_RADIUS + self.fleet_radius() {
             return Err(DockError::TooFar);
         }
         if !self.here.economy.is_open(station) {
@@ -409,7 +519,7 @@ impl Campaign {
         self.resume = self.speed;
         self.speed = TimeSpeed::Paused;
         self.fleet.velocity = DVec2::ZERO;
-        self.fleet.order = None;
+        self.clear_target();
         Ok(Dock::new(self, station))
     }
 
@@ -498,34 +608,100 @@ mod tests {
     }
 
     #[test]
-    fn a_move_order_arrives_and_stops() {
+    fn a_waypoint_is_reached_and_the_fleet_stops_but_it_stays_selected() {
         let mut campaign = campaign();
         campaign.speed = TimeSpeed::X10;
         let target = campaign.fleet.position + DVec2::new(3000.0, 1000.0);
         campaign.order_move(target);
+        assert!(campaign.fleet.auto_flight);
         for _ in 0..20_000 {
             campaign.step(DVec2::ZERO);
-            if campaign.fleet.order.is_none() && campaign.fleet.velocity.length() < 1.0 {
+            if !campaign.fleet.auto_flight && campaign.fleet.velocity.length() < 1.0 {
                 break;
             }
         }
-        assert!(campaign.fleet.order.is_none());
+        assert!(!campaign.fleet.auto_flight);
+        assert_eq!(campaign.fleet.target, Some(Target::Point(target)));
         assert!(campaign.fleet.position.distance(target) < 30.0);
         assert!(campaign.fleet.velocity.length() < 1.0);
     }
 
     #[test]
-    fn steering_is_speed_limited_and_cancels_the_order() {
+    fn steering_is_speed_limited_and_only_pauses_auto_flight() {
         let mut campaign = campaign();
         campaign.speed = TimeSpeed::X1;
-        campaign.order_move(DVec2::new(1e6, 0.0));
+        let target = DVec2::new(1e6, 0.0);
+        campaign.order_move(target);
         for _ in 0..600 {
             campaign.step(DVec2::new(0.0, 5.0));
         }
-        assert!(campaign.fleet.order.is_none());
+        assert!(!campaign.fleet.auto_flight);
+        assert_eq!(campaign.fleet.target, Some(Target::Point(target)));
         let speed = campaign.fleet.velocity.length();
         assert!((speed - CRUISE_SPEED).abs() < 1.0, "speed {speed}");
         assert!((campaign.fleet.heading - TAU / 4.0).abs() < 1e-6);
+
+        // Switching it back on resumes the flight to the same target.
+        campaign.set_auto_flight(true);
+        assert!(campaign.fleet.auto_flight);
+        for _ in 0..600 {
+            campaign.step(DVec2::ZERO);
+        }
+        assert!(
+            campaign.fleet.velocity.x > 100.0,
+            "{:?}",
+            campaign.fleet.velocity
+        );
+        campaign.clear_target();
+        campaign.set_auto_flight(true);
+        assert!(!campaign.fleet.auto_flight, "nothing to fly to");
+    }
+
+    #[test]
+    fn a_selected_station_is_flown_to_and_docked_at_on_touching_it() {
+        let mut campaign = campaign();
+        campaign.speed = TimeSpeed::X10;
+        let station = StationId(0);
+        let start = campaign.here.system.station_position(station, campaign.day);
+        campaign.fleet.position = start + DVec2::new(900.0, 0.0);
+        campaign.select(Target::Station(station));
+        for _ in 0..20_000 {
+            campaign.step(DVec2::ZERO);
+            if campaign.is_docked() {
+                break;
+            }
+        }
+        assert!(campaign.is_docked(), "it docks by touching");
+        // 900 units at cruise speed is just over half a day, plus spin-up.
+        assert!(
+            campaign.day < 1.0,
+            "it flew flat out, not crawling: {}",
+            campaign.day
+        );
+        assert_eq!(campaign.fleet.target, None);
+        assert!(!campaign.fleet.auto_flight);
+    }
+
+    #[test]
+    fn touching_a_station_that_is_not_selected_does_nothing() {
+        let mut campaign = campaign();
+        campaign.speed = TimeSpeed::X1;
+        let station = StationId(0);
+        campaign.fleet.position = campaign.here.system.station_position(station, campaign.day);
+        for _ in 0..120 {
+            campaign.step(DVec2::ZERO);
+        }
+        assert!(!campaign.is_docked());
+    }
+
+    #[test]
+    fn a_target_that_is_gone_is_dropped() {
+        let mut campaign = campaign();
+        campaign.speed = TimeSpeed::X1;
+        campaign.select(Target::Fleet(FleetId(60_000)));
+        campaign.step(DVec2::ZERO);
+        assert_eq!(campaign.fleet.target, None);
+        assert!(!campaign.fleet.auto_flight);
     }
 
     #[test]

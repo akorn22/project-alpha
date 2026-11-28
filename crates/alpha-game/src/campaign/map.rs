@@ -1,11 +1,12 @@
 //! Drawing the system: the star, bodies on their orbits, stations, the fleet,
 //! the outer shell, labels and the camera.
 //!
-//! Distances are compressed but still huge next to a ship, so every marker is
-//! drawn at least a few pixels wide whatever the zoom: its sprite is resized
-//! each frame from the camera's world-units-per-pixel.
+//! Distances are compressed but still huge next to a ship. Fleets and stations
+//! are drawn at their real size, with a floor of a few pixels so they do not
+//! vanish when zoomed out: each sprite is resized every frame from the
+//! camera's world-units-per-pixel.
 
-use alpha_campaign::{Body, BodyId, BodyKind, StationId};
+use alpha_campaign::{Body, BodyId, BodyKind, STATION_RADIUS, StationId};
 use alpha_sim::math::{damp, damp_vec2};
 use alpha_sim::rng::Rng;
 use bevy::math::DVec2;
@@ -22,7 +23,7 @@ use crate::ui::kit::{self, label};
 
 /// World units per pixel at the closest zoom and the default zoom.
 const MIN_SCALE: f32 = 0.25;
-const DEFAULT_SCALE: f32 = 4.0;
+const DEFAULT_SCALE: f32 = 1.0;
 /// Zoom change per wheel line.
 const ZOOM_STEP: f32 = 1.2;
 /// The sky never goes fully black beyond the shell, so the player can still
@@ -454,10 +455,18 @@ fn place_markers(
             Marker::Body { id, radius, min_px } => {
                 (system.body_position(id, day), radius * 2.0, min_px)
             }
-            Marker::Station { id, min_px } => (system.station_position(id, day), 0.0, min_px),
-            Marker::Fleet => (campaign.fleet.position, 0.0, 12.0),
+            Marker::Station { id, min_px } => (
+                system.station_position(id, day),
+                (STATION_RADIUS * 2.0) as f32,
+                min_px,
+            ),
+            Marker::Fleet => (
+                campaign.fleet.position,
+                (campaign.fleet_radius() * 2.0) as f32,
+                2.5,
+            ),
             Marker::Npc { id } => match campaign.here.fleets.iter().find(|fleet| fleet.id == id) {
-                Some(fleet) => (fleet.position, 0.0, 6.0),
+                Some(fleet) => (fleet.position, (fleet.radius() * 2.0) as f32, 2.0),
                 None => continue,
             },
             Marker::Debris { position } => (position, 0.0, 1.6),
@@ -604,21 +613,31 @@ fn draw_orbits(
         .resolution(256);
 
     let fleet = &campaign.fleet;
-    if let Some(target) = fleet.order {
-        gizmos.line_2d(
-            fleet.position.as_vec2(),
-            target.as_vec2(),
-            Color::srgba(0.45, 0.85, 1.0, 0.35),
-        );
+    if let Some((target, radius)) = campaign.target_position() {
+        // Bright while the fleet flies there by itself, dim once steering took
+        // over: the target stays selected either way.
+        let alpha = if fleet.auto_flight { 0.9 } else { 0.45 };
+        let color = Color::srgba(0.45, 0.85, 1.0, alpha);
+        let at = fleet.position.as_vec2();
         gizmos.circle_2d(
             target.as_vec2(),
-            6.0 * scale,
-            Color::srgba(0.45, 0.85, 1.0, 0.7),
+            (radius as f32 * 1.8).max(10.0 * scale),
+            color,
         );
+        // A guide arrow around the fleet, pointing at the target.
+        let to = target.as_vec2() - at;
+        if to.length() > 48.0 * scale {
+            let direction = to.normalize();
+            gizmos.arrow_2d(
+                at + direction * 24.0 * scale,
+                at + direction * 40.0 * scale,
+                color,
+            );
+        }
     }
     // The fleet marker: a triangle pointing along its heading.
     let heading = Vec2::from_angle(fleet.heading as f32);
-    let size = 9.0 * scale;
+    let size = (campaign.fleet_radius() as f32).max(6.0 * scale);
     let at = fleet.position.as_vec2();
     gizmos.linestrip_2d(
         [
