@@ -405,8 +405,8 @@ system, then the economy balance pass. Combat balance stays deferred.
   faction (marked as a shortcut). Pirates never dock, so they stay damaged.
 * Measured: with seed 4 a Tender at 55% hull damage plus one heavy thruster
   down costs about 71,700 to repair, against a new Tender hull at 114,000 and a
-  starting purse of 2,000. Item prices themselves are the balance question
-  (C11).
+  starting purse of 2,000. Item prices against the purse are still open: C11
+  sized supply against demand but did not touch prices or the purse.
 
 ### As built (C8b, steps 1 and 2: encounter model and pre-battle screen)
 

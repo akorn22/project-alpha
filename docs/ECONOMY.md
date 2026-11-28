@@ -389,8 +389,8 @@ it needs a decision (see the notes in the C3 hand-over).
   volume), 2,000 credits and two spare small holds.
 * The player's money, hold, spare modules and ships live in `Campaign`
   (`Player`, `ships`). The shipyard is a tab on the station screen (Tab).
-* Not yet: refitting from the campaign (C4b), reputation standing, hull sale or
-  scrapping, repairs.
+* Not yet: hull sale or scrapping. (Refitting came with C4b, repairs with C8a
+  and standing with C8c.)
 
 ## As built (C4b)
 
@@ -425,8 +425,8 @@ it needs a decision (see the notes in the C3 hand-over).
   are let into stations the player is barred from, but never abandoned ones.
 * A **patrol** loops between stations of its own faction; a **pirate** lurks near
   an asteroid belt. Neither affects the economy yet; they are for encounters (C6).
-* Fleets are placed at the start; they are **not yet built from goods** at yards.
-  That waits for C6, when fleets can be destroyed and replacing them costs stock.
+* Fleets are placed at the start. A destroyed fleet is built again from goods at
+  a yard of its faction (C6, below).
 * Moving goods never creates or destroys any (tested), fleets stay inside the
   system, and runs are reproducible.
 * **What traders do to the starving system** (`alpha-economy <mods> <seed> 600`,
@@ -495,9 +495,9 @@ it needs a decision (see the notes in the C3 hand-over).
   losses, so in most systems a killed pirate stays killed.
 * Losing every ship ends the campaign and returns to the main menu. The retry key
   does nothing in a campaign fight.
-* Not yet: a way to flee a fight (only victory or defeat end it), permanent damage
-  for survivors (they come out fully repaired), repairing a wounded enemy fleet,
-  fleets stored in saves (C7).
+* Not yet at C6, built since: fleeing a fight (C8b), damage that survivors keep
+  (C8a), fleets stored in saves (C7). Still not built: repairing a wounded enemy
+  fleet beyond the free repair at its own yards.
 
 ## Still open
 
@@ -505,9 +505,9 @@ it needs a decision (see the notes in the C3 hand-over).
    a concrete shape; I would use an enum with two variants.
 2. **Which base items need grade 2**, and how many grade 2 goods the core exports
    to the outer worlds in the global model.
-3. **Permanent ship damage** (disabled slots, negative hull modifiers) as a
-   persistent ship-condition model, which repairs and the save format both need.
-   Separate design.
+3. **Permanent ship damage** (disabled slots, negative hull modifiers). Ship
+   condition (structure, armour, destroyed modules) persists and is repaired
+   since C8a; damage that lasts beyond a repair is not designed.
 4. **Abandoned stations**: dead for good, or recolonisable by the player or an NPC
    faction later.
 5. **Hostile docking and identification**: what makes a ship "identified" (a
