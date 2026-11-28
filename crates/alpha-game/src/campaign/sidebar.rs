@@ -14,15 +14,13 @@ use bevy::picking::hover::HoverMap;
 use bevy::prelude::*;
 
 use super::ActiveCampaign;
-use super::hud::BlocksMap;
+use super::hud::{BlocksMap, HudButton, SMALL, TEXT};
 use super::map::MapView;
 use crate::content::GameContent;
 use crate::render::style::DANGER;
 use crate::state::AppState;
 use crate::ui::kit::{self, DIM, VALUE, label};
 
-/// Width of the sidebar, in logical pixels.
-const WIDTH: f32 = 290.0;
 /// Scroll per wheel line, in logical pixels.
 const LINE_PX: f32 = 28.0;
 
@@ -66,6 +64,21 @@ enum Entry {
 #[derive(Component)]
 struct SidebarPanel;
 
+/// The box around the list, its scroll bar and its tab.
+#[derive(Component)]
+struct SidebarFrame;
+
+/// Anything of the list that takes the pointer; the tab shows while the
+/// pointer is over one.
+#[derive(Component)]
+struct Part;
+
+#[derive(Component)]
+struct Track;
+
+#[derive(Component)]
+struct Thumb;
+
 #[derive(Component)]
 struct SidebarContent;
 
@@ -84,7 +97,7 @@ impl Plugin for SidebarPlugin {
             .add_observer(on_row_click)
             .add_systems(
                 Update,
-                (toggle, sync, update_rows)
+                (toggle, sync, update_rows, chrome)
                     .chain()
                     .run_if(in_state(AppState::Campaign))
                     .run_if(resource_exists::<ActiveCampaign>),
@@ -92,39 +105,102 @@ impl Plugin for SidebarPlugin {
     }
 }
 
-/// The sidebar's node, as the last child of the HUD column.
-pub(super) fn spawn(root: &mut ChildSpawnerCommands) {
-    root.spawn((
-        Name::new("sidebar"),
-        Node {
-            width: px(WIDTH),
-            margin: UiRect::top(px(8.0)),
-            flex_grow: 1.0,
-            min_height: px(0.0),
-            flex_direction: FlexDirection::Column,
-            overflow: Overflow::scroll_y(),
-            align_self: AlignSelf::FlexStart,
-            ..default()
-        },
-        BackgroundColor(kit::PANEL_FILL),
-        Outline::new(px(1.0), px(0.0), kit::PANEL_EDGE),
-        ScrollPosition::default(),
-        SidebarPanel,
-        BlocksMap,
-    ))
-    .observe(on_scroll)
-    .with_children(|panel| {
-        panel.spawn((
+/// The list, as the last child of the HUD column: a panel as wide as the
+/// column, a thin scroll bar down its right edge when there is more to see,
+/// and a small tab in its corner that opens and closes it. The tab shows only
+/// while the pointer is over the list (or when the list is closed, so that it
+/// can be opened again).
+pub(super) fn spawn(column: &mut ChildSpawnerCommands) {
+    column
+        .spawn((
+            Name::new("sidebar"),
             Node {
-                flex_direction: FlexDirection::Column,
-                padding: UiRect::all(px(8.0)),
-                row_gap: px(1.0),
+                width: percent(100.0),
+                min_width: px(26.0),
+                min_height: px(20.0),
                 ..default()
             },
-            SidebarContent,
-            Pickable::IGNORE,
-        ));
-    });
+            BackgroundColor(kit::PANEL_FILL),
+            Outline::new(px(1.0), px(0.0), kit::PANEL_EDGE),
+            SidebarFrame,
+            Part,
+            BlocksMap,
+        ))
+        .with_children(|frame| {
+            frame
+                .spawn((
+                    Node {
+                        width: percent(100.0),
+                        // The HUD column has no height of its own to shrink
+                        // the list to, so it is capped by the window instead.
+                        max_height: vh(60.0),
+                        flex_direction: FlexDirection::Column,
+                        overflow: Overflow::scroll_y(),
+                        ..default()
+                    },
+                    ScrollPosition::default(),
+                    SidebarPanel,
+                    Part,
+                    BlocksMap,
+                ))
+                .observe(on_scroll)
+                .with_children(|panel| {
+                    panel.spawn((
+                        Node {
+                            flex_direction: FlexDirection::Column,
+                            // The content keeps its height, so the panel
+                            // scrolls instead of squeezing it.
+                            flex_shrink: 0.0,
+                            padding: UiRect::all(px(6.0)),
+                            row_gap: px(1.0),
+                            ..default()
+                        },
+                        SidebarContent,
+                        Pickable::IGNORE,
+                    ));
+                });
+            frame
+                .spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        right: px(2.0),
+                        top: px(3.0),
+                        bottom: px(3.0),
+                        width: px(3.0),
+                        display: Display::None,
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.05)),
+                    Track,
+                    Pickable::IGNORE,
+                ))
+                .with_children(|track| {
+                    track.spawn((
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: px(0.0),
+                            width: percent(100.0),
+                            top: px(0.0),
+                            height: px(20.0),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.4, 0.8, 1.0, 0.45)),
+                        Thumb,
+                        Pickable::IGNORE,
+                    ));
+                });
+            super::hud::spawn_button_with(
+                frame,
+                HudButton::List,
+                Node {
+                    position_type: PositionType::Absolute,
+                    top: px(2.0),
+                    right: px(9.0),
+                    padding: UiRect::axes(px(5.0), px(0.0)),
+                    ..default()
+                },
+            );
+        });
 }
 
 fn toggle(keys: Res<ButtonInput<KeyCode>>, mut sidebar: ResMut<Sidebar>) {
@@ -135,7 +211,10 @@ fn toggle(keys: Res<ButtonInput<KeyCode>>, mut sidebar: ResMut<Sidebar>) {
 
 /// The colour of a faction's things: red when it is hostile to the player,
 /// blue when friendly.
-fn standing_color(campaign: &Campaign, faction: &alpha_content::prelude::FactionId) -> Color {
+pub(super) fn standing_color(
+    campaign: &Campaign,
+    faction: &alpha_content::prelude::FactionId,
+) -> Color {
     match campaign.band(faction) {
         alpha_campaign::Band::Hostile => DANGER,
         alpha_campaign::Band::Friendly => Color::srgb(0.5, 0.8, 0.95),
@@ -312,9 +391,9 @@ fn sync(
             match entry {
                 Entry::Header(text) => {
                     rows.spawn((
-                        label(text, kit::size::SMALL, DIM),
+                        label(text, SMALL, DIM),
                         Node {
-                            margin: UiRect::top(px(6.0)),
+                            margin: UiRect::top(px(4.0)),
                             ..default()
                         },
                     ));
@@ -329,11 +408,12 @@ fn sync(
                         Node {
                             justify_content: JustifyContent::SpaceBetween,
                             column_gap: px(8.0),
-                            padding: UiRect::axes(px(5.0), px(2.0)),
+                            padding: UiRect::axes(px(4.0), px(1.0)),
                             ..default()
                         },
                         BackgroundColor(Color::NONE),
                         Row(index),
+                        Part,
                         BlocksMap,
                     ))
                     .with_children(|row| {
@@ -342,8 +422,8 @@ fn sync(
                         } else {
                             format!("{name}  [{tag}]")
                         };
-                        row.spawn(label(text, kit::size::BODY, *color));
-                        row.spawn((label("", kit::size::SMALL, DIM), Distance(index)));
+                        row.spawn(label(text, TEXT, *color));
+                        row.spawn((label("", SMALL, DIM), Distance(index)));
                     });
                 }
             }
@@ -377,16 +457,128 @@ fn update_rows(
             .values()
             .any(|entities| entities.contains_key(&entity));
         let selected = matches!(go, Go::Select(target) if campaign.fleet.target == Some(*target));
-        let color = if selected {
-            kit::button_background(true, under_pointer)
-        } else if under_pointer {
-            kit::button_background(false, true)
-        } else {
-            Color::NONE
+        // Quiet highlights: the list is always on screen.
+        let color = match (selected, under_pointer) {
+            (true, true) => Color::srgba(0.14, 0.26, 0.38, 0.8),
+            (true, false) => Color::srgba(0.1, 0.2, 0.3, 0.7),
+            (false, true) => Color::srgba(0.1, 0.16, 0.24, 0.6),
+            (false, false) => Color::NONE,
         };
         if background.0 != color {
             background.0 = color;
         }
+    }
+}
+
+/// The tab, the scroll bar and the width of the frame, which depend on whether
+/// the list is open, where the pointer is and how far the list is scrolled.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn chrome(
+    sidebar: Res<Sidebar>,
+    hovered: Res<HoverMap>,
+    parts: Query<(), With<Part>>,
+    buttons: Query<&HudButton>,
+    panel: Query<(&ScrollPosition, &ComputedNode, &Children), With<SidebarPanel>>,
+    sizes: Query<&ComputedNode>,
+    mut frame: Query<
+        &mut Node,
+        (
+            With<SidebarFrame>,
+            Without<Track>,
+            Without<Thumb>,
+            Without<HudButton>,
+        ),
+    >,
+    mut track: Query<
+        &mut Node,
+        (
+            With<Track>,
+            Without<SidebarFrame>,
+            Without<Thumb>,
+            Without<HudButton>,
+        ),
+    >,
+    mut thumb: Query<
+        &mut Node,
+        (
+            With<Thumb>,
+            Without<SidebarFrame>,
+            Without<Track>,
+            Without<HudButton>,
+        ),
+    >,
+    mut tab: Query<
+        (&HudButton, &mut Visibility, &mut Node),
+        (Without<SidebarFrame>, Without<Track>, Without<Thumb>),
+    >,
+) {
+    let over_list = hovered.values().any(|entities| {
+        entities.keys().any(|entity| {
+            parts.contains(*entity)
+                || buttons
+                    .get(*entity)
+                    .is_ok_and(|button| *button == HudButton::List)
+        })
+    });
+    if let Ok(mut node) = frame.single_mut() {
+        let width = if sidebar.open {
+            percent(100.0)
+        } else {
+            Val::Auto
+        };
+        if node.width != width {
+            node.width = width;
+        }
+    }
+    for (button, mut visibility, mut node) in &mut tab {
+        if *button != HudButton::List {
+            continue;
+        }
+        // Open, the tab sits in the corner and shows when the pointer is over
+        // the list; closed, it is all there is, at the left.
+        let (left, right, shown) = if sidebar.open {
+            (Val::Auto, px(9.0), over_list)
+        } else {
+            (px(6.0), Val::Auto, true)
+        };
+        node.left = left;
+        node.right = right;
+        let wanted = if shown {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        if *visibility != wanted {
+            *visibility = wanted;
+        }
+    }
+    let Ok((position, node, children)) = panel.single() else {
+        return;
+    };
+    let content = children
+        .first()
+        .and_then(|child| sizes.get(*child).ok())
+        .map_or(0.0, |content| {
+            content.size().y * content.inverse_scale_factor()
+        });
+    let visible = node.size().y * node.inverse_scale_factor();
+    let scrolls = sidebar.open && content > visible + 1.0;
+    if let Ok(mut node) = track.single_mut() {
+        let display = if scrolls {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if node.display != display {
+            node.display = display;
+        }
+    }
+    if let (true, Ok(mut node)) = (scrolls, thumb.single_mut()) {
+        let room = (visible - 6.0).max(1.0);
+        let length = (room * visible / content).clamp(14.0, room);
+        let along = (position.y / (content - visible)).clamp(0.0, 1.0);
+        node.height = px(length);
+        node.top = px((room - length) * along);
     }
 }
 

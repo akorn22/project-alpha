@@ -158,8 +158,6 @@ fn end_round(
     transits: Query<&Transit>,
     campaign: Option<ResMut<ActiveCampaign>>,
     content: Res<GameContent>,
-    time: Res<Time<Real>>,
-    mut notice: ResMut<CampaignNotice>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     let in_arena = |fates: &[Fate]| fates.iter().any(|fate| matches!(fate, Fate::Survived(_)));
@@ -189,8 +187,8 @@ fn end_round(
     if let Err(error) = campaign.0.refresh_capacity(content.db()) {
         warn!(%error, "could not recompute the hold after the fight");
     }
-    notice.text = aftermath_text("You broke away.", &after);
-    notice.until = time.elapsed_secs() + 12.0;
+    let text = aftermath_text("You broke away.", &after);
+    campaign.0.log(alpha_campaign::LogKind::Combat, text, None);
     next.set(AppState::Campaign);
 }
 

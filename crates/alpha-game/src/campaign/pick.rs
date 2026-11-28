@@ -6,7 +6,7 @@
 //! hit. The tolerance only helps the click find its target; the fleet still has
 //! to touch the target to interact with it.
 
-use alpha_campaign::{BodyKind, Campaign, Location, STATION_RADIUS, Target};
+use alpha_campaign::{BodyId, BodyKind, Campaign, Location, STATION_RADIUS, Target};
 use bevy::math::DVec2;
 
 /// How far from an interactible, in screen pixels, a click still selects it.
@@ -48,6 +48,28 @@ pub fn pick(campaign: &Campaign, point: DVec2, world_per_px: f64) -> Option<Targ
         }
     }
     best.map(|(_, target)| target)
+}
+
+/// The planet or moon under `point`, if any (belts are not picked). Bodies are
+/// not targets, so this is only for telling the player about them.
+#[must_use]
+pub fn pick_body(campaign: &Campaign, point: DVec2, world_per_px: f64) -> Option<BodyId> {
+    if !matches!(campaign.here.location, Location::System(_)) {
+        return None;
+    }
+    let tolerance = PICK_PX * world_per_px;
+    let system = &campaign.here.system;
+    system
+        .bodies
+        .iter()
+        .filter(|body| !matches!(body.kind, BodyKind::Belt { .. }))
+        .filter_map(|body| {
+            let reach = body.radius.max(tolerance);
+            let closeness = system.body_position(body.id, campaign.day).distance(point) / reach;
+            (closeness <= 1.0).then_some((closeness, body.id))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, id)| id)
 }
 
 #[cfg(test)]

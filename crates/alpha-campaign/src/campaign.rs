@@ -171,9 +171,10 @@ pub struct Campaign {
     pub(crate) next_contract: u32,
     /// The game day the boards were last refreshed.
     pub(crate) contracts_day: u64,
-    /// Messages for the player about contracts (completed, failed), taken by
-    /// the game with [`Campaign::take_news`].
-    pub(crate) news: Vec<String>,
+    /// What has happened, for the player to read back (see [`crate::log`]).
+    pub(crate) log: Vec<crate::log::LogEntry>,
+    /// How many entries of the log the game has already shown as a notice.
+    pub(crate) toasted: usize,
     /// Where the fleet is docked, if it is.
     pub(crate) docked: Option<StationId>,
     /// The speed to go back to when undocking.
@@ -280,7 +281,8 @@ impl Campaign {
             galaxy: galaxy_rules(db),
             next_contract: 0,
             contracts_day: 0,
-            news: Vec::new(),
+            log: Vec::new(),
+            toasted: 0,
             docked: None,
             resume: TimeSpeed::Paused,
         };
@@ -493,7 +495,14 @@ impl Campaign {
             Some(Target::Station(id)) => {
                 if let Err(DockError::Closed) = self.dock(id).map(|_| ()) {
                     let name = self.here.system.station(id).name.clone();
-                    self.news.push(format!("{name} will not let you dock."));
+                    self.log(
+                        crate::log::LogKind::World,
+                        format!("{name} will not let you dock."),
+                        Some(crate::log::Subject::Station {
+                            system: self.here.location,
+                            id,
+                        }),
+                    );
                     self.clear_target();
                 }
             }

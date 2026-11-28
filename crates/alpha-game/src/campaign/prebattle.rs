@@ -2,13 +2,13 @@
 //! ship carries, the player choosing which ships take part, then the fight (or,
 //! for an attack the player started, calling it off).
 
-use alpha_campaign::{EncounterState, FightStart, Side, Status};
+use alpha_campaign::{EncounterState, FightStart, LogKind, Side, Status};
 use alpha_content::defs::{ShipCondition, ShipSpawn};
 use bevy::prelude::*;
 use std::fmt::Write as _;
 
 use super::ActiveCampaign;
-use super::battle::{CampaignBattle, CampaignNotice, aftermath_text};
+use super::battle::{CampaignBattle, aftermath_text};
 use crate::content::GameContent;
 use crate::render::style;
 use crate::state::AppState;
@@ -116,8 +116,6 @@ fn screen_input(
     mut campaign: ResMut<ActiveCampaign>,
     content: Res<GameContent>,
     mut screen: ResMut<Screen>,
-    time: Res<Time<Real>>,
-    mut notice: ResMut<CampaignNotice>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     let Some(encounter) = campaign.0.pre_battle() else {
@@ -139,8 +137,8 @@ fn screen_input(
     }
     if keys.just_pressed(KeyCode::Escape) && encounter.can_withdraw() {
         if let Some(after) = campaign.0.withdraw() {
-            notice.text = aftermath_text("You called off the attack.", &after);
-            notice.until = time.elapsed_secs() + 8.0;
+            let text = aftermath_text("You called off the attack.", &after);
+            campaign.0.log(LogKind::Combat, text, None);
         }
         return;
     }
@@ -173,8 +171,8 @@ fn screen_input(
                 Side::Player => "You got away.",
                 Side::Enemy => "They got away.",
             };
-            notice.text = aftermath_text(lead, &after);
-            notice.until = time.elapsed_secs() + 8.0;
+            let text = aftermath_text(lead, &after);
+            campaign.0.log(LogKind::Combat, text, None);
         }
         None => {}
     }

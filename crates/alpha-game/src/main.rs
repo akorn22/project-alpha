@@ -79,6 +79,7 @@ fn main() -> AppExit {
         render::visuals::VisualsPlugin,
         state::StatePlugin,
         ui_scale::UiScalePlugin,
+        ui::hover::HoverCardPlugin,
     ))
     .add_plugins((
         render::backdrop::BackdropPlugin,

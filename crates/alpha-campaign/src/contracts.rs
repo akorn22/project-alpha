@@ -11,6 +11,7 @@ use crate::campaign::{CRUISE_SPEED, Campaign};
 use crate::dock::Dock;
 use crate::fleets::FleetId;
 use crate::jump::crossing_days;
+use crate::log::{LogKind, Subject};
 use crate::system::{Location, StationId};
 use alpha_content::prelude::{FactionId, GoodId};
 use serde::{Deserialize, Serialize};
@@ -63,11 +64,6 @@ impl Campaign {
         &self.player.contracts
     }
 
-    /// Messages about contracts since the last call (completed, failed).
-    pub fn take_news(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.news)
-    }
-
     /// Drop what ran out, fail the player's late contracts, and let every
     /// station fill its board.
     pub(crate) fn refresh_contracts(&mut self) {
@@ -81,8 +77,8 @@ impl Campaign {
         let penalty = f64::from(self.here.economy.rules.contracts.fail_penalty);
         for contract in late {
             self.change_standing(&contract.faction, -penalty);
-            self.news
-                .push(format!("Contract failed: {}.", self.describe(&contract)));
+            let text = format!("Contract failed: {}.", self.describe(&contract));
+            self.log(LogKind::Contract, text, Some(subject_of(&contract)));
         }
         // Bounties on fleets that are gone cannot be done any more.
         let fleets: Vec<FleetId> = self.here.fleets.iter().map(|fleet| fleet.id).collect();
@@ -279,11 +275,12 @@ impl Campaign {
         self.player.credits += contract.reward;
         self.player.earned += contract.reward;
         self.change_standing(&contract.faction, contract.standing);
-        self.news.push(format!(
+        let text = format!(
             "Contract done: {}. Paid {} credits.",
             self.describe(contract),
             contract.reward
-        ));
+        );
+        self.log(LogKind::Contract, text, Some(subject_of(contract)));
     }
 
     /// The fleet `fleet` was destroyed: bounties on it are paid, and offers of
@@ -330,6 +327,14 @@ impl Campaign {
             }
             Task::Bounty { name, .. } => format!("destroy {name} for {station} by day {by}"),
         }
+    }
+}
+
+/// The station that posted `contract`, as the subject of a log entry.
+fn subject_of(contract: &Contract) -> Subject {
+    Subject::Station {
+        system: contract.system,
+        id: contract.issuer,
     }
 }
 
@@ -536,12 +541,12 @@ mod tests {
         campaign.refresh_contracts();
         assert_eq!(campaign.contracts().len(), 0);
         assert!(campaign.standing(&offer.faction) < standing);
-        let news = campaign.take_news();
+        let news = campaign.take_unseen();
         assert!(
-            news.iter().any(|n| n.starts_with("Contract failed")),
+            news.iter().any(|n| n.text.starts_with("Contract failed")),
             "{news:?}"
         );
-        assert!(campaign.take_news().is_empty(), "news is taken once");
+        assert!(campaign.take_unseen().is_empty(), "news is taken once");
     }
 
     #[test]
@@ -609,9 +614,9 @@ mod tests {
         assert_eq!(campaign.contracts().len(), 0);
         assert!(
             campaign
-                .take_news()
+                .take_unseen()
                 .iter()
-                .any(|n| n.starts_with("Contract done"))
+                .any(|n| n.text.starts_with("Contract done"))
         );
     }
 

@@ -64,6 +64,11 @@ pub struct Snapshot {
     pub ships: Vec<ShipSpawn>,
     pub next_contract: u32,
     pub contracts_day: u64,
+    /// What happened, and how much of it the player has been told about.
+    #[serde(default)]
+    pub log: Vec<crate::log::LogEntry>,
+    #[serde(default)]
+    pub toasted: usize,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -225,6 +230,8 @@ impl Campaign {
             ships: self.ships.clone(),
             next_contract: self.next_contract,
             contracts_day: self.contracts_day,
+            log: self.log.clone(),
+            toasted: self.toasted,
         }
     }
 
@@ -300,7 +307,8 @@ impl Campaign {
             galaxy: crate::campaign::galaxy_rules(db),
             next_contract: snapshot.next_contract,
             contracts_day: snapshot.contracts_day,
-            news: Vec::new(),
+            log: snapshot.log,
+            toasted: snapshot.toasted,
             docked: snapshot.docked,
             resume: snapshot.resume,
         };
@@ -347,6 +355,14 @@ mod tests {
             .unwrap();
             dock.undock();
         }
+        campaign.log(
+            crate::log::LogKind::World,
+            "A note for the log.",
+            Some(crate::log::Subject::Station {
+                system: campaign.location(),
+                id: StationId(1),
+            }),
+        );
         campaign.speed = TimeSpeed::X100;
         campaign.fleet.position = DVec2::new(1.0e7, 0.0);
         for _ in 0..6000 {

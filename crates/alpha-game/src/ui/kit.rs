@@ -167,6 +167,29 @@ pub fn button_outline(primary: bool, hovered: bool) -> Color {
     }
 }
 
+/// Toggles that live on a screen all the time (the HUD's) are quiet: an "on"
+/// toggle is a thin bright outline and bright text, not a bright fill that
+/// pulls the eye away from the game.
+pub fn toggle_background(on: bool) -> Color {
+    if on {
+        Color::srgba(0.08, 0.15, 0.22, 0.75)
+    } else {
+        Color::srgba(0.06, 0.1, 0.15, 0.55)
+    }
+}
+
+pub fn toggle_outline(on: bool) -> Color {
+    if on {
+        Color::srgba(0.4, 0.8, 1.0, 0.75)
+    } else {
+        Color::srgba(0.3, 0.42, 0.55, 0.4)
+    }
+}
+
+pub fn toggle_text(on: bool) -> Color {
+    if on { ACCENT } else { DIM }
+}
+
 // --------------------------------------------------------------------------
 // Cards and rows
 // --------------------------------------------------------------------------

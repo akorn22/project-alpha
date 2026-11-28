@@ -4,7 +4,9 @@
 //! steps it at a fixed rate and draws it (see [`map`] and [`hud`]).
 
 mod battle;
+mod cards;
 mod hud;
+mod logview;
 mod map;
 mod pick;
 mod prebattle;
@@ -14,7 +16,7 @@ mod sidebar;
 mod station;
 mod transit;
 
-use alpha_campaign::{Campaign, Target, TimeSpeed};
+use alpha_campaign::{Campaign, LogKind, Target, TimeSpeed};
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::math::DVec2;
 use bevy::picking::hover::HoverMap;
@@ -60,7 +62,7 @@ const HOLD_SECS: f32 = 0.18;
 
 /// The speed to return to when unpausing.
 #[derive(Resource)]
-struct ResumeSpeed(TimeSpeed);
+pub(super) struct ResumeSpeed(TimeSpeed);
 
 /// The player's standing with `faction` and its band, e.g. `standing 12 (neutral)`.
 pub(super) fn standing_text(
@@ -98,6 +100,8 @@ impl Plugin for CampaignPlugin {
                 map::MapPlugin,
                 hud::CampaignHudPlugin,
                 battle::BattlePlugin,
+                cards::CardsPlugin,
+                logview::LogViewPlugin,
                 prebattle::PreBattlePlugin,
                 reserves::ReservesPlugin,
                 retreat::RetreatPlugin,
@@ -186,8 +190,8 @@ fn end_campaign(mut commands: Commands) {
     commands.remove_resource::<ActiveCampaign>();
 }
 
-/// Contract news (completed, failed) appears as a notice, after any notice
-/// still showing.
+/// What was written in the campaign log since the last frame appears as the
+/// notice, in place of the one before (the log keeps them all).
 fn show_news(
     campaign: Option<ResMut<ActiveCampaign>>,
     time: Res<Time<Real>>,
@@ -196,42 +200,38 @@ fn show_news(
     let Some(mut campaign) = campaign else {
         return;
     };
-    let news = campaign.0.take_news();
+    let news = campaign.0.take_unseen();
     if news.is_empty() {
         return;
     }
-    let now = time.elapsed_secs();
-    let text = news.join(" ");
-    notice.text = if now < notice.until {
-        format!("{} {text}", notice.text)
-    } else {
-        text
-    };
-    notice.until = now + 10.0;
+    notice.text = news
+        .iter()
+        .map(|entry| entry.text.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    notice.until = time.elapsed_secs() + 10.0;
 }
 
 /// F6 saves the campaign.
 fn quicksave(
     keys: Res<ButtonInput<KeyCode>>,
-    campaign: Option<Res<ActiveCampaign>>,
+    campaign: Option<ResMut<ActiveCampaign>>,
     content: Option<Res<GameContent>>,
-    time: Res<Time<Real>>,
-    mut notice: ResMut<battle::CampaignNotice>,
 ) {
     if !keys.just_pressed(KeyCode::F6) {
         return;
     }
-    let (Some(campaign), Some(content)) = (campaign, content) else {
+    let (Some(mut campaign), Some(content)) = (campaign, content) else {
         return;
     };
-    notice.text = match alpha_save::save(content.db(), &campaign.0, &save_path()) {
-        Ok(()) => format!("Saved to {}.", save_path().display()),
+    let text = match alpha_save::save(content.db(), &campaign.0, &save_path()) {
+        Ok(()) => "Game saved.".to_owned(),
         Err(error) => {
             error!(%error, "could not save");
             format!("Could not save: {error}")
         }
     };
-    notice.until = time.elapsed_secs() + 6.0;
+    campaign.0.log(LogKind::World, text, None);
 }
 
 #[allow(

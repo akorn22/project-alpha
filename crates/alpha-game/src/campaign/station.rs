@@ -3,7 +3,7 @@
 //! while docked.
 
 use alpha_campaign::contracts::{Contract, Task};
-use alpha_campaign::{Item, ItemRefusal};
+use alpha_campaign::{Item, ItemRefusal, LogKind};
 use bevy::prelude::*;
 
 use super::ActiveCampaign;
@@ -242,14 +242,20 @@ fn screen_input(
     }
     screen.selected = screen.selected.min(len - 1);
 
+    // What was bought, sold or repaired this frame, for the log.
+    let mut trade_note: Option<String> = None;
     match screen.tab {
-        Tab::Goods => goods_input(&keys, &mut dock, &mut screen, &content),
+        Tab::Goods => trade_note = goods_input(&keys, &mut dock, &mut screen, &content),
         Tab::Yard => {
             if keys.just_pressed(KeyCode::KeyB) {
                 let item = dock.items()[screen.selected].item.clone();
                 let name = item_name(&content, &item);
                 screen.message = match dock.buy_item(&item) {
-                    Ok(cost) => format!("Bought {name} for {cost}"),
+                    Ok(cost) => {
+                        let text = format!("Bought {name} for {cost}");
+                        trade_note = Some(text.clone());
+                        text
+                    }
                     Err(error) => error.to_string(),
                 };
             }
@@ -273,11 +279,18 @@ fn screen_input(
                 let name = ship_name(&content, &dock.campaign().ships[screen.selected]);
                 screen.message = match dock.repair(screen.selected) {
                     Ok(0) => format!("{name} needs no repairs"),
-                    Ok(cost) => format!("Repaired {name} for {cost}"),
+                    Ok(cost) => {
+                        let text = format!("Repaired {name} for {cost}");
+                        trade_note = Some(text.clone());
+                        text
+                    }
                     Err(error) => error.to_string(),
                 };
             }
         }
+    }
+    if let Some(text) = trade_note {
+        campaign.0.log(LogKind::Trade, text, None);
     }
 }
 
@@ -296,7 +309,7 @@ fn goods_input(
     dock: &mut alpha_campaign::Dock<'_>,
     screen: &mut StationScreen,
     content: &GameContent,
-) {
+) -> Option<String> {
     if keys.just_pressed(KeyCode::ArrowRight) {
         screen.step = (screen.step + 1) % STEPS.len();
     }
@@ -336,9 +349,10 @@ fn goods_input(
     } else {
         None
     };
-    if let Some(result) = result {
-        screen.message = result.unwrap_or_else(|error| error.to_string());
-    }
+    let result = result?;
+    let done = result.as_ref().ok().cloned();
+    screen.message = result.unwrap_or_else(|error| error.to_string());
+    done
 }
 
 /// The text of every line of the current tab, and whether it can be bought.

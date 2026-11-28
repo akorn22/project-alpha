@@ -1,7 +1,11 @@
-//! The campaign HUD: system name, date, time speed, the selected target and
-//! the buttons that act on it.
+//! The campaign HUD. Top left, two panels: the world (the date, the time speed
+//! and its buttons) and the player (money, hold, fleet state, with room for
+//! more). Below them what the player is doing: where the fleet is, the
+//! selected target and the buttons that act on it. The system list and the
+//! log have their own modules.
 
-use alpha_campaign::{BodyKind, Campaign, Location, Target};
+use alpha_campaign::{BodyKind, Campaign, Location, Target, TimeSpeed};
+use bevy::ecs::system::EntityCommands;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
@@ -11,18 +15,21 @@ use crate::ship::flight::cursor_world;
 use crate::state::AppState;
 use crate::ui::kit::{self, DIM, VALUE, label};
 
-#[derive(Component)]
-struct StatusText;
+/// Text sizes of the campaign HUD: smaller than the menus', since it sits over
+/// the map all the time.
+pub(super) const TEXT: f32 = 11.0;
+pub(super) const SMALL: f32 = 9.5;
+const TITLE: f32 = 12.0;
+/// Width of the HUD column on the left: the panel and the system list under it.
+pub(super) const COLUMN: f32 = 240.0;
 
-#[derive(Component)]
-struct WarningText;
-
-#[derive(Component)]
-struct PurseText;
-
-/// The selected target: its name, distance and trip time.
-#[derive(Component)]
-struct TargetText;
+/// A panel with less padding than the menus' panels.
+pub(super) fn panel() -> (Node, BackgroundColor, Outline) {
+    let (mut node, background, outline) = kit::panel();
+    node.padding = UiRect::all(px(7.0));
+    node.row_gap = px(3.0);
+    (node, background, outline)
+}
 
 /// Anything on the HUD that takes the pointer: the map ignores clicks and the
 /// wheel while the pointer is over one.
@@ -40,10 +47,32 @@ pub(super) enum HudButton {
     FreeCamera,
     /// Open or close the system list.
     List,
+    /// Set the speed of time.
+    Speed(TimeSpeed),
 }
 
-#[derive(Component)]
-struct ButtonLabel(HudButton);
+/// A line of text the HUD keeps up to date.
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+enum Slot {
+    /// System, date and time.
+    Status,
+    /// A row of the player panel, which takes no room when it has no line.
+    PlayerRow(usize),
+    /// The label and the value of a line of the player panel.
+    PlayerLabel(usize),
+    Player(usize),
+    /// Where the fleet is, in words.
+    Region,
+    /// The selected target: its name, distance and trip time.
+    Target,
+    /// A notice, or what is under the pointer on the interstellar map.
+    Notice,
+    /// The text of a button.
+    Button(HudButton),
+}
+
+/// Lines in the player panel.
+const PLAYER_LINES: usize = 6;
 
 pub(super) struct CampaignHudPlugin;
 
@@ -67,67 +96,131 @@ fn spawn(mut commands: Commands) {
             Node {
                 width: percent(100.0),
                 height: percent(100.0),
-                flex_direction: FlexDirection::Column,
-                justify_content: JustifyContent::SpaceBetween,
-                padding: UiRect::all(px(14.0)),
+                padding: UiRect::all(px(10.0)),
                 ..default()
             },
             Pickable::IGNORE,
             DespawnOnExit(AppState::Campaign),
         ))
         .with_children(|root| {
-            let (mut node, background, outline) = kit::panel();
-            node.align_self = AlignSelf::FlexStart;
-            node.row_gap = px(3.0);
-            root.spawn((node, background, outline, Pickable::IGNORE))
-                .with_children(|panel| {
-                    panel.spawn((label("", kit::size::BODY + 3.0, VALUE), StatusText));
-                    panel.spawn((label("", kit::size::BODY, DIM), PurseText));
-                    panel.spawn((label("", kit::size::BODY, VALUE), TargetText));
-                    panel
-                        .spawn(Node {
-                            column_gap: px(6.0),
-                            ..default()
-                        })
-                        .with_children(|row| {
-                            spawn_button(row, HudButton::List);
+            // One column down the left: what is going on, then the system
+            // list, all the same width.
+            root.spawn((
+                Name::new("hud column"),
+                Node {
+                    width: px(COLUMN),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: px(6.0),
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ))
+            .with_children(|column| {
+                let (mut node, background, outline) = panel();
+                node.row_gap = px(5.0);
+                column
+                    .spawn((node, background, outline, BlocksMap))
+                    .with_children(|panel| {
+                        panel.spawn((label("", TITLE, VALUE), Slot::Status));
+                        spawn_row(panel, 3.0).with_children(|row| {
+                            for speed in [
+                                TimeSpeed::Paused,
+                                TimeSpeed::X1,
+                                TimeSpeed::X10,
+                                TimeSpeed::X100,
+                            ] {
+                                spawn_button(row, HudButton::Speed(speed));
+                            }
+                        });
+                        panel.spawn(kit::divider());
+                        // What the fleet has. Fuel and crew get their rows
+                        // here once they exist.
+                        for index in 0..PLAYER_LINES {
+                            panel
+                                .spawn((
+                                    Node {
+                                        width: percent(100.0),
+                                        justify_content: JustifyContent::SpaceBetween,
+                                        ..default()
+                                    },
+                                    Slot::PlayerRow(index),
+                                    Pickable::IGNORE,
+                                ))
+                                .with_children(|row| {
+                                    row.spawn((label("", TEXT, DIM), Slot::PlayerLabel(index)));
+                                    row.spawn((label("", TEXT, VALUE), Slot::Player(index)));
+                                });
+                        }
+                        panel.spawn(kit::divider());
+                        // What the fleet is doing: where, towards what, and
+                        // the controls.
+                        panel.spawn((label("", TEXT, DIM), Slot::Region));
+                        panel.spawn((label("", TEXT, VALUE), Slot::Target));
+                        spawn_row(panel, 3.0).with_children(|row| {
                             spawn_button(row, HudButton::FreeCamera);
                             spawn_button(row, HudButton::AutoFlight);
                             spawn_button(row, HudButton::JumpOut);
                         });
-                    panel.spawn((
-                        label("", kit::size::BODY, crate::render::style::WARNING),
-                        WarningText,
-                    ));
-                });
-            super::sidebar::spawn(root);
+                        panel.spawn((label("", TEXT, crate::render::style::WARNING), Slot::Notice));
+                    });
+                super::sidebar::spawn(column);
+            });
         });
 }
 
-fn spawn_button(row: &mut ChildSpawnerCommands, button: HudButton) {
-    row.spawn((
+/// A full-width row of buttons.
+fn spawn_row<'a>(parent: &'a mut ChildSpawnerCommands, gap: f32) -> EntityCommands<'a> {
+    parent.spawn((
         Node {
-            padding: UiRect::axes(px(9.0), px(5.0)),
-            display: Display::None,
+            width: percent(100.0),
+            column_gap: px(gap),
             ..default()
         },
-        BackgroundColor(kit::button_background(false, false)),
-        Outline::new(px(1.0), px(0.0), kit::button_outline(false, false)),
+        Pickable::IGNORE,
+    ))
+}
+
+/// A button that shares its row with the others.
+pub(super) fn spawn_button(row: &mut ChildSpawnerCommands, button: HudButton) {
+    spawn_button_with(
+        row,
+        button,
+        Node {
+            flex_grow: 1.0,
+            justify_content: JustifyContent::Center,
+            padding: UiRect::axes(px(5.0), px(2.0)),
+            ..default()
+        },
+    );
+}
+
+/// A button laid out by `node`; it starts hidden, the HUD shows it when it
+/// applies.
+pub(super) fn spawn_button_with(row: &mut ChildSpawnerCommands, button: HudButton, mut node: Node) {
+    node.display = Display::None;
+    row.spawn((
+        node,
+        BackgroundColor(kit::toggle_background(false)),
+        Outline::new(px(1.0), px(0.0), kit::toggle_outline(false)),
         button,
         BlocksMap,
     ))
     .with_children(|node| {
-        node.spawn((label("", kit::size::BODY, VALUE), ButtonLabel(button)));
+        node.spawn((
+            label("", TEXT, kit::toggle_text(false)),
+            Slot::Button(button),
+        ));
     });
 }
 
-#[allow(clippy::needless_pass_by_value)]
+#[allow(clippy::needless_pass_by_value, clippy::too_many_arguments)]
 fn on_button_click(
     click: On<PointerClick>,
     buttons: Query<&HudButton>,
     mut campaign: Option<ResMut<ActiveCampaign>>,
     mut view: ResMut<super::map::MapView>,
     mut sidebar: ResMut<super::sidebar::Sidebar>,
+    mut resume: ResMut<super::ResumeSpeed>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     let Ok(button) = buttons.get(click.event_target()) else {
@@ -147,6 +240,12 @@ fn on_button_click(
             view.set_free(on);
         }
         HudButton::List => sidebar.open = !sidebar.open,
+        HudButton::Speed(speed) => {
+            if *speed == TimeSpeed::Paused && campaign.speed != TimeSpeed::Paused {
+                resume.0 = campaign.speed;
+            }
+            campaign.speed = *speed;
+        }
         HudButton::JumpOut => {
             if campaign.jump().is_ok() {
                 // Entering the state again rebuilds the map for the new place.
@@ -154,6 +253,61 @@ fn on_button_click(
             }
         }
     }
+}
+
+/// Whether a toggle is on.
+fn is_lit(
+    button: HudButton,
+    campaign: &Campaign,
+    view: &super::map::MapView,
+    sidebar: &super::sidebar::Sidebar,
+) -> bool {
+    match button {
+        HudButton::AutoFlight => campaign.fleet.auto_flight,
+        HudButton::JumpOut => false,
+        HudButton::FreeCamera => view.free(),
+        HudButton::List => sidebar.open,
+        HudButton::Speed(speed) => campaign.speed == speed,
+    }
+}
+
+/// The lines of the player panel: a label, its value and the value's colour.
+fn player_lines(campaign: &Campaign) -> Vec<(&'static str, String, Color)> {
+    let mut lines = vec![
+        ("Credits", campaign.player.credits.to_string(), VALUE),
+        (
+            "Hold",
+            format!(
+                "{:.0} / {:.0}",
+                campaign.cargo_volume(),
+                campaign.player.capacity
+            ),
+            VALUE,
+        ),
+    ];
+    let ships = campaign.ships.len();
+    let damaged = campaign
+        .ships
+        .iter()
+        .filter(|ship| ship.condition.is_some())
+        .count();
+    lines.push(if damaged > 0 {
+        (
+            "Ships",
+            format!("{ships}  ({damaged} damaged)"),
+            crate::render::style::WARNING,
+        )
+    } else {
+        ("Ships", ships.to_string(), VALUE)
+    });
+    if campaign.player.fatigue > 0.05 {
+        lines.push((
+            "Fatigue",
+            format!("{:.1}", campaign.player.fatigue),
+            crate::render::style::WARNING,
+        ));
+    }
+    lines
 }
 
 /// The selected target as one line: what it is, how far, and how long the
@@ -212,140 +366,134 @@ fn trip_readout(campaign: &alpha_campaign::Campaign, cursor: Vec2, reach: f32) -
 }
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // the clock is never negative
-#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    clippy::type_complexity,
+    clippy::too_many_lines
+)]
 fn update(
     campaign: Res<ActiveCampaign>,
     notice: Res<CampaignNotice>,
     time: Res<Time<Real>>,
     window: Query<&Window, With<PrimaryWindow>>,
     camera: Query<(&Camera, &GlobalTransform, &Projection), With<Camera2d>>,
-    mut status: Query<
-        &mut Text,
-        (
-            With<StatusText>,
-            Without<WarningText>,
-            Without<PurseText>,
-            Without<ButtonLabel>,
-        ),
-    >,
-    mut purse: Query<
-        &mut Text,
-        (
-            With<PurseText>,
-            Without<WarningText>,
-            Without<StatusText>,
-            Without<ButtonLabel>,
-        ),
-    >,
-    mut warning: Query<
-        &mut Text,
-        (
-            With<WarningText>,
-            Without<StatusText>,
-            Without<PurseText>,
-            Without<ButtonLabel>,
-        ),
-    >,
-    mut target_text: Query<
-        &mut Text,
-        (
-            With<TargetText>,
-            Without<WarningText>,
-            Without<StatusText>,
-            Without<PurseText>,
-            Without<ButtonLabel>,
-        ),
-    >,
     view: Res<super::map::MapView>,
     sidebar: Res<super::sidebar::Sidebar>,
-    mut buttons: Query<(&HudButton, &mut Node, &mut BackgroundColor, &mut Outline)>,
-    mut button_labels: Query<(&ButtonLabel, &mut Text)>,
+    mut texts: Query<(&Slot, &mut Text, &mut TextColor, &mut Node), Without<HudButton>>,
+    mut rows: Query<(&Slot, &mut Node), (Without<Text>, Without<HudButton>)>,
+    mut buttons: Query<(&HudButton, &mut Node, &mut BackgroundColor, &mut Outline), Without<Slot>>,
 ) {
     let campaign = &campaign.0;
     let whole_days = campaign.day.floor();
     let hour = ((campaign.day - whole_days) * 24.0).floor();
-    if let Ok(mut text) = status.single_mut() {
-        let line = format!(
-            "{} ({})   Day {}  {:02}:00   {}",
-            campaign.here.system.name,
-            campaign.here.system.well.class.to_uppercase(),
-            whole_days as u64,
-            hour as u32,
-            campaign.speed.label(),
-        );
+    let status = format!(
+        "{} ({})   Day {}  {:02}:00",
+        campaign.here.system.name,
+        campaign.here.system.well.class.to_uppercase(),
+        whole_days as u64,
+        hour as u32,
+    );
+    let player = player_lines(campaign);
+    let readout = match (window.single(), camera.single()) {
+        (Ok(window), Ok((camera, transform, projection))) => {
+            let scale = match projection {
+                Projection::Orthographic(ortho) => ortho.scale,
+                _ => 1.0,
+            };
+            cursor_world(window, camera, transform)
+                .and_then(|cursor| trip_readout(campaign, cursor, 40.0 * scale))
+        }
+        _ => None,
+    };
+    let notice_line = if time.elapsed_secs() < notice.until {
+        notice.text.clone()
+    } else {
+        readout.unwrap_or_default()
+    };
+    for (slot, mut text, mut color, mut node) in &mut texts {
+        let (line, tint) = match *slot {
+            Slot::Status => (status.clone(), VALUE),
+            Slot::PlayerLabel(index) => (
+                player
+                    .get(index)
+                    .map_or_else(String::new, |(name, _, _)| (*name).to_owned()),
+                DIM,
+            ),
+            Slot::Player(index) => player
+                .get(index)
+                .map_or((String::new(), VALUE), |(_, value, tint)| {
+                    (value.clone(), *tint)
+                }),
+            Slot::PlayerRow(_) => continue,
+            Slot::Region => (campaign.region().to_string(), DIM),
+            Slot::Target => (target_line(campaign), VALUE),
+            Slot::Notice => (notice_line.clone(), crate::render::style::WARNING),
+            Slot::Button(button) => (
+                match button {
+                    HudButton::AutoFlight if campaign.fleet.auto_flight => "Auto-flight: on",
+                    HudButton::AutoFlight => "Auto-flight: off",
+                    HudButton::JumpOut => "Jump out (J)",
+                    HudButton::FreeCamera if view.free() => "Free camera: on",
+                    HudButton::FreeCamera => "Free camera: off",
+                    HudButton::List if sidebar.open => "<",
+                    HudButton::List => ">",
+                    HudButton::Speed(TimeSpeed::Paused) => "||",
+                    HudButton::Speed(speed) => speed.label(),
+                }
+                .to_owned(),
+                if button == HudButton::List {
+                    DIM
+                } else {
+                    kit::toggle_text(is_lit(button, campaign, &view, &sidebar))
+                },
+            ),
+        };
         if text.0 != line {
-            text.0 = line;
+            text.0.clone_from(&line);
+        }
+        if color.0 != tint {
+            color.0 = tint;
+        }
+        // An empty line takes no room.
+        let display = if line.is_empty() {
+            Display::None
+        } else {
+            Display::Flex
+        };
+        if node.display != display {
+            node.display = display;
         }
     }
-    if let Ok(mut text) = purse.single_mut() {
-        let line = format!(
-            "Credits {}   Hold {:.0}/{:.0}",
-            campaign.player.credits,
-            campaign.cargo_volume(),
-            campaign.player.capacity
-        );
-        if text.0 != line {
-            text.0 = line;
-        }
-    }
-    if let Ok(mut text) = target_text.single_mut() {
-        let line = target_line(campaign);
-        if text.0 != line {
-            text.0 = line;
+    for (slot, mut node) in &mut rows {
+        if let Slot::PlayerRow(index) = *slot {
+            let display = if index < player.len() {
+                Display::Flex
+            } else {
+                Display::None
+            };
+            if node.display != display {
+                node.display = display;
+            }
         }
     }
     for (button, mut node, mut background, mut outline) in &mut buttons {
-        let (shown, lit) = match button {
-            HudButton::AutoFlight => (campaign.fleet.target.is_some(), campaign.fleet.auto_flight),
-            HudButton::JumpOut => (campaign.can_jump_out(), false),
-            HudButton::FreeCamera => (true, view.free()),
-            HudButton::List => (true, sidebar.open),
+        let lit = is_lit(*button, campaign, &view, &sidebar);
+        let shown = match *button {
+            HudButton::AutoFlight => campaign.fleet.target.is_some(),
+            HudButton::JumpOut => campaign.can_jump_out(),
+            _ => true,
         };
         let display = if shown { Display::Flex } else { Display::None };
         if node.display != display {
             node.display = display;
         }
-        background.0 = kit::button_background(lit, lit);
-        outline.color = kit::button_outline(lit, lit);
-    }
-    for (button, mut text) in &mut button_labels {
-        let line = match button.0 {
-            HudButton::AutoFlight if campaign.fleet.auto_flight => "Auto-flight: on",
-            HudButton::AutoFlight => "Auto-flight: off",
-            HudButton::JumpOut => "Jump out (J)",
-            HudButton::FreeCamera if view.free() => "Free camera: on",
-            HudButton::FreeCamera => "Free camera: off",
-            HudButton::List if sidebar.open => "List (L): on",
-            HudButton::List => "List (L): off",
-        };
-        if text.0 != line {
-            line.clone_into(&mut text.0);
-        }
-    }
-    if let Ok(mut text) = warning.single_mut() {
-        let beyond = campaign.distance_from_star() > campaign.here.system.edge_radius;
-        let readout = match (window.single(), camera.single()) {
-            (Ok(window), Ok((camera, transform, projection))) => {
-                let scale = match projection {
-                    Projection::Orthographic(ortho) => ortho.scale,
-                    _ => 1.0,
-                };
-                cursor_world(window, camera, transform)
-                    .and_then(|cursor| trip_readout(campaign, cursor, 40.0 * scale))
-            }
-            _ => None,
-        };
-        let line = if time.elapsed_secs() < notice.until {
-            notice.text.clone()
-        } else if let Some(prompt) = readout {
-            prompt
-        } else if beyond {
-            "Beyond the edge of the galaxy. There is nothing out here.".to_owned()
+        if *button == HudButton::List {
+            // The list's tab has no box of its own.
+            background.0 = Color::NONE;
+            outline.color = Color::NONE;
         } else {
-            String::new()
-        };
-        if text.0 != line {
-            text.0 = line;
+            background.0 = kit::toggle_background(lit);
+            outline.color = kit::toggle_outline(lit);
         }
     }
 }
