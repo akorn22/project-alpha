@@ -141,23 +141,45 @@ pub fn scenario(
     enemy_name: &str,
     breakaway: Option<Side>,
 ) -> ScenarioDef {
-    // In a breakaway round the fleeing side starts by the pursuer's edge,
-    // facing its own, and has to cross the arena to leave.
+    // Normally each side starts on its own half, facing the other. In a
+    // breakaway round the fleeing side starts on the pursuer's half facing its
+    // own edge, and the pursuer starts at its own edge behind it (the game
+    // flies it in from there), so the chase runs across the whole arena.
     let edge = ARENA.x * 0.5 - EDGE_INSET;
+    let start_x = |side: Side, index: usize| -> f32 {
+        let stagger = if index > 0 { 150.0 } else { 0.0 };
+        let x = match breakaway {
+            None => SIDE_X + stagger,
+            Some(fleer) if fleer == side => -(SIDE_X + stagger),
+            Some(_) => edge,
+        };
+        match side {
+            Side::Player => -x,
+            Side::Enemy => x,
+        }
+    };
+    let heading = |side: Side| -> f32 {
+        let towards_enemy = match side {
+            Side::Player => 0.0,
+            Side::Enemy => std::f32::consts::PI,
+        };
+        if breakaway == Some(side) {
+            towards_enemy + std::f32::consts::PI
+        } else {
+            towards_enemy
+        }
+    };
     let mut ships = player_ships
         .iter()
         .cloned()
         .enumerate()
         .map(|(index, ship)| {
             let ai = (index > 0).then_some(AiOrder::Chase);
-            if breakaway == Some(Side::Player) {
-                return placed(ship, edge, lane(index), std::f32::consts::PI, ai);
-            }
             placed(
                 ship,
-                -SIDE_X - 200.0 * f32::from(u8::from(index > 0)),
+                start_x(Side::Player, index),
                 lane(index),
-                0.0,
+                heading(Side::Player),
                 ai,
             )
         });
@@ -168,15 +190,17 @@ pub fn scenario(
         .cloned()
         .enumerate()
         .map(|(index, ship)| {
-            if breakaway == Some(Side::Enemy) {
-                return placed(ship, -edge, lane(index), 0.0, Some(AiOrder::Retreat));
-            }
+            let ai = if breakaway == Some(Side::Enemy) {
+                AiOrder::Retreat
+            } else {
+                AiOrder::Chase
+            };
             placed(
                 ship,
-                SIDE_X + 150.0 * f32::from(u8::from(index > 0)),
+                start_x(Side::Enemy, index),
                 lane(index),
-                std::f32::consts::PI,
-                Some(AiOrder::Chase),
+                heading(Side::Enemy),
+                Some(ai),
             )
         })
         .collect();

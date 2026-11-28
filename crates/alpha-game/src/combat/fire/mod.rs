@@ -153,15 +153,18 @@ pub(super) fn fire_weapons(
     mut ids: ResMut<ProjectileIds>,
     rules: Option<Res<CombatRules>>,
     mut fx: MessageWriter<FxEvent>,
-    mut ships: Query<(
-        Entity,
-        &mut ShipBody,
-        &mut ShipSystems,
-        &Team,
-        &SelectedTarget,
-        &mut FireRequest,
-        Option<&mut ShipEnergy>,
-    )>,
+    mut ships: Query<
+        (
+            Entity,
+            &mut ShipBody,
+            &mut ShipSystems,
+            &Team,
+            &SelectedTarget,
+            &mut FireRequest,
+            Option<&mut ShipEnergy>,
+        ),
+        Without<crate::ship::Shrouded>,
+    >,
 ) {
     let beam_interval = rules.as_ref().map_or(0.1, |rules| {
         rules.beam_pulse_interval.max(alpha_sim::FIXED_DT)

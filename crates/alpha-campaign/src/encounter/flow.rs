@@ -976,9 +976,14 @@ pub(crate) mod tests {
         let round = campaign.round().unwrap();
         assert_eq!(round.breakaway(), Some(Side::Player));
         assert_eq!(round.player_slots(), &[0, 1], "the reserve has to run too");
+        let (fleer, pursuer) = (scenario.player.position.x, scenario.hostiles[0].position.x);
         assert!(
-            scenario.player.position.x > scenario.hostiles[0].position.x,
-            "the fleeing ships start past the pursuers"
+            fleer > 0.0 && fleer < pursuer,
+            "the fleeing ships start on the pursuer's half, ahead of it"
+        );
+        assert!(
+            (scenario.player.heading - std::f32::consts::PI).abs() < 1e-6,
+            "facing their own edge"
         );
         assert!((campaign.player.fatigue - 1.0).abs() < 1e-9);
         assert!((fleet(&campaign, pirate).fatigue - 1.0).abs() < 1e-9);

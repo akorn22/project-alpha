@@ -51,6 +51,11 @@ pub use systems::{Jamming, ShipSystems};
 
 pub struct ShipPlugin;
 
+/// A ship flying into or out of a campaign round: it cannot be hit, collide,
+/// fire, be targeted or be steered until it is through.
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct Shrouded;
+
 /// A ship left the fight without being destroyed (a campaign retreat). Sent
 /// as its entity is despawned, so the HUD does not report it as destroyed.
 #[derive(Message, Debug, Clone, Copy)]

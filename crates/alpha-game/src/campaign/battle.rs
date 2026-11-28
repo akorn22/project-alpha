@@ -7,6 +7,7 @@ use bevy::prelude::*;
 use std::fmt::Write as _;
 
 use super::ActiveCampaign;
+use super::transit::Transit;
 use crate::content::GameContent;
 use crate::ship::arena::SpawnSlot;
 use crate::ship::fleet::{FleetCommand, FleetOrder};
@@ -120,7 +121,10 @@ fn begin_tally(mut commands: Commands, battle: Res<CampaignBattle>) {
     }));
 }
 
-fn update_tally(mut tally: ResMut<BattleTally>, ships: Query<(&SpawnSlot, &Health, &ShipSystems)>) {
+fn update_tally(
+    mut tally: ResMut<BattleTally>,
+    ships: Query<(&SpawnSlot, &Health, &ShipSystems, Option<&Transit>)>,
+) {
     let tally = &mut tally.0;
     // A ship that left at its edge keeps that fate; everything else is
     // destroyed unless it is still in the arena.
@@ -129,8 +133,9 @@ fn update_tally(mut tally: ResMut<BattleTally>, ships: Query<(&SpawnSlot, &Healt
             *fate = Fate::Destroyed;
         }
     }
-    for (slot, health, systems) in &ships {
-        if health.is_destroyed() {
+    for (slot, health, systems, transit) in &ships {
+        // A ship flying out has already left the round.
+        if health.is_destroyed() || transit.is_some_and(|transit| transit.leaving) {
             continue;
         }
         let side = match slot.team {
@@ -150,6 +155,7 @@ fn update_tally(mut tally: ResMut<BattleTally>, ships: Query<(&SpawnSlot, &Healt
 fn end_round(
     mut commands: Commands,
     tally: Res<BattleTally>,
+    transits: Query<&Transit>,
     campaign: Option<ResMut<ActiveCampaign>>,
     content: Res<GameContent>,
     time: Res<Time<Real>>,
@@ -157,7 +163,10 @@ fn end_round(
     mut next: ResMut<NextState<AppState>>,
 ) {
     let in_arena = |fates: &[Fate]| fates.iter().any(|fate| matches!(fate, Fate::Survived(_)));
-    if in_arena(&tally.0.player) && in_arena(&tally.0.enemy) {
+    // Let the last ships fly out before leaving the arena.
+    if in_arena(&tally.0.player) && in_arena(&tally.0.enemy)
+        || transits.iter().any(|transit| transit.leaving)
+    {
         return;
     }
     commands.remove_resource::<CampaignBattle>();

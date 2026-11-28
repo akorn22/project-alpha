@@ -128,6 +128,7 @@ type ShipQuery<'w, 's> = Query<
         &'static Team,
         Option<&'static Health>,
     ),
+    Without<crate::ship::Shrouded>,
 >;
 
 /// A ship as a projectile target: entity, position, heading, hull, velocity,

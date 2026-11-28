@@ -23,15 +23,18 @@ pub fn ship_collisions(
     mut fx: MessageWriter<FxEvent>,
     rules: Option<Res<CombatRules>>,
     mut sets: ParamSet<(
-        Query<(Entity, &ShipBody, &Health)>,
-        Query<(
-            Entity,
-            &mut ShipBody,
-            &mut Health,
-            &mut ShipSystems,
-            Option<&PlayerShip>,
-            Option<&mut ShipEnergy>,
-        )>,
+        Query<(Entity, &ShipBody, &Health), Without<crate::ship::Shrouded>>,
+        Query<
+            (
+                Entity,
+                &mut ShipBody,
+                &mut Health,
+                &mut ShipSystems,
+                Option<&PlayerShip>,
+                Option<&mut ShipEnergy>,
+            ),
+            Without<crate::ship::Shrouded>,
+        >,
     )>,
     mut next: ResMut<NextState<AppState>>,
     campaign_battle: Option<Res<crate::campaign::CampaignBattle>>,

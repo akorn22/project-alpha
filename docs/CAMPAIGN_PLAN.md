@@ -474,9 +474,10 @@ system, then the economy balance pass. Combat balance stays deferred.
 * **Success** ends the encounter; the pursuer cannot move on the map for
   `stun_days` and the usual respite applies. If the player got away from it,
   the player cannot engage anyone while stunned either.
-* **Failure** is a breakaway round: every ship of the fleeing side deploys near
-  the pursuer's edge facing its own, the pursuer deploys its chosen ships (all
-  of them if it chose none). Fleeing wingmen start under the fleet's retreat
+* **Failure** is a breakaway round: every ship of the fleeing side starts on
+  the pursuer's half facing its own edge (changed in step 6; it first started
+  behind the pursuer, which let it shoot the pursuer in the back), the pursuer
+  deploys its chosen ships (all of them if it chose none) at its own edge. Fleeing wingmen start under the fleet's retreat
   order; fleeing hostiles get the new `AiOrder::Retreat`, fly to their edge and
   leave there.
 * **Traders** the player attacks always try to flee when the player chooses to
@@ -489,3 +490,21 @@ system, then the economy balance pass. Combat balance stays deferred.
   applied to every ship as it enters a round, reinforcements included. The
   pre-battle screen shows both sides' fatigue and the chance to flee.
 * New save fields (fatigue, stun) default to zero, so older saves still load.
+
+### As built (C8b, step 6: fly-in, fly-out and the breakaway layout)
+
+Added after playing step 5.
+
+* A breakaway round places the fleeing side ahead, on the pursuer's half,
+  facing its own edge; the pursuer starts at its own edge behind it.
+* Every ship entering a round, at its start or as a reinforcement, appears
+  2,000 units beyond its side's edge and flies to its place at 700 u/s with
+  engines on full; a round's ships keep their formation because they all start
+  the same distance out. The fleeing side of a breakaway round starts in place.
+* A retreating ship flies out past its edge the same way and is gone once
+  there; control passes on at once, and the round ends only after the last one
+  is out.
+* Ships in transit are `Shrouded`: projectiles and beams, collisions, target
+  selection, firing and player input all skip them, and a pulsing ring marks
+  them. The motion is scripted (`campaign::transit`) and applied after the
+  flight step, so the arena border cannot push them about.

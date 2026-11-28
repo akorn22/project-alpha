@@ -849,8 +849,13 @@ attitude. Reputation was decided in 0034 but never built.
 * From the pre-battle screen a side can re-engage or try to **flee**. The odds
   come from the fleeing side's slowest ship against the pursuer's fastest, minus
   fatigue. Success leaves the pursuer stunned on the map for a few seconds.
-  Failure starts a breakaway round: the fleeing ships deploy by the pursuer's
-  edge with the retreat order set.
+  Failure starts a breakaway round: the fleeing ships start on the pursuer's
+  half facing their own edge, with the retreat order set, and the pursuer flies
+  in from its own edge behind them.
+* Ships enter a round by flying in from beyond their own edge (in formation at
+  the start, one by one as reinforcements) and leave by flying out past it.
+  While doing so they are shrouded: they cannot be hit, fire, be targeted or be
+  steered. Only the fleeing side of a breakaway round starts in place.
 * **Fatigue** builds on every side with each re-engage and breakaway round. Each
   level cuts thrust, weapon recharge and shield regeneration by a few percent,
   and it decays over game days.

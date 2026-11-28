@@ -10,6 +10,7 @@ mod prebattle;
 mod reserves;
 mod retreat;
 mod station;
+mod transit;
 
 use alpha_campaign::{Campaign, TimeSpeed, generate};
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
@@ -66,6 +67,7 @@ impl Plugin for CampaignPlugin {
                 reserves::ReservesPlugin,
                 retreat::RetreatPlugin,
                 station::StationPlugin,
+                transit::TransitPlugin,
             ))
             .add_systems(OnEnter(AppState::Campaign), start)
             .add_systems(OnExit(AppState::Campaign), leave)

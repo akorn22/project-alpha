@@ -9,10 +9,11 @@ use alpha_content::defs::AiOrder;
 use bevy::prelude::*;
 
 use super::battle::{BattleTally, CampaignBattle};
+use super::transit::exit;
 use crate::ship::arena::{Arena, SpawnSlot};
 use crate::ship::fleet::{FleetCommand, FleetOrder};
 use crate::ship::{
-    AiAvoid, AiPilot, AiTarget, Health, PlayerShip, ShipBody, ShipLeft, ShipSystems, Team,
+    AiAvoid, AiPilot, AiTarget, Health, PlayerShip, ShipBody, ShipSystems, Shrouded, Team,
     condition_of,
 };
 use crate::state::AppState;
@@ -72,13 +73,16 @@ fn spawn_prompt(mut commands: Commands) {
     ));
 }
 
-/// Take a ship out of the round: it keeps its damage and can fight again.
+/// Take a ship out of the round: it keeps its damage and can fight again. It
+/// flies out past its edge under the shroud and is gone once there.
+#[allow(clippy::too_many_arguments)]
 fn leave(
     commands: &mut Commands,
-    left: &mut MessageWriter<ShipLeft>,
     tally: &mut BattleTally,
+    arena: &Arena,
     entity: Entity,
     slot: SpawnSlot,
+    body: &ShipBody,
     health: &Health,
     systems: &ShipSystems,
 ) {
@@ -90,8 +94,10 @@ fn leave(
         *fate = Fate::Retreated(condition_of(health, systems));
     }
     info!(team = ?slot.team, slot = slot.index, "ship retreated");
-    left.write(ShipLeft(entity));
-    commands.entity(entity).despawn();
+    commands
+        .entity(entity)
+        .remove::<(PlayerShip, AiPilot, AiTarget, AiAvoid)>()
+        .insert((exit(arena, slot.team, body.state.pos), Shrouded));
 }
 
 #[allow(clippy::type_complexity)]
@@ -100,8 +106,10 @@ fn player_retreat(
     keys: Res<ButtonInput<KeyCode>>,
     arena: Option<Res<Arena>>,
     mut tally: ResMut<BattleTally>,
-    mut left: MessageWriter<ShipLeft>,
-    player: Query<(Entity, &SpawnSlot, &ShipBody, &Health, &ShipSystems), With<PlayerShip>>,
+    player: Query<
+        (Entity, &SpawnSlot, &ShipBody, &Health, &ShipSystems),
+        (With<PlayerShip>, Without<Shrouded>),
+    >,
 ) {
     if !keys.just_pressed(KeyCode::KeyY) {
         return;
@@ -112,10 +120,11 @@ fn player_retreat(
     if arena.at_retreat_edge(slot.team, body.state.pos) && can_retreat(body, systems) {
         leave(
             &mut commands,
-            &mut left,
             &mut tally,
+            &arena,
             entity,
             *slot,
+            body,
             health,
             systems,
         );
@@ -128,15 +137,17 @@ fn ordered_retreat(
     command: Res<FleetCommand>,
     arena: Option<Res<Arena>>,
     mut tally: ResMut<BattleTally>,
-    mut left: MessageWriter<ShipLeft>,
-    pilots: Query<(
-        Entity,
-        &SpawnSlot,
-        &AiPilot,
-        &ShipBody,
-        &Health,
-        &ShipSystems,
-    )>,
+    pilots: Query<
+        (
+            Entity,
+            &SpawnSlot,
+            &AiPilot,
+            &ShipBody,
+            &Health,
+            &ShipSystems,
+        ),
+        Without<Shrouded>,
+    >,
 ) {
     let Some(arena) = arena else {
         return;
@@ -151,10 +162,11 @@ fn ordered_retreat(
         {
             leave(
                 &mut commands,
-                &mut left,
                 &mut tally,
+                &arena,
                 entity,
                 *slot,
+                body,
                 health,
                 systems,
             );
@@ -190,9 +202,10 @@ fn take_over(
     info!(?entity, "control passes to another ship");
 }
 
+#[allow(clippy::type_complexity)]
 fn update_prompt(
     arena: Option<Res<Arena>>,
-    player: Query<(&SpawnSlot, &ShipBody, &ShipSystems), With<PlayerShip>>,
+    player: Query<(&SpawnSlot, &ShipBody, &ShipSystems), (With<PlayerShip>, Without<Shrouded>)>,
     mut prompt: Query<&mut Text, With<RetreatPrompt>>,
 ) {
     let Ok(mut text) = prompt.single_mut() else {

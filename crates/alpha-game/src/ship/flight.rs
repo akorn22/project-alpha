@@ -107,7 +107,7 @@ fn read_pilot_input(
     mut systems: Query<&mut ShipSystems, With<PlayerShip>>,
     mut selected: Query<&mut SelectedTarget, With<PlayerShip>>,
     mut shields: Query<&mut Health, With<PlayerShip>>,
-    ships: Query<(Entity, &ShipBody, &Team)>,
+    ships: Query<(Entity, &ShipBody, &Team), Without<super::Shrouded>>,
     state: Res<State<AppState>>,
     paused: Res<Paused>,
     tactical: Res<Tactical>,
@@ -222,10 +222,14 @@ fn read_pilot_input(
     pilot.fire = keys.pressed(KeyCode::Space) || mouse.pressed(MouseButton::Left);
 }
 
+#[allow(clippy::type_complexity)]
 fn apply_player_input(
     pilot: Res<PilotInput>,
     assist: Res<AutoStabilize>,
-    mut player: Query<(&mut ShipBody, &mut FireRequest, &ShipSystems), With<PlayerShip>>,
+    mut player: Query<
+        (&mut ShipBody, &mut FireRequest, &ShipSystems),
+        (With<PlayerShip>, Without<super::Shrouded>),
+    >,
 ) {
     let translating = pilot.control.throttle != 0.0 || pilot.control.strafe != 0.0;
     for (mut body, mut fire, systems) in &mut player {
@@ -284,7 +288,7 @@ fn clear_dead_targets(mut selected: Query<&mut SelectedTarget>, health: Query<&H
 #[allow(clippy::type_complexity)]
 fn select_ai_targets(
     command: Res<FleetCommand>,
-    ships: Query<(Entity, &ShipBody, &Team)>,
+    ships: Query<(Entity, &ShipBody, &Team), Without<super::Shrouded>>,
     mut ai: Query<
         (
             Entity,
