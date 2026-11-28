@@ -407,3 +407,21 @@ system, then the economy balance pass. Combat balance stays deferred.
   down costs about 71,700 to repair, against a new Tender hull at 114,000 and a
   starting purse of 2,000. Item prices themselves are the balance question
   (C11).
+
+### As built (C8b, steps 1 and 2: encounter model and pre-battle screen)
+
+* `alpha-campaign::encounter::flow` holds the encounter: `Encounter<PreBattle>`
+  and `Encounter<Round>` share per-ship statuses (reserve, deployed, destroyed)
+  for both sides and a round count; `EncounterState` is the phase the campaign
+  is in. The clock does not advance during an encounter, and a save is refused.
+* A hostile fleet that catches the player, or the player pressing **G** near
+  any fleet (within 120 units), opens the pre-battle screen. The player toggles
+  who takes part (Space) and fights (Enter); an attack the player started can
+  be called off (Esc) before the first round, which gives the usual respite.
+* A round fights only the deployed ships. Damage is written back after every
+  round. While both sides have ships left the encounter returns to the
+  pre-battle screen; when one side has none it ends with the usual salvage,
+  loot and losses. A lost flagship with ships left in reserve or alive no
+  longer ends the encounter.
+* The NPC side deploys everything for now (marked as a shortcut). Reserves
+  during a round, retreat, flee and fatigue are the next steps.
