@@ -7,7 +7,7 @@ mod flow;
 
 pub use flow::{
     ENGAGE_RADIUS, Encounter, EncounterState, EngageError, Fate, PreBattle, Round, RoundResult,
-    Status,
+    Side, Status,
 };
 
 use crate::campaign::Campaign;
@@ -35,6 +35,8 @@ const REBUILD_RETRY_DAYS: f64 = 4.0;
 const ARENA: Vec2 = Vec2::new(4400.0, 2800.0);
 const SIDE_X: f32 = 900.0;
 const LANE: f32 = 350.0;
+/// How far inside the arena's side edge reinforcements appear.
+const EDGE_INSET: f32 = 250.0;
 
 /// A destroyed fleet, waiting to be built again from goods.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -83,6 +85,17 @@ fn placed(mut spawn: ShipSpawn, x: f32, y: f32, heading: f32, ai: Option<AiOrder
     spawn.heading = heading;
     spawn.ai = ai;
     spawn
+}
+
+/// A reserve ship of `side` joining a round as arena slot `slot`: at the side's
+/// own edge of the arena, facing the other side.
+fn reinforcement(ship: ShipSpawn, side: Side, slot: usize) -> ShipSpawn {
+    let edge = ARENA.x * 0.5 - EDGE_INSET;
+    let (x, heading) = match side {
+        Side::Player => (-edge, 0.0),
+        Side::Enemy => (edge, std::f32::consts::PI),
+    };
+    placed(ship, x, lane(slot), heading, Some(AiOrder::Chase))
 }
 
 /// The arena scenario for the player's ships against `enemy_ships` of the

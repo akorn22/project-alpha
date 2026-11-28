@@ -6,7 +6,7 @@
 //! part or start a round, and only an [`Encounter<Round>`] can take a round's
 //! result. [`EncounterState`] holds whichever phase the campaign is in.
 
-use super::{BattleResult, scenario};
+use super::{BattleResult, reinforcement, scenario};
 use crate::campaign::{Campaign, TimeSpeed};
 use crate::encounter::Aftermath;
 use crate::fleets::FleetId;
@@ -14,6 +14,13 @@ use alpha_content::prelude::{ScenarioDef, ShipCondition, ShipSpawn};
 
 /// The player can engage a fleet this close, in system units.
 pub const ENGAGE_RADIUS: f64 = 120.0;
+
+/// One side of an encounter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Player,
+    Enemy,
+}
 
 /// Where one ship of a side stands in the encounter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -209,6 +216,34 @@ impl Encounter<Round> {
         &self.phase.enemy_slots
     }
 
+    /// The ships of `side` held back from this round.
+    pub fn reserves(&self, side: Side) -> impl Iterator<Item = usize> + '_ {
+        let statuses = match side {
+            Side::Player => &self.core.player,
+            Side::Enemy => &self.core.enemy,
+        };
+        statuses
+            .iter()
+            .enumerate()
+            .filter(|(_, status)| **status == Status::Reserve)
+            .map(|(index, _)| index)
+    }
+
+    /// Bring the reserve ship at `index` of `side` into the round. Returns its
+    /// new arena slot, or `None` if it is not in reserve.
+    fn deploy(&mut self, side: Side, index: usize) -> Option<usize> {
+        let (statuses, slots) = match side {
+            Side::Player => (&mut self.core.player, &mut self.phase.player_slots),
+            Side::Enemy => (&mut self.core.enemy, &mut self.phase.enemy_slots),
+        };
+        if statuses.get(index) != Some(&Status::Reserve) {
+            return None;
+        }
+        statuses[index] = Status::Deployed;
+        slots.push(index);
+        Some(slots.len() - 1)
+    }
+
     /// Record which ships the round destroyed. Every survivor is available for
     /// the next round again.
     fn finish(mut self, result: &RoundResult) -> AfterRound {
@@ -242,6 +277,36 @@ impl Campaign {
     #[must_use]
     pub fn encounter(&self) -> Option<&EncounterState> {
         self.encounter.as_ref()
+    }
+
+    /// The round being fought, if the encounter is in one.
+    #[must_use]
+    pub fn round(&self) -> Option<&Encounter<Round>> {
+        match &self.encounter {
+            Some(EncounterState::Round(round)) => Some(round),
+            _ => None,
+        }
+    }
+
+    /// Send the reserve ship at `index` of `side` into the round being fought.
+    /// Returns its arena slot and the ship, placed at its side's own edge of
+    /// the arena; `None` when there is no round or the ship is not in reserve.
+    pub fn reinforce(&mut self, side: Side, index: usize) -> Option<(usize, ShipSpawn)> {
+        let Some(EncounterState::Round(round)) = &mut self.encounter else {
+            return None;
+        };
+        let fleet = round.fleet();
+        let slot = round.deploy(side, index)?;
+        let ship = match side {
+            Side::Player => self.ships.get(index)?,
+            Side::Enemy => self
+                .fleets
+                .iter()
+                .find(|f| f.id == fleet)?
+                .ships
+                .get(index)?,
+        };
+        Some((slot, reinforcement(ship.clone(), side, slot)))
     }
 
     /// The pre-battle phase, if the encounter is in it.
@@ -573,5 +638,50 @@ mod tests {
             fleet.engaged_until > campaign.day,
             "it leaves the player be"
         );
+    }
+
+    #[test]
+    fn a_reserve_joins_the_round_at_its_own_edge() {
+        let db = db();
+        let (mut campaign, pirate) = beside_pirate(&db);
+        campaign.engage(pirate).unwrap();
+        campaign.pre_battle().unwrap().set_deployed(1, false);
+        let scenario = campaign.fight().unwrap();
+        assert_eq!(
+            campaign
+                .round()
+                .unwrap()
+                .reserves(Side::Player)
+                .collect::<Vec<_>>(),
+            vec![1]
+        );
+        assert_eq!(
+            campaign.reinforce(Side::Player, 0),
+            None,
+            "already fighting"
+        );
+        assert_eq!(
+            campaign.reinforce(Side::Enemy, 0),
+            None,
+            "no enemy reserves"
+        );
+        let (slot, ship) = campaign.reinforce(Side::Player, 1).unwrap();
+        assert_eq!(slot, 1);
+        assert!(
+            ship.position.x < scenario.player.position.x,
+            "behind the line"
+        );
+        assert_eq!(campaign.reinforce(Side::Player, 1), None, "only once");
+        let round = campaign.round().unwrap();
+        assert_eq!(round.player_slots(), &[0, 1]);
+        assert_eq!(round.reserves(Side::Player).count(), 0);
+
+        // The result covers the reinforcement's slot too.
+        let enemies = enemy_ships(&campaign, pirate);
+        let after = campaign.finish_round(&RoundResult {
+            player: vec![Fate::Survived(None), Fate::Destroyed],
+            enemy: vec![Fate::Destroyed; enemies],
+        });
+        assert_eq!(after.unwrap().ships_lost, 1);
     }
 }

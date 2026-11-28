@@ -425,3 +425,17 @@ system, then the economy balance pass. Combat balance stays deferred.
   longer ends the encounter.
 * The NPC side deploys everything for now (marked as a shortcut). Reserves
   during a round, retreat, flee and fatigue are the next steps.
+
+### As built (C8b, step 3: reserves)
+
+* `Campaign::reinforce(side, index)` moves a reserve ship into the round being
+  fought: it gets the next arena slot and starts 250 units inside its side's
+  own edge of the arena, in the next lane.
+* The player's reserves are listed as buttons in the tactical view (Tab); a
+  click sends that ship in as an AI wingman.
+* Once a second, the enemy sends its first reserve in while the structure left
+  on its ships in the round is below the player's. With the NPC side deploying
+  everything (the step 1 shortcut) it has no reserves yet, so the rule only
+  acts once NPC fleets hold ships back.
+* A side whose deployed ships are all gone ends the round even with reserves
+  left; the encounter then returns to the pre-battle screen.

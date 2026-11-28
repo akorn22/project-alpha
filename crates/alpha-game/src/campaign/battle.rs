@@ -22,7 +22,7 @@ pub(crate) struct CampaignBattle {
 /// How every ship of each side stands, by arena slot, refreshed at the end of
 /// every frame so it is exact when combat ends.
 #[derive(Resource, Debug, Clone, Default)]
-struct BattleTally(RoundResult);
+pub(super) struct BattleTally(pub RoundResult);
 
 /// A one-line message about what just happened, shown for a few seconds.
 #[derive(Resource, Debug, Clone, Default)]

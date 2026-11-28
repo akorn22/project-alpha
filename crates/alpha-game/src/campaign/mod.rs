@@ -7,6 +7,7 @@ mod battle;
 mod hud;
 mod map;
 mod prebattle;
+mod reserves;
 mod station;
 
 use alpha_campaign::{Campaign, TimeSpeed, generate};
@@ -61,6 +62,7 @@ impl Plugin for CampaignPlugin {
                 hud::CampaignHudPlugin,
                 battle::BattlePlugin,
                 prebattle::PreBattlePlugin,
+                reserves::ReservesPlugin,
                 station::StationPlugin,
             ))
             .add_systems(OnEnter(AppState::Campaign), start)
