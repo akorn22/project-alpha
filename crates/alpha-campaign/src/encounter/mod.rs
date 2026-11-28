@@ -554,6 +554,52 @@ mod tests {
     }
 
     #[test]
+    fn a_pirate_that_lost_its_prey_flies_back_to_its_belt_instead_of_jumping() {
+        let db = db();
+        let (mut campaign, pirate) = with_pirate(&db);
+        let home = {
+            let fleet = fleet_mut(&mut campaign, pirate);
+            let home = fleet.home.expect("a pirate lurks at a belt");
+            fleet.plan = Plan::Lurk { body: home };
+            fleet.position += DVec2::new(3000.0, 0.0);
+            home
+        };
+        let away = fleet_mut(&mut campaign, pirate).position;
+        crate::fleets::advance(
+            &mut campaign.here.fleets,
+            &campaign.here.system,
+            &mut campaign.here.economy,
+            0.01,
+            0.01,
+            Presence::absent(),
+            1.0,
+        );
+        let after = fleet_mut(&mut campaign, pirate).position;
+        let anchor = campaign.here.system.body_position(home, 0.01);
+        assert!(
+            after.distance(away) < 100.0,
+            "it moved a step, not all the way"
+        );
+        assert!(after.distance(anchor) > 1000.0, "still on its way back");
+        let mut day = 0.01;
+        for _ in 0..2000 {
+            day += 0.01;
+            crate::fleets::advance(
+                &mut campaign.here.fleets,
+                &campaign.here.system,
+                &mut campaign.here.economy,
+                day,
+                0.01,
+                Presence::absent(),
+                1.0,
+            );
+        }
+        let back = fleet_mut(&mut campaign, pirate).position;
+        let belt_at = campaign.here.system.body_position(home, day);
+        assert!(back.distance(belt_at) <= crate::fleets::LURK_RADIUS + 1e-6);
+    }
+
+    #[test]
     fn losing_ships_removes_them_and_losing_them_all_ends_the_campaign() {
         let db = db();
         let (mut campaign, pirate) = with_pirate(&db);

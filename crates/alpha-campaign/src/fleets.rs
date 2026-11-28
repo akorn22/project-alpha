@@ -30,7 +30,7 @@ pub(crate) const MIN_MARGIN: f64 = 0.02;
 /// A trader leaving a system flies out to this multiple of the shell's radius.
 const EXIT_RADIUS: f64 = 1.05;
 /// How far from the belt marker a pirate loiters, in system units.
-const LURK_RADIUS: f64 = 12.0;
+pub(crate) const LURK_RADIUS: f64 = 12.0;
 /// A hostile fleet that sees the player this close leaves its post to
 /// intercept, and gives up beyond the second distance.
 const INTERCEPT_RANGE: f64 = 600.0;
@@ -391,11 +391,11 @@ fn step_fleet(
             }
         }
         Plan::Lurk { body } => {
-            // Hold position near the belt marker as it orbits.
+            // Hold position near the belt marker as it orbits, flying back to
+            // it when something drew the fleet away.
             let anchor =
                 system.body_position(body, day) + DVec2::from_angle(day * 0.7) * LURK_RADIUS;
-            fleet.heading = (anchor - fleet.position).to_angle();
-            fleet.position = anchor;
+            fly(fleet, anchor, dt);
             if sees(fleet, economy, day, player, INTERCEPT_RANGE) {
                 fleet.plan = Plan::Intercept { home: body };
             }
