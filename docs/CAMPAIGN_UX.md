@@ -1,6 +1,6 @@
 # Campaign UX pass
 
-Status: **accepted in DECISIONS 0040; U1 is built (see "As built" at the end).** The UI of the campaign is still the C2 prototype. This is the design for the pass over everything Stage 2 (C8 to C11) added, in nine milestones (U1 to U9), built and handed over one at a time.
+Status: **accepted in DECISIONS 0040; U1 and U2 are built (see "As built" at the end).** The UI of the campaign is still the C2 prototype. This is the design for the pass over everything Stage 2 (C8 to C11) added, in nine milestones (U1 to U9), built and handed over one at a time.
 
 ## Why
 
@@ -27,7 +27,7 @@ The model grew (fights with reserves and fleeing, contracts, a galaxy with jumps
 
 **Camera**
 
-* Free pan (middle-mouse drag, a toggle button, a recentre key) off the player.
+* Free pan (middle-mouse drag, a toggle button, a middle double click to recentre) off the player.
 * Zooming out far enough enters a strategic mode (think the original Supreme Commander): interactibles drawn as screen-constant icons, labels decluttered.
 * An open/closable sidebar lists the system's stations, fleets and bodies, for quick finding and selecting.
 
@@ -112,4 +112,14 @@ An overlay menu on Esc that pauses time; options through the settings screen wit
 * `alpha-game`: `campaign/pick.rs` (`pick`, a world-space hit test with a 14-pixel tolerance, fleets before stations, tested). Left button: a press that starts on an interactible selects it on release and never steers; a short press in empty space sets a waypoint; holding one in empty space (0.18 s) steers towards the cursor. Right-click clears the target. E and G are gone; J stays and a "Jump out (J)" button shows beyond the shell. The HUD (`HudButton`) has the target line (name, distance, trip time, flying or manual), the "Auto-flight: on/off" button and no key hints; the map ignores presses that start on a button (`HoverMap`). Map: the player and NPC fleets and the stations are drawn at their real size; a ring marks the target and a guide arrow around the fleet points at it, bright while auto-flight is on and dim once it is off. The default zoom is 1 world unit per pixel (was 4).
 * Checked in play (dev bridge, seed 3): a click in empty space makes a waypoint with the ring, arrow, target line and button; the button toggles it; holding in empty space steers and leaves the target selected.
 * Not done in U1, on purpose: the minimum pixel size of fleets (2 to 2.5 px) and of stations (4 px) stays as a floor until the strategic map of U2; planets and belts are not selectable (they are not targets in the model); selecting a non-hostile fleet attacks it on touching (the hail of U5 replaces that); the hover card and the sidebar are U3 and U4.
+
+### U2 Camera modes and strategic map
+
+* `MapView` holds `scale`, `focus` (`None` follows the fleet, `Some` is the free camera), `center`, `max_scale` and `saved` (the zoom to return to from the overview). The wheel zooms between the closest zoom and `max_scale`, the zoom where the whole shell fits (`edge_radius * 2.3` over the window); the old unbounded zoom-out is gone.
+* **Free camera:** middle-mouse drag pans (by how far the cursor moved, so it works with any pointer), the HUD button "Free camera: on/off" toggles it, a middle double click (two clicks within 0.35 s without a drag) recentres on the fleet. Steering does not leave it. Pick and the click rules work as before wherever the camera looks.
+* **Overview (Tab):** zooms out to 0.45 of the way to the furthest zoom, centred on the star, with the free camera on; Tab again returns to the zoom and focus from before; the wheel or a pan leaves the overview where it is.
+* **Strategic mode:** from 3 to 7 world units per pixel stations and fleets also get screen-constant icons (a diamond for a station, a chevron pointing along the heading for a fleet), faded in; colours as for the markers (hostile red, shipyards cyan, other stations amber; fleets by standing). `draw_icons` in `map.rs`.
+* **Labels:** they are placed by priority (star, stations, planets, moons, fleets) and one that would overlap a more important one is hidden, so zooming out leaves a readable map instead of a pile of names.
+* Checked in play (dev bridge, seed 3): the overview with icons and decluttered labels, the free camera and a middle-drag pan.
+* Not done: a pan with the keyboard or the screen edge, zoom towards the cursor, and system-marker icons on the interstellar map (those markers are large already).
 

@@ -315,7 +315,7 @@ fn input(
         campaign.speed = campaign.speed.slower();
     }
     if keys.just_pressed(KeyCode::Tab) {
-        view.overview = !view.overview;
+        view.toggle_overview();
     }
 
     let axis = |plus: &[KeyCode], minus: &[KeyCode]| {

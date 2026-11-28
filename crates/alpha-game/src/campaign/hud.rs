@@ -31,6 +31,8 @@ pub(super) enum HudButton {
     AutoFlight,
     /// Jump out of the system; shown beyond its shell.
     JumpOut,
+    /// Look away from the fleet (pan with the middle mouse button).
+    FreeCamera,
 }
 
 #[derive(Component)]
@@ -81,6 +83,7 @@ fn spawn(mut commands: Commands) {
                             ..default()
                         })
                         .with_children(|row| {
+                            spawn_button(row, HudButton::FreeCamera);
                             spawn_button(row, HudButton::AutoFlight);
                             spawn_button(row, HudButton::JumpOut);
                         });
@@ -113,6 +116,7 @@ fn on_button_click(
     click: On<PointerClick>,
     buttons: Query<&HudButton>,
     mut campaign: Option<ResMut<ActiveCampaign>>,
+    mut view: ResMut<super::map::MapView>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     let Ok(button) = buttons.get(click.event_target()) else {
@@ -126,6 +130,10 @@ fn on_button_click(
         HudButton::AutoFlight => {
             let on = !campaign.fleet.auto_flight;
             campaign.set_auto_flight(on);
+        }
+        HudButton::FreeCamera => {
+            let on = !view.free();
+            view.set_free(on);
         }
         HudButton::JumpOut => {
             if campaign.jump().is_ok() {
@@ -236,6 +244,7 @@ fn update(
             Without<ButtonLabel>,
         ),
     >,
+    view: Res<super::map::MapView>,
     mut buttons: Query<(&HudButton, &mut Node, &mut BackgroundColor, &mut Outline)>,
     mut button_labels: Query<(&ButtonLabel, &mut Text)>,
 ) {
@@ -276,6 +285,7 @@ fn update(
         let (shown, lit) = match button {
             HudButton::AutoFlight => (campaign.fleet.target.is_some(), campaign.fleet.auto_flight),
             HudButton::JumpOut => (campaign.can_jump_out(), false),
+            HudButton::FreeCamera => (true, view.free()),
         };
         let display = if shown { Display::Flex } else { Display::None };
         if node.display != display {
@@ -289,6 +299,8 @@ fn update(
             HudButton::AutoFlight if campaign.fleet.auto_flight => "Auto-flight: on",
             HudButton::AutoFlight => "Auto-flight: off",
             HudButton::JumpOut => "Jump out (J)",
+            HudButton::FreeCamera if view.free() => "Free camera: on",
+            HudButton::FreeCamera => "Free camera: off",
         };
         if text.0 != line {
             line.clone_into(&mut text.0);

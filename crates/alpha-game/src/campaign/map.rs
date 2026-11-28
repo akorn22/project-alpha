@@ -24,6 +24,15 @@ use crate::ui::kit::{self, label};
 /// World units per pixel at the closest zoom and the default zoom.
 const MIN_SCALE: f32 = 0.25;
 const DEFAULT_SCALE: f32 = 1.0;
+/// Beyond this zoom (world units per pixel) the map shows strategic icons for
+/// stations and fleets, fully by the second value.
+const STRATEGIC_START: f32 = 3.0;
+const STRATEGIC_FULL: f32 = 7.0;
+/// The overview zooms out this fraction of the way to the furthest zoom: the
+/// planets fill the screen and the shell is cut off (wheel out to see it).
+const OVERVIEW_SHARE: f32 = 0.45;
+/// Size of a strategic icon, in pixels.
+const ICON_PX: f32 = 7.0;
 /// Zoom change per wheel line.
 const ZOOM_STEP: f32 = 1.2;
 /// The sky never goes fully black beyond the shell, so the player can still
@@ -42,8 +51,14 @@ const LABEL_SEPARATION_PX: f32 = 34.0;
 pub struct MapView {
     /// World units per pixel the player has zoomed to.
     pub scale: f32,
-    /// Show the whole system centred on the star.
-    pub overview: bool,
+    /// Where the free camera looks; `None` follows the fleet.
+    pub focus: Option<Vec2>,
+    /// Where the camera is now, in world units (kept by `camera`).
+    pub center: Vec2,
+    /// The furthest zoom-out, where the whole system fits (kept by `camera`).
+    pub max_scale: f32,
+    /// The zoom and focus to go back to when leaving the overview.
+    pub saved: Option<(f32, Option<Vec2>)>,
     /// The place the map's markers were made for; after a jump the map waits
     /// for its rebuild instead of looking up the old place's bodies.
     pub built_for: Option<alpha_campaign::Location>,
@@ -53,7 +68,10 @@ impl Default for MapView {
     fn default() -> Self {
         Self {
             scale: DEFAULT_SCALE,
-            overview: false,
+            focus: None,
+            center: Vec2::ZERO,
+            max_scale: 40.0,
+            saved: None,
             built_for: None,
         }
     }
@@ -64,8 +82,42 @@ fn map_current(campaign: Option<Res<ActiveCampaign>>, view: Res<MapView>) -> boo
 }
 
 impl MapView {
+    /// Zoom by wheel lines. Zooming leaves the overview where it is.
     pub fn zoom_lines(&mut self, lines: f32) {
-        self.scale = (self.scale * ZOOM_STEP.powf(-lines)).max(MIN_SCALE);
+        self.saved = None;
+        self.scale = (self.scale * ZOOM_STEP.powf(-lines)).clamp(MIN_SCALE, self.max_scale);
+    }
+
+    /// Show the whole system, or go back to where the camera was.
+    pub fn toggle_overview(&mut self) {
+        if let Some((scale, focus)) = self.saved.take() {
+            self.scale = scale;
+            self.focus = focus;
+        } else {
+            self.saved = Some((self.scale, self.focus));
+            self.scale = self.max_scale * OVERVIEW_SHARE;
+            self.focus = Some(Vec2::ZERO);
+        }
+    }
+
+    /// Whether the camera is off the fleet.
+    #[must_use]
+    pub fn free(&self) -> bool {
+        self.focus.is_some()
+    }
+
+    /// Leave or enter the free camera; entering it keeps looking where the
+    /// camera is.
+    pub fn set_free(&mut self, on: bool) {
+        self.saved = None;
+        self.focus = on.then_some(self.center);
+    }
+
+    /// Move the free camera by `pixels` on the screen (y down).
+    pub fn pan(&mut self, pixels: Vec2) {
+        self.saved = None;
+        let at = self.focus.unwrap_or(self.center);
+        self.focus = Some(at + Vec2::new(-pixels.x, pixels.y) * self.scale);
     }
 }
 
@@ -102,6 +154,9 @@ enum Marker {
 #[derive(Component, Debug, Clone, Copy)]
 struct MapLabel {
     target: LabelTarget,
+    /// Font size and character count, to tell whether labels overlap.
+    size: f32,
+    chars: usize,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -124,10 +179,12 @@ impl Plugin for MapPlugin {
                 Update,
                 (
                     sync_fleets,
+                    pan,
                     camera,
                     place_markers,
                     place_labels,
                     draw_orbits,
+                    draw_icons,
                     dim_sky,
                 )
                     .chain()
@@ -308,6 +365,18 @@ fn spawn_map(
     }
 }
 
+/// The colour of an NPC fleet: it follows the player's standing with the
+/// fleet's faction.
+fn fleet_color(economy: &alpha_campaign::Economy, fleet: &alpha_campaign::NpcFleet) -> Color {
+    if economy.is_hostile(&fleet.faction) {
+        DANGER
+    } else if economy.is_friendly(&fleet.faction) {
+        Color::srgb(0.4, 0.7, 0.85)
+    } else {
+        Color::srgb(0.7, 0.7, 0.72)
+    }
+}
+
 /// A sprite and a label for one NPC fleet.
 fn spawn_fleet(
     commands: &mut Commands,
@@ -315,14 +384,7 @@ fn spawn_fleet(
     economy: &alpha_campaign::Economy,
     fleet: &alpha_campaign::NpcFleet,
 ) {
-    // The colour follows the player's standing with the fleet's faction.
-    let color = if economy.is_hostile(&fleet.faction) {
-        DANGER
-    } else if economy.is_friendly(&fleet.faction) {
-        Color::srgb(0.4, 0.7, 0.85)
-    } else {
-        Color::srgb(0.7, 0.7, 0.72)
-    };
+    let color = fleet_color(economy, fleet);
     commands.spawn((
         Name::new(fleet.name.clone()),
         Marker::Npc { id: fleet.id },
@@ -383,7 +445,11 @@ fn sync_fleets(
 fn spawn_label(commands: &mut Commands, target: LabelTarget, text: &str, color: Color, size: f32) {
     commands.spawn((
         Name::new("map label"),
-        MapLabel { target },
+        MapLabel {
+            target,
+            size,
+            chars: text.chars().count(),
+        },
         label(text, size, color),
         Node {
             position_type: PositionType::Absolute,
@@ -402,11 +468,54 @@ fn scale_of(projection: &Projection) -> f32 {
     }
 }
 
+/// Two middle clicks within this many seconds, with hardly any drag between,
+/// are a double click.
+const DOUBLE_CLICK_SECS: f32 = 0.35;
+const DOUBLE_CLICK_DRAG_PX: f32 = 4.0;
+
+/// Middle-mouse drag pans the camera off the fleet, by how far the cursor
+/// moved on the screen; a middle double click puts it back on the fleet.
+fn pan(
+    mouse: Res<ButtonInput<MouseButton>>,
+    window: Query<&Window, With<PrimaryWindow>>,
+    time: Res<Time<Real>>,
+    mut last: Local<Option<Vec2>>,
+    mut first_click: Local<Option<f32>>,
+    mut dragged: Local<f32>,
+    mut view: ResMut<MapView>,
+) {
+    let cursor = window.single().ok().and_then(Window::cursor_position);
+    let now = time.elapsed_secs();
+    if mouse.just_pressed(MouseButton::Middle) {
+        match *first_click {
+            Some(then) if now - then < DOUBLE_CLICK_SECS && *dragged < DOUBLE_CLICK_DRAG_PX => {
+                view.set_free(false);
+                *first_click = None;
+            }
+            _ => {
+                *first_click = Some(now);
+                *dragged = 0.0;
+            }
+        }
+    }
+    if mouse.pressed(MouseButton::Middle) {
+        if let (Some(from), Some(to)) = (*last, cursor)
+            && from != to
+        {
+            *dragged += from.distance(to);
+            view.pan(to - from);
+        }
+        *last = cursor;
+    } else {
+        *last = None;
+    }
+}
+
 #[allow(clippy::cast_possible_truncation)]
 fn camera(
     time: Res<Time<Real>>,
     campaign: Res<ActiveCampaign>,
-    view: Res<MapView>,
+    mut view: ResMut<MapView>,
     window: Query<&Window, With<PrimaryWindow>>,
     mut camera: Query<(&mut Transform, &mut Projection), With<Camera2d>>,
 ) {
@@ -415,16 +524,17 @@ fn camera(
     };
     let dt = time.delta_secs();
     let system = &campaign.0.here.system;
-    let (target, scale) = if view.overview {
-        let size = window.single().map_or(720.0, |w| w.width().min(w.height()));
-        (Vec2::ZERO, system.edge_radius as f32 * 2.3 / size.max(1.0))
-    } else {
-        (campaign.0.fleet.position.as_vec2(), view.scale)
-    };
+    let size = window.single().map_or(720.0, |w| w.width().min(w.height()));
+    view.max_scale = (system.edge_radius as f32 * 2.3 / size.max(1.0)).max(MIN_SCALE);
+    view.scale = view.scale.clamp(MIN_SCALE, view.max_scale);
+    let target = view
+        .focus
+        .unwrap_or_else(|| campaign.0.fleet.position.as_vec2());
     let center = damp_vec2(transform.translation.truncate(), target, 6.0, dt);
+    view.center = center;
     transform.translation = center.extend(transform.translation.z);
     if let Projection::Orthographic(ortho) = &mut *projection {
-        ortho.scale = damp(ortho.scale, scale, 6.0, dt);
+        ortho.scale = damp(ortho.scale, view.scale, 6.0, dt);
     }
 }
 
@@ -481,12 +591,27 @@ fn place_markers(
 /// A label's screen position: a little right of and below the point.
 const LABEL_OFFSET: Vec2 = Vec2::new(10.0, 6.0);
 
-#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+/// How much a label matters when two would overlap: the higher one stays.
+fn label_priority(target: LabelTarget, system: &alpha_campaign::System) -> u8 {
+    match target {
+        LabelTarget::Star => 5,
+        LabelTarget::Station(_) => 4,
+        LabelTarget::Body(id) if system.body(id).parent.is_none() => 3,
+        LabelTarget::Body(_) => 2,
+        LabelTarget::Fleet(_) => 1,
+    }
+}
+
+#[allow(
+    clippy::type_complexity,
+    clippy::too_many_arguments,
+    clippy::cast_precision_loss
+)]
 fn place_labels(
     campaign: Res<ActiveCampaign>,
     ui_scale: Res<UiScale>,
     camera: Query<(&Camera, &GlobalTransform, &Projection), With<Camera2d>>,
-    mut labels: Query<(&MapLabel, &mut Node, &mut Visibility)>,
+    mut labels: Query<(Entity, &MapLabel, &mut Node, &mut Visibility)>,
 ) {
     let Ok((camera, camera_transform, projection)) = camera.single() else {
         return;
@@ -499,7 +624,10 @@ fn place_labels(
             .world_to_viewport(camera_transform, position.as_vec2().extend(0.0))
             .ok()
     };
-    for (marker, mut node, mut visibility) in &mut labels {
+    // Labels that could show, with where and how big; the rest are hidden.
+    let mut candidates: Vec<(Entity, u8, Vec2, Vec2)> = Vec::new();
+    for (entity, marker, _, mut visibility) in &mut labels {
+        *visibility = Visibility::Hidden;
         let (position, parent) = match marker.target {
             LabelTarget::Star => (DVec2::ZERO, None),
             // Top-level bodies crowd against the star, moons against their planet.
@@ -519,27 +647,112 @@ fn place_labels(
             LabelTarget::Fleet(id) => {
                 match campaign.here.fleets.iter().find(|fleet| fleet.id == id) {
                     Some(fleet) if scale < FLEET_LABEL_SCALE => (fleet.position, None),
-                    _ => {
-                        *visibility = Visibility::Hidden;
-                        continue;
-                    }
+                    _ => continue,
                 }
             }
         };
-        let screen = project(position);
-        let crowded = match (screen, parent.and_then(project)) {
-            (Some(own), Some(parent)) => own.distance(parent) < LABEL_SEPARATION_PX,
-            _ => false,
+        let Some(point) = project(position) else {
+            continue;
         };
-        match screen {
-            Some(point) if !crowded => {
-                let at = (point + LABEL_OFFSET) / ui_scale.0;
-                node.left = px(at.x);
-                node.top = px(at.y);
-                *visibility = Visibility::Inherited;
-            }
-            _ => *visibility = Visibility::Hidden,
+        let crowded = parent
+            .and_then(project)
+            .is_some_and(|parent| point.distance(parent) < LABEL_SEPARATION_PX);
+        if crowded {
+            continue;
         }
+        let size =
+            Vec2::new(marker.chars as f32 * marker.size * 0.6, marker.size * 1.3) * ui_scale.0;
+        candidates.push((
+            entity,
+            label_priority(marker.target, system),
+            point + LABEL_OFFSET,
+            size,
+        ));
+    }
+    // The most important labels first; one that would overlap a label already
+    // placed is left out.
+    candidates.sort_by_key(|candidate| std::cmp::Reverse(candidate.1));
+    let mut placed: Vec<(Vec2, Vec2)> = Vec::new();
+    for (entity, _, top_left, size) in candidates {
+        let overlaps = placed.iter().any(|(other, other_size)| {
+            top_left.x < other.x + other_size.x
+                && other.x < top_left.x + size.x
+                && top_left.y < other.y + other_size.y
+                && other.y < top_left.y + size.y
+        });
+        if overlaps {
+            continue;
+        }
+        placed.push((top_left, size));
+        if let Ok((_, _, mut node, mut visibility)) = labels.get_mut(entity) {
+            let at = top_left / ui_scale.0;
+            node.left = px(at.x);
+            node.top = px(at.y);
+            *visibility = Visibility::Inherited;
+        }
+    }
+}
+
+/// Past a certain zoom, stations and fleets get screen-constant icons that
+/// stay readable at any distance: a diamond for a station, a chevron for a
+/// fleet.
+#[allow(clippy::cast_possible_truncation)]
+fn draw_icons(
+    campaign: Res<ActiveCampaign>,
+    camera: Query<&Projection, With<Camera2d>>,
+    mut gizmos: Gizmos,
+) {
+    let Ok(projection) = camera.single() else {
+        return;
+    };
+    let scale = scale_of(projection);
+    let t = ((scale - STRATEGIC_START) / (STRATEGIC_FULL - STRATEGIC_START)).clamp(0.0, 1.0);
+    if t <= 0.0 {
+        return;
+    }
+    let strength = t * t * (3.0 - 2.0 * t);
+    let size = ICON_PX * scale;
+    let campaign = &campaign.0;
+    let (system, day) = (&campaign.here.system, campaign.day);
+    for station in &system.stations {
+        let state = campaign.here.economy.station(station.id);
+        let color = if state.abandoned {
+            kit::DIM
+        } else if campaign.here.economy.is_hostile(&state.owner) {
+            DANGER
+        } else if state.shipyard {
+            ACCENT
+        } else {
+            WARNING
+        }
+        .with_alpha(strength);
+        let at = system.station_position(station.id, day).as_vec2();
+        gizmos.linestrip_2d(
+            [
+                at + Vec2::new(0.0, size),
+                at + Vec2::new(size, 0.0),
+                at + Vec2::new(0.0, -size),
+                at + Vec2::new(-size, 0.0),
+                at + Vec2::new(0.0, size),
+            ],
+            color,
+        );
+    }
+    for fleet in &campaign.here.fleets {
+        let color = fleet_color(&campaign.here.economy, fleet).with_alpha(strength);
+        let heading = Vec2::from_angle(fleet.heading as f32);
+        let at = fleet.position.as_vec2();
+        let reach = size * 0.9;
+        gizmos.linestrip_2d(
+            [
+                at + heading * reach,
+                at + heading.rotate(Vec2::from_angle(2.5)) * reach,
+                at,
+                at + heading.rotate(Vec2::from_angle(-2.5)) * reach,
+                at + heading * reach,
+            ],
+            color,
+        );
     }
 }
 
@@ -664,4 +877,65 @@ fn dim_sky(
         .0
         .darkness(transform.translation.truncate().as_dvec2()) as f32;
     brightness.0 = 1.0 - (1.0 - MIN_SKY) * darkness;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn view() -> MapView {
+        MapView {
+            max_scale: 20.0,
+            center: Vec2::new(100.0, 50.0),
+            ..MapView::default()
+        }
+    }
+
+    #[test]
+    fn zooming_stays_between_the_closest_zoom_and_the_whole_system() {
+        let mut view = view();
+        view.zoom_lines(-100.0);
+        assert!((view.scale - 20.0).abs() < 1e-4);
+        view.zoom_lines(100.0);
+        assert!((view.scale - MIN_SCALE).abs() < 1e-4);
+    }
+
+    #[test]
+    fn the_overview_shows_everything_and_returns_to_where_the_camera_was() {
+        let mut view = view();
+        view.scale = 2.0;
+        view.toggle_overview();
+        assert_eq!(view.focus, Some(Vec2::ZERO));
+        assert!((view.scale - 20.0 * OVERVIEW_SHARE).abs() < 1e-4);
+        view.toggle_overview();
+        assert_eq!(view.focus, None);
+        assert!((view.scale - 2.0).abs() < 1e-4);
+        // Zooming by hand leaves the overview behind.
+        view.toggle_overview();
+        view.zoom_lines(1.0);
+        view.toggle_overview();
+        assert!(
+            (view.scale - 20.0 * OVERVIEW_SHARE).abs() < 1e-4,
+            "it shows the overview again"
+        );
+    }
+
+    #[test]
+    fn panning_moves_the_free_camera_with_the_drag_and_recentring_follows_the_fleet() {
+        let mut view = view();
+        view.scale = 2.0;
+        assert!(!view.free());
+        // Dragging right and down moves the view left and down in the world.
+        view.pan(Vec2::new(10.0, 5.0));
+        assert_eq!(view.focus, Some(Vec2::new(100.0 - 20.0, 50.0 + 10.0)));
+        assert!(view.free());
+        view.set_free(false);
+        assert!(!view.free());
+        view.set_free(true);
+        assert_eq!(
+            view.focus,
+            Some(view.center),
+            "it starts where the camera is"
+        );
+    }
 }
