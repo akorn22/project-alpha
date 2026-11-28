@@ -6,7 +6,7 @@
 
 use crate::system::{StationId, System};
 use alpha_content::prelude::{
-    ContentDb, EconomyDef, FactionId, GoodId, Ingredient, ModuleId, Relation, ShipId,
+    ContentDb, EconomyDef, FactionId, GoodId, Ingredient, ModuleId, Relation, ShipId, ShipSpawn,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -655,6 +655,46 @@ impl Economy {
         item: &Item,
         by: Buyer,
     ) -> Result<ItemQuote, ItemRefusal> {
+        let info = self.yard_item(id, item, by)?;
+        if by == Buyer::Player && info.tier > self.max_tier(&self.station(id).owner) {
+            return Err(ItemRefusal::TierTooHigh);
+        }
+        self.share_quote(id, &[(&info.recipe, 1.0)], by)
+    }
+
+    /// What repairing `ship` costs the player here, or `None` when it is not
+    /// damaged. Each damaged part uses up its share of the part's recipe (the
+    /// hull for structure and armour, a module for its own damage) plus the
+    /// build fee. The tier gate does not apply: the player already owns it.
+    ///
+    /// # Errors
+    /// When the station cannot repair it: no yard, closed, or short of goods.
+    pub fn repair_quote(
+        &self,
+        id: StationId,
+        ship: &ShipSpawn,
+    ) -> Result<Option<ItemQuote>, ItemRefusal> {
+        let Some(condition) = &ship.condition else {
+            return Ok(None);
+        };
+        let mut parts = vec![(Item::Hull(ship.ship.clone()), condition.hull_damage())];
+        for fitting in &ship.loadout {
+            if let Some(module) = condition.module(&fitting.mount, &fitting.module) {
+                parts.push((Item::Module(fitting.module.clone()), 1.0 - module.health));
+            }
+        }
+        let mut recipes = Vec::new();
+        for (item, share) in parts {
+            if share > 0.0 {
+                let info = self.yard_item(id, &item, Buyer::Player)?;
+                recipes.push((&info.recipe, f64::from(share.min(1.0))));
+            }
+        }
+        self.share_quote(id, &recipes, Buyer::Player).map(Some)
+    }
+
+    /// The catalogue entry of `item` if this station's yard deals with `by`.
+    fn yard_item(&self, id: StationId, item: &Item, by: Buyer) -> Result<&ItemInfo, ItemRefusal> {
         let station = self.station(id);
         let open = match by {
             Buyer::Player => self.is_open(id),
@@ -666,21 +706,34 @@ impl Economy {
         if !station.shipyard {
             return Err(ItemRefusal::NoShipyard);
         }
-        let info = self.items.get(item).ok_or(ItemRefusal::NotSold)?;
-        if by == Buyer::Player && info.tier > self.max_tier(&station.owner) {
-            return Err(ItemRefusal::TierTooHigh);
-        }
+        self.items.get(item).ok_or(ItemRefusal::NotSold)
+    }
+
+    /// The cost of a share of each recipe, bought here as one order (every
+    /// ingredient rounded up to whole units), plus the build fee, and the goods
+    /// it uses up.
+    fn share_quote(
+        &self,
+        id: StationId,
+        recipes: &[(&Vec<Ingredient>, f64)],
+        by: Buyer,
+    ) -> Result<ItemQuote, ItemRefusal> {
         let mut need: BTreeMap<GoodId, u32> = BTreeMap::new();
-        for ingredient in &info.recipe {
+        for (ingredient, share) in recipes
+            .iter()
+            .flat_map(|(recipe, share)| recipe.iter().map(move |ingredient| (ingredient, *share)))
+        {
+            let qty = whole((f64::from(ingredient.qty()) * share).ceil());
+            if qty == 0 {
+                continue;
+            }
             let good = match ingredient {
                 Ingredient::Good { good, .. } => good.clone(),
                 Ingredient::Family {
-                    family,
-                    min_grade,
-                    qty,
-                } => self.cheapest_of_family(id, family, *min_grade, *qty, by)?,
+                    family, min_grade, ..
+                } => self.cheapest_of_family(id, family, *min_grade, qty, by)?,
             };
-            *need.entry(good).or_insert(0) += ingredient.qty();
+            *need.entry(good).or_insert(0) += qty;
         }
         let mut cost = 0.0;
         for (good, qty) in &need {

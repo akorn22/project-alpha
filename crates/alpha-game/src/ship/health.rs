@@ -1,7 +1,9 @@
 //! Hull, armour and shield damage, and the module bonuses that feed it.
 
 use alpha_content::ShipBuild;
-use alpha_content::defs::{ModuleKind, UtilityEffect};
+use alpha_content::defs::{
+    ModuleCondition, ModuleKind, RegionCondition, ShipCondition, UtilityEffect,
+};
 use alpha_sim::damage::{ArmorRegion, ShipHealth, Structure};
 use alpha_sim::energy::EnergyState;
 use alpha_sim::shield::ShieldState;
@@ -189,4 +191,79 @@ pub fn apply_internal_damage(
         }
     }
     outcome
+}
+
+fn share(current: f32, max: f32) -> f32 {
+    if max > 0.0 {
+        (current / max).clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+/// The damage a ship carries, for keeping it past the fight; `None` when it is
+/// at full health (shields recharge, so they are not part of it).
+pub fn condition_of(health: &Health, systems: &ShipSystems) -> Option<ShipCondition> {
+    let modules: Vec<ModuleCondition> = systems
+        .modules
+        .iter()
+        .filter(|module| !module.operational || module.health < module.max_health)
+        .map(|module| ModuleCondition {
+            mount: module.mount.id.clone(),
+            module: module.module.id.clone(),
+            health: share(module.health, module.max_health),
+            offline: !module.operational,
+        })
+        .collect();
+    let whole = modules.is_empty()
+        && health.structure.current >= health.structure.max
+        && health
+            .armor
+            .iter()
+            .all(|region| !region.stripped && region.health >= region.max_health);
+    (!whole).then(|| ShipCondition {
+        structure: health.structure.fraction(),
+        armor: health
+            .armor
+            .iter()
+            .map(|region| RegionCondition {
+                region: region.id.clone(),
+                health: share(region.health, region.max_health),
+                stripped: region.stripped,
+            })
+            .collect(),
+        modules,
+    })
+}
+
+/// Put a ship freshly built from its loadout back into the state `condition`
+/// describes. Modules come first, so offline plating has already taken its
+/// bonus off a region before the region's share is applied.
+pub fn apply_condition(
+    condition: &ShipCondition,
+    health: &mut Health,
+    systems: &mut ShipSystems,
+    mut energy: Option<&mut EnergyState>,
+) {
+    for module in &mut systems.modules {
+        let Some(kept) = condition.module(&module.mount.id, &module.module.id) else {
+            continue;
+        };
+        module.health = module.max_health * kept.health.clamp(0.0, 1.0);
+        if kept.offline && module.operational {
+            module.operational = false;
+            set_module_online(health, energy.as_deref_mut(), module, false);
+        }
+    }
+    for kept in &condition.armor {
+        if let Some(region) = health
+            .armor
+            .iter_mut()
+            .find(|region| region.id == kept.region)
+        {
+            region.health = region.max_health * kept.health.clamp(0.0, 1.0);
+            region.stripped |= kept.stripped;
+        }
+    }
+    health.structure.current = health.structure.max * condition.structure.clamp(0.0, 1.0);
 }

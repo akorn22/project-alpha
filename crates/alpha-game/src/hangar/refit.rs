@@ -88,6 +88,8 @@ pub enum RefitError {
     NotOwned(ModuleId),
     /// The change would leave the hold too small for the cargo in it.
     HoldTooSmall,
+    /// The module in that mount is damaged; it has to be repaired first.
+    Damaged,
 }
 
 impl std::fmt::Display for RefitError {
@@ -96,6 +98,7 @@ impl std::fmt::Display for RefitError {
             RefitError::Build(error) => write!(f, "{error}"),
             RefitError::NotOwned(module) => write!(f, "no spare {module}"),
             RefitError::HoldTooSmall => write!(f, "the hold would be too small for the cargo"),
+            RefitError::Damaged => write!(f, "repair the damaged module first"),
         }
     }
 }
@@ -295,6 +298,9 @@ impl FleetRefit {
             return Ok(());
         };
         let replacing = loadout_module(&current.spawn, mount).cloned();
+        if damaged(&current.spawn, mount) {
+            return Err(RefitError::Damaged);
+        }
         if !self.available(module, replacing.as_ref()) {
             return Err(RefitError::NotOwned(module.clone()));
         }
@@ -335,6 +341,9 @@ impl FleetRefit {
         let Some(ship) = self.ships.get(self.selected) else {
             return Ok(());
         };
+        if damaged(&ship.spawn, mount) {
+            return Err(RefitError::Damaged);
+        }
         let mut candidate = ship.spawn.clone();
         candidate.loadout.retain(|fitting| fitting.mount != mount);
         if !self.hold_fits(db, &candidate) {
@@ -544,6 +553,15 @@ fn sort_loadout(db: &ContentDb, spawn: &mut ShipSpawn) {
             .copied()
             .unwrap_or(usize::MAX)
     });
+}
+
+/// Whether the module fitted to `mount` carries damage. Spare modules have no
+/// condition, so moving a damaged one to the hold would repair it for free.
+fn damaged(spawn: &ShipSpawn, mount: &str) -> bool {
+    let (Some(condition), Some(module)) = (&spawn.condition, loadout_module(spawn, mount)) else {
+        return false;
+    };
+    condition.module(mount, module).is_some()
 }
 
 pub(super) fn loadout_module<'a>(spawn: &'a ShipSpawn, mount: &str) -> Option<&'a ModuleId> {
@@ -875,6 +893,35 @@ mod tests {
         refit.auto_groups(&report.db);
         assert_eq!(refit.ships[0].spawn.loadout, once.loadout);
         assert_eq!(refit.ships[0].spawn.group_settings, once.group_settings);
+    }
+
+    #[test]
+    fn a_damaged_module_stays_where_it_is() {
+        let report = content();
+        let scenario = default_scenario(&report);
+        let mut refit = FleetRefit::from_scenario(&report.db, scenario);
+        let nose = loadout_module(&refit.ships[0].spawn, "nose")
+            .unwrap()
+            .clone();
+        refit.ships[0].spawn.condition = Some(alpha_content::defs::ShipCondition {
+            structure: 1.0,
+            armor: Vec::new(),
+            modules: vec![alpha_content::defs::ModuleCondition {
+                mount: "nose".into(),
+                module: nose.clone(),
+                health: 0.5,
+                offline: false,
+            }],
+        });
+        assert!(matches!(
+            refit.clear(&report.db, "nose"),
+            Err(RefitError::Damaged)
+        ));
+        assert!(matches!(
+            refit.fit(&report.db, "nose", &nose),
+            Err(RefitError::Damaged)
+        ));
+        assert_eq!(loadout_module(&refit.ships[0].spawn, "nose"), Some(&nose));
     }
 
     #[test]

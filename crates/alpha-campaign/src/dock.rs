@@ -192,10 +192,45 @@ impl<'a> Dock<'a> {
                     faction,
                     ai: None,
                     group_settings: Vec::new(),
+                    condition: None,
                 });
                 campaign.player.capacity += cargo;
             }
         }
+        Ok(cost)
+    }
+
+    /// What repairing the player's ship at `index` would cost here; `Ok(None)`
+    /// when it is undamaged (or there is no such ship).
+    ///
+    /// # Errors
+    /// When this yard cannot repair it.
+    pub fn repair_quote(&self, index: usize) -> Result<Option<ItemQuote>, ItemRefusal> {
+        match self.campaign.ships.get(index) {
+            Some(ship) => self.campaign.economy.repair_quote(self.station, ship),
+            None => Ok(None),
+        }
+    }
+
+    /// Repair the player's ship at `index` fully, returning what it cost (0 if
+    /// it was not damaged).
+    ///
+    /// # Errors
+    /// When the yard cannot repair it or the player is short of credits.
+    /// Nothing changes then.
+    pub fn repair(&mut self, index: usize) -> Result<i64, ItemError> {
+        let Some(quote) = self.repair_quote(index)? else {
+            return Ok(0);
+        };
+        let campaign = &mut *self.campaign;
+        let cost = to_credits(quote.price);
+        if cost > campaign.player.credits {
+            return Err(ItemError::CannotAfford(cost));
+        }
+        campaign.economy.take_goods(self.station, &quote.goods);
+        campaign.player.credits -= cost;
+        campaign.player.spent += cost;
+        campaign.ships[index].condition = None;
         Ok(cost)
     }
 
@@ -596,6 +631,77 @@ mod tests {
             dock.buy_item(&hold),
             Err(ItemError::Refused(ItemRefusal::NoShipyard))
         );
+    }
+
+    fn wrecked(campaign: &mut Campaign) {
+        let ship = &mut campaign.ships[0];
+        let fitting = ship.loadout[0].clone();
+        ship.condition = Some(alpha_content::prelude::ShipCondition {
+            structure: 0.5,
+            armor: Vec::new(),
+            modules: vec![alpha_content::prelude::ModuleCondition {
+                mount: fitting.mount,
+                module: fitting.module,
+                health: 0.0,
+                offline: true,
+            }],
+        });
+    }
+
+    #[test]
+    fn repairs_use_up_the_yards_goods_and_cost_credits() {
+        let db = db();
+        let mut campaign = campaign(&db, 4);
+        campaign.player.credits = 10_000_000;
+        let mut dock = campaign.dock(StationId(0)).unwrap();
+        assert_eq!(dock.repair_quote(0), Ok(None), "an undamaged ship");
+        assert_eq!(dock.repair(0), Ok(0));
+        dock.undock();
+
+        wrecked(&mut campaign);
+        let mut dock = campaign.dock(StationId(0)).unwrap();
+        let quote = dock.repair_quote(0).unwrap().unwrap();
+        assert!(quote.price > 0.0 && !quote.goods.is_empty());
+        // Half a hull costs less than a new one.
+        let hull = Item::Hull(dock.campaign().ships[0].ship.clone());
+        let new = dock
+            .campaign()
+            .economy
+            .item_quote(StationId(0), &hull)
+            .unwrap();
+        let hull_only = {
+            let mut ship = dock.campaign().ships[0].clone();
+            ship.condition.as_mut().unwrap().modules.clear();
+            dock.campaign()
+                .economy
+                .repair_quote(StationId(0), &ship)
+                .unwrap()
+                .unwrap()
+        };
+        assert!(hull_only.price < new.price && hull_only.price > 0.3 * new.price);
+
+        let total = |dock: &Dock<'_>| dock.rows().iter().map(|row| row.stock).sum::<f64>();
+        let (stock, credits) = (total(&dock), dock.campaign().player.credits);
+        let cost = dock.repair(0).unwrap();
+        #[allow(clippy::cast_possible_truncation)]
+        let expected = quote.price.round() as i64;
+        assert_eq!(cost, expected);
+        assert_eq!(dock.campaign().player.credits, credits - cost);
+        let used: u32 = quote.goods.iter().map(|(_, units)| units).sum();
+        assert!((total(&dock) - (stock - f64::from(used))).abs() < 1e-6);
+        assert_eq!(dock.campaign().ships[0].condition, None);
+    }
+
+    #[test]
+    fn a_repair_without_the_money_changes_nothing() {
+        let db = db();
+        let mut campaign = campaign(&db, 4);
+        wrecked(&mut campaign);
+        campaign.player.credits = 1;
+        let mut dock = campaign.dock(StationId(0)).unwrap();
+        let before = dock.campaign().clone();
+        assert!(matches!(dock.repair(0), Err(ItemError::CannotAfford(_))));
+        assert_eq!(*dock.campaign(), before);
     }
 
     #[test]

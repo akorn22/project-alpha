@@ -2,14 +2,14 @@
 //! arena, keeping track of who is still alive, and writing the result back.
 
 use alpha_campaign::{BattleResult, FleetId};
-use alpha_content::defs::ScenarioDef;
+use alpha_content::defs::{ScenarioDef, ShipCondition};
 use bevy::prelude::*;
 use std::fmt::Write as _;
 
 use super::ActiveCampaign;
 use crate::content::GameContent;
 use crate::ship::arena::SpawnSlot;
-use crate::ship::{Health, Team};
+use crate::ship::{Health, ShipSystems, Team, condition_of};
 use crate::state::AppState;
 
 /// The fight in progress: set when a hostile fleet catches the player, taken
@@ -20,12 +20,14 @@ pub(crate) struct CampaignBattle {
     pub scenario: ScenarioDef,
 }
 
-/// Which ships of each side are still alive, refreshed at the end of every
-/// frame so it is exact when combat ends.
+/// Which ships of each side are still alive and what damage they carry,
+/// refreshed at the end of every frame so it is exact when combat ends.
 #[derive(Resource, Debug, Clone, Default)]
 struct BattleTally {
     player_alive: Vec<bool>,
     enemy_alive: Vec<bool>,
+    player_condition: Vec<Option<ShipCondition>>,
+    enemy_condition: Vec<Option<ShipCondition>>,
 }
 
 /// A one-line message about what just happened, shown for a few seconds.
@@ -87,25 +89,33 @@ fn start_battle(
 
 fn begin_tally(mut commands: Commands, battle: Res<CampaignBattle>) {
     let scenario = &battle.scenario;
+    let players = 1 + scenario.allies.len();
+    let enemies = scenario.hostiles.len();
     commands.insert_resource(BattleTally {
-        player_alive: vec![true; 1 + scenario.allies.len()],
-        enemy_alive: vec![true; scenario.hostiles.len()],
+        player_alive: vec![true; players],
+        enemy_alive: vec![true; enemies],
+        player_condition: vec![None; players],
+        enemy_condition: vec![None; enemies],
     });
 }
 
-fn update_tally(mut tally: ResMut<BattleTally>, ships: Query<(&SpawnSlot, &Health)>) {
+fn update_tally(mut tally: ResMut<BattleTally>, ships: Query<(&SpawnSlot, &Health, &ShipSystems)>) {
+    let tally = &mut *tally;
     tally.player_alive.fill(false);
     tally.enemy_alive.fill(false);
-    for (slot, health) in &ships {
+    for (slot, health, systems) in &ships {
         if health.is_destroyed() {
             continue;
         }
-        let side = match slot.team {
-            Team::Player => &mut tally.player_alive,
-            Team::Hostile => &mut tally.enemy_alive,
+        let (alive, condition) = match slot.team {
+            Team::Player => (&mut tally.player_alive, &mut tally.player_condition),
+            Team::Hostile => (&mut tally.enemy_alive, &mut tally.enemy_condition),
         };
-        if let Some(alive) = side.get_mut(slot.index) {
+        if let (Some(alive), Some(condition)) =
+            (alive.get_mut(slot.index), condition.get_mut(slot.index))
+        {
             *alive = true;
+            *condition = condition_of(health, systems);
         }
     }
 }
@@ -133,6 +143,8 @@ fn resolve(
     let mut result = BattleResult {
         player_alive: tally.player_alive.clone(),
         enemy_alive: tally.enemy_alive.clone(),
+        player_condition: tally.player_condition.clone(),
+        enemy_condition: tally.enemy_condition.clone(),
     };
     // The outcome check is exact about the two ends of a fight, whatever the
     // last frame's tally saw.

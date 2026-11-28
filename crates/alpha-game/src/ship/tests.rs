@@ -838,3 +838,46 @@ fn every_shipped_loadout_can_fly_in_every_direction() {
         }
     }
 }
+
+#[test]
+fn a_condition_survives_the_trip_out_of_a_fight_and_back() {
+    let fresh = || {
+        let health = Health(ShipHealth::new(
+            Structure::new(100.0),
+            vec![ArmorRegion::new("core", vec![Vec2::ZERO; 3], 8.0, 100.0)],
+        ));
+        let mut plate = module("plate", Vec2::ZERO, 10.0);
+        plate.module.effect = ModuleKind::Armor {
+            region: None,
+            armor_bonus: 3.0,
+            health_bonus: 30.0,
+            structure_bonus: 0.0,
+        };
+        plate.mount.armor_region = Some("core".into());
+        let systems = ShipSystems {
+            modules: vec![plate, module("radar", Vec2::ZERO, 10.0)],
+            ..Default::default()
+        };
+        (health, systems)
+    };
+    let (health, systems) = fresh();
+    assert_eq!(condition_of(&health, &systems), None, "undamaged");
+
+    let (mut health, mut systems) = fresh();
+    systems.modules[0].health = 0.0;
+    systems.modules[0].operational = false;
+    let plate = systems.modules[0].clone();
+    set_module_online(&mut health, None, &plate, false);
+    systems.modules[1].health = 4.0;
+    health.armor[0].health = 35.0;
+    health.structure.current = 60.0;
+    let condition = condition_of(&health, &systems).unwrap();
+
+    let (mut again, mut rebuilt) = fresh();
+    apply_condition(&condition, &mut again, &mut rebuilt, None);
+    assert_eq!(condition_of(&again, &rebuilt).as_ref(), Some(&condition));
+    assert_eq!(again.armor[0].max_health, 70.0, "the plate's bonus is off");
+    assert!((again.armor[0].health - 35.0).abs() < 1e-4);
+    assert!((again.structure.current - 60.0).abs() < 1e-4);
+    assert!(!rebuilt.modules[0].operational && rebuilt.modules[1].operational);
+}

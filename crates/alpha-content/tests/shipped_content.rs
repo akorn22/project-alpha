@@ -544,6 +544,7 @@ fn cargo_holds_add_to_the_hulls_own_cargo() {
         faction: None,
         ai: None,
         group_settings: Vec::new(),
+        condition: None,
     };
     let bare = db.build_ship(&spawn(0)).unwrap().cargo;
     let loaded = db.build_ship(&spawn(3)).unwrap().cargo;

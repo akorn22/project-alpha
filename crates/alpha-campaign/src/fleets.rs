@@ -307,6 +307,13 @@ fn step_fleet(
         Plan::Docked { station, until } => {
             // Ride along with the station as it orbits.
             fleet.position = system.station_position(station, day);
+            // shortcut: NPC repairs are free and instant at their own stations;
+            // charge them yard goods once NPC upkeep is modelled.
+            if economy.station(station).owner == fleet.faction {
+                for ship in &mut fleet.ships {
+                    ship.condition = None;
+                }
+            }
             if day >= until {
                 decide(fleet, system, economy, station, day);
             }
@@ -608,6 +615,8 @@ mod tests {
     use crate::campaign::{Campaign, TimeSpeed};
     use crate::generate;
     use alpha_content::load_mods;
+    use alpha_content::prelude::ShipCondition;
+    use glam::DVec2;
     use std::path::Path;
 
     fn db() -> ContentDb {
@@ -620,6 +629,35 @@ mod tests {
     fn campaign(db: &ContentDb, seed: u64) -> Campaign {
         let system = generate(db, seed).unwrap();
         Campaign::new(db, system, None).unwrap()
+    }
+
+    #[test]
+    fn fleets_are_repaired_at_their_own_stations() {
+        let db = db();
+        let mut campaign = (0..40)
+            .map(|seed| campaign(&db, seed))
+            .find(|c| {
+                c.fleets.iter().any(|f| {
+                    matches!(f.plan, Plan::Docked { station, .. } if c.economy.station(station).owner == f.faction)
+                })
+            })
+            .expect("some fleet starts at its own station");
+        let economy = campaign.economy.clone();
+        let fleet = campaign
+            .fleets
+            .iter_mut()
+            .find(|f| matches!(f.plan, Plan::Docked { station, .. } if economy.station(station).owner == f.faction))
+            .unwrap();
+        let id = fleet.id;
+        fleet.ships[0].condition = Some(ShipCondition {
+            structure: 0.2,
+            armor: Vec::new(),
+            modules: Vec::new(),
+        });
+        campaign.speed = TimeSpeed::X1;
+        campaign.step(DVec2::ZERO);
+        let fleet = campaign.fleets.iter().find(|f| f.id == id).unwrap();
+        assert_eq!(fleet.ships[0].condition, None);
     }
 
     /// Stock of every good at every station, plus what the fleets carry.

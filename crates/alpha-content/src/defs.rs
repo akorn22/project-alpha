@@ -1628,6 +1628,64 @@ pub struct ShipSpawn {
     /// Optional per-group autofire priorities.
     #[serde(default)]
     pub group_settings: Vec<GroupSettingDef>,
+    /// Damage the ship carries from earlier fights; `None` is undamaged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition: Option<ShipCondition>,
+}
+
+/// What is left of a ship after a fight, as shares of each part's maximum.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShipCondition {
+    /// Hull structure, `0.0..=1.0`.
+    pub structure: f32,
+    #[serde(default)]
+    pub armor: Vec<RegionCondition>,
+    /// Only the modules that are not at full health.
+    #[serde(default)]
+    pub modules: Vec<ModuleCondition>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RegionCondition {
+    pub region: String,
+    /// Share of the region's maximum health, `0.0..=1.0`.
+    pub health: f32,
+    pub stripped: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModuleCondition {
+    pub mount: String,
+    /// The module the damage belongs to; it no longer applies once another
+    /// module is fitted to the mount.
+    pub module: ModuleId,
+    /// Share of the module's maximum health, `0.0..=1.0`.
+    pub health: f32,
+    pub offline: bool,
+}
+
+impl ShipCondition {
+    /// The damage on the module fitted to `mount`, if it is that module.
+    #[must_use]
+    pub fn module(&self, mount: &str, module: &ModuleId) -> Option<&ModuleCondition> {
+        self.modules
+            .iter()
+            .find(|condition| condition.mount == mount && &condition.module == module)
+    }
+
+    /// Share of the hull and its armour that is missing, `0.0..=1.0`: the
+    /// structure and every armour region weigh the same.
+    #[must_use]
+    pub fn hull_damage(&self) -> f32 {
+        let parts = 1 + self.armor.len();
+        let left = self.structure + self.armor.iter().map(|region| region.health).sum::<f32>();
+        #[allow(clippy::cast_precision_loss)]
+        let share = 1.0 - left / parts as f32;
+        share.clamp(0.0, 1.0)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,5 +1,6 @@
-//! The station screen: a market table to buy and sell goods at, and a shipyard
-//! list to buy modules and hulls from, while docked.
+//! The station screen: a market table to buy and sell goods at, and at a
+//! shipyard a list to buy modules and hulls from and one to repair the fleet,
+//! while docked.
 
 use alpha_campaign::{Item, ItemRefusal};
 use bevy::prelude::*;
@@ -21,6 +22,7 @@ enum Tab {
     #[default]
     Goods,
     Yard,
+    Repair,
 }
 
 #[derive(Resource, Default)]
@@ -154,17 +156,19 @@ fn screen_input(
     if keys.just_pressed(KeyCode::Tab) && has_yard {
         screen.tab = match screen.tab {
             Tab::Goods => Tab::Yard,
-            Tab::Yard => Tab::Goods,
+            Tab::Yard => Tab::Repair,
+            Tab::Repair => Tab::Goods,
         };
         screen.selected = 0;
         screen.message.clear();
     }
-    if screen.tab == Tab::Yard && !has_yard {
+    if screen.tab != Tab::Goods && !has_yard {
         screen.tab = Tab::Goods;
     }
     let len = match screen.tab {
         Tab::Goods => dock.rows().len(),
         Tab::Yard => dock.items().len(),
+        Tab::Repair => dock.campaign().ships.len(),
     };
     if len == 0 {
         return;
@@ -189,7 +193,27 @@ fn screen_input(
                 };
             }
         }
+        Tab::Repair => {
+            if keys.just_pressed(KeyCode::KeyB) {
+                let name = ship_name(&content, &dock.campaign().ships[screen.selected]);
+                screen.message = match dock.repair(screen.selected) {
+                    Ok(0) => format!("{name} needs no repairs"),
+                    Ok(cost) => format!("Repaired {name} for {cost}"),
+                    Err(error) => error.to_string(),
+                };
+            }
+        }
     }
+}
+
+/// The display name of one of the player's ships.
+fn ship_name(content: &GameContent, ship: &alpha_content::defs::ShipSpawn) -> String {
+    ship.name.clone().unwrap_or_else(|| {
+        content
+            .db()
+            .ship(&ship.ship)
+            .map_or_else(|| ship.ship.to_string(), |def| def.name.clone())
+    })
 }
 
 fn goods_input(
@@ -282,6 +306,36 @@ fn list_lines(
                 }
             })
             .collect(),
+        Tab::Repair => dock
+            .campaign()
+            .ships
+            .iter()
+            .enumerate()
+            .map(|(index, ship)| {
+                let name = ship_name(content, ship);
+                let Some(condition) = &ship.condition else {
+                    return (format!("{name:<28} undamaged"), false);
+                };
+                let down = condition
+                    .modules
+                    .iter()
+                    .filter(|module| module.offline)
+                    .count();
+                let damage = format!(
+                    "hull {:>3.0}% damaged, {} module(s) damaged, {down} down",
+                    condition.hull_damage() * 100.0,
+                    condition.modules.len()
+                );
+                match dock.repair_quote(index) {
+                    Ok(Some(quote)) => (
+                        format!("{name:<28} {damage}  repair {:>8.0}", quote.price),
+                        true,
+                    ),
+                    Ok(None) => (format!("{name:<28} undamaged"), false),
+                    Err(error) => (format!("{name:<28} {damage}  {}", reason(&error)), false),
+                }
+            })
+            .collect(),
     }
 }
 
@@ -329,8 +383,9 @@ fn update_screen(
     if let Ok(mut text) = texts.p1().single_mut() {
         let tabs = if has_yard {
             match screen.tab {
-                Tab::Goods => "[Goods] Shipyard",
-                Tab::Yard => "Goods [Shipyard]",
+                Tab::Goods => "[Goods] Shipyard Repair",
+                Tab::Yard => "Goods [Shipyard] Repair",
+                Tab::Repair => "Goods Shipyard [Repair]",
             }
         } else {
             "[Goods]"
@@ -356,6 +411,8 @@ fn update_screen(
                 "Up/Down item | B buy (modules go to the hold's spares, hulls join the fleet) | Tab goods | R refit | E or Esc undock"
                     .to_owned()
             }
+            Tab::Repair => "Up/Down ship | B repair fully | Tab goods | R refit (damaged modules stay fitted) | E or Esc undock"
+                .to_owned(),
         };
     }
 

@@ -60,14 +60,14 @@ pub fn spawn_ship(
         heading: spawn.heading,
         ..Default::default()
     };
-    let (params, systems) = build_systems(&build, player);
+    let (params, mut systems) = build_systems(&build, player);
     let powered = build.fitted.iter().any(|fitted| {
         matches!(
             fitted.module.effect,
             ModuleKind::Reactor { .. } | ModuleKind::Battery { .. }
         )
     });
-    let energy = EnergyState::new(build.battery_capacity, build.reactor_output, powered);
+    let mut energy = EnergyState::new(build.battery_capacity, build.reactor_output, powered);
     let mut health = Health::from_build(&build);
     if let Some(shield) = &mut health.shield {
         shield.chargeup_time = db
@@ -79,6 +79,9 @@ pub fn spawn_ship(
             shield.overload_max = combat.shield_overload_max;
             shield.restart_fraction = combat.shield_restart_fraction;
         }
+    }
+    if let Some(condition) = &spawn.condition {
+        super::apply_condition(condition, &mut health, &mut systems, Some(&mut energy));
     }
     debug!(
         ship = %build.name,

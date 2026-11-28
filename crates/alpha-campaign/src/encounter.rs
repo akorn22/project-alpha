@@ -7,7 +7,7 @@ use crate::campaign::Campaign;
 use crate::economy::{Buyer, Item};
 use crate::fleets::{FleetId, NpcFleet, Plan};
 use alpha_content::prelude::{
-    AiOrder, Difficulty, GoodId, Ingredient, ScenarioDef, ScenarioId, ShipSpawn,
+    AiOrder, Difficulty, GoodId, Ingredient, ScenarioDef, ScenarioId, ShipCondition, ShipSpawn,
 };
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
@@ -40,10 +40,25 @@ pub struct Rebuild {
 
 /// Who was still alive when the fight ended, by index into the player's ships and
 /// the enemy fleet's ships as the fight began.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct BattleResult {
     pub player_alive: Vec<bool>,
     pub enemy_alive: Vec<bool>,
+    /// The damage each ship carries out of the fight, by the same index; empty
+    /// leaves every ship's condition as it was.
+    pub player_condition: Vec<Option<ShipCondition>>,
+    pub enemy_condition: Vec<Option<ShipCondition>>,
+}
+
+/// Give each ship the condition it came out of the fight in.
+fn carry_damage(ships: &mut [ShipSpawn], conditions: &[Option<ShipCondition>]) {
+    if conditions.is_empty() {
+        return;
+    }
+    assert_eq!(conditions.len(), ships.len(), "conditions");
+    for (ship, condition) in ships.iter_mut().zip(conditions) {
+        ship.condition.clone_from(condition);
+    }
 }
 
 /// What a fight changed.
@@ -206,6 +221,7 @@ impl Campaign {
     pub fn resolve_battle(&mut self, fleet: FleetId, result: &BattleResult) -> Aftermath {
         assert_eq!(result.player_alive.len(), self.ships.len(), "player ships");
         let ships_lost = result.player_alive.iter().filter(|alive| !**alive).count();
+        carry_damage(&mut self.ships, &result.player_condition);
         let mut alive = result.player_alive.iter();
         self.ships.retain(|_| *alive.next().unwrap_or(&true));
 
@@ -244,6 +260,7 @@ impl Campaign {
         self.player.credits += salvage;
         self.player.earned += salvage;
 
+        carry_damage(&mut self.fleets[index].ships, &result.enemy_condition);
         let mut alive = result.enemy_alive.iter();
         self.fleets[index]
             .ships
@@ -491,6 +508,45 @@ mod tests {
     }
 
     #[test]
+    fn survivors_keep_the_damage_they_came_out_with() {
+        let db = db();
+        let (mut campaign, pirate) = with_pirate(&db);
+        let enemy_ships = fleet_mut(&mut campaign, pirate).ships.len();
+        let hurt = Some(ShipCondition {
+            structure: 0.4,
+            armor: Vec::new(),
+            modules: Vec::new(),
+        });
+        campaign.resolve_battle(
+            pirate,
+            &BattleResult {
+                player_alive: vec![true; campaign.ships.len()],
+                enemy_alive: vec![true; enemy_ships],
+                player_condition: vec![hurt.clone(); campaign.ships.len()],
+                enemy_condition: vec![hurt.clone(); enemy_ships],
+            },
+        );
+        assert!(campaign.ships.iter().all(|ship| ship.condition == hurt));
+        assert!(
+            fleet_mut(&mut campaign, pirate)
+                .ships
+                .iter()
+                .all(|ship| ship.condition == hurt)
+        );
+
+        // No conditions reported: nothing changes.
+        campaign.resolve_battle(
+            pirate,
+            &BattleResult {
+                player_alive: vec![true; campaign.ships.len()],
+                enemy_alive: vec![true; enemy_ships],
+                ..BattleResult::default()
+            },
+        );
+        assert!(campaign.ships.iter().all(|ship| ship.condition == hurt));
+    }
+
+    #[test]
     fn losing_ships_removes_them_and_losing_them_all_ends_the_campaign() {
         let db = db();
         let (mut campaign, pirate) = with_pirate(&db);
@@ -503,6 +559,7 @@ mod tests {
             &BattleResult {
                 player_alive: vec![true, false],
                 enemy_alive: vec![true; enemy_ships],
+                ..BattleResult::default()
             },
         );
         assert_eq!(campaign.ships.len(), 1);
@@ -517,6 +574,7 @@ mod tests {
             &BattleResult {
                 player_alive: vec![false],
                 enemy_alive: vec![true; enemy_ships],
+                ..BattleResult::default()
             },
         );
         assert!(after.fleet_lost && campaign.ships.is_empty());
@@ -537,6 +595,7 @@ mod tests {
             &BattleResult {
                 player_alive: vec![true; campaign.ships.len()],
                 enemy_alive: vec![false; enemy_ships],
+                ..BattleResult::default()
             },
         );
         assert!(after.enemy_destroyed && after.enemy_ships_destroyed == enemy_ships);
@@ -564,6 +623,7 @@ mod tests {
             &BattleResult {
                 player_alive: vec![true; campaign.ships.len()],
                 enemy_alive: vec![false; enemy_ships],
+                ..BattleResult::default()
             },
         );
         assert_eq!(campaign.player.cargo.get(&ore), Some(&5));
@@ -586,6 +646,7 @@ mod tests {
             &BattleResult {
                 player_alive: vec![true; campaign.ships.len()],
                 enemy_alive: vec![false; ships],
+                ..BattleResult::default()
             },
         );
         let fleets = campaign.fleets.len();
@@ -640,6 +701,7 @@ mod tests {
             &BattleResult {
                 player_alive: vec![true; campaign.ships.len()],
                 enemy_alive: vec![false; ships],
+                ..BattleResult::default()
             },
         );
         campaign.day += 100.0;

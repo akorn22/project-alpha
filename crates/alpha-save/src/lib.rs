@@ -160,6 +160,17 @@ mod tests {
         for _ in 0..4000 {
             campaign.step(DVec2::ZERO);
         }
+        let fitting = campaign.ships[0].loadout[0].clone();
+        campaign.ships[0].condition = Some(alpha_content::prelude::ShipCondition {
+            structure: 0.37,
+            armor: Vec::new(),
+            modules: vec![alpha_content::prelude::ModuleCondition {
+                mount: fitting.mount,
+                module: fitting.module,
+                health: 0.1,
+                offline: true,
+            }],
+        });
         campaign
     }
 

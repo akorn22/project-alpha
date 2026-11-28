@@ -228,6 +228,7 @@ mod tests {
             &BattleResult {
                 player_alive: vec![true; campaign.ships.len()],
                 enemy_alive: vec![false; ships],
+                ..BattleResult::default()
             },
         );
         for _ in 0..500 {
