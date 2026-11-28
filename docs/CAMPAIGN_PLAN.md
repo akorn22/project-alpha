@@ -587,5 +587,38 @@ Added after playing step 5.
 * Save format 2: one snapshot per place, every system regenerated from its seed
   on load. Version 1 saves are refused with a clear message, with no upgrade
   (DECISIONS 0037).
-* Not yet: jumping between systems and the interstellar map (C10b); contract
-  boards of away systems refresh only once jumps exist.
+* Not yet at C10a: jumping between systems and the interstellar map (C10b,
+  below).
+
+### As built (C10b: jumps, the interstellar map, launch windows)
+
+* `Campaign::jump` (`alpha_campaign::jump`) takes the fleet out of a system
+  when it is beyond the shell (`JumpTarget::Out`), or into a system when it is
+  within `entry_radius` of that system's marker on the interstellar map
+  (`JumpTarget::In`). The fleet stops and keeps its speed setting. It leaves
+  beside the marker, or arrives just inside the shell, on the side it was
+  heading. Docked, fighting or stunned, the jump is refused (`JumpError`). The
+  contract board of the system entered is refreshed on arrival.
+* Interstellar space is flown like a system at `interstellar_speed` times the
+  cruise speed (`Campaign::cruise_speed`). J in the game (`campaign/mod.rs`)
+  re-enters the campaign state so the map is rebuilt for the new place; the
+  map's systems run only while `MapView::built_for` matches the fleet's place.
+* The map shows every system of the galaxy on its orbit,
+  each marker coloured by the standing of the faction holding most of its
+  stations. The HUD shows `J: enter <system>` or `J: jump to interstellar
+  space` as a prompt.
+* Launch windows: `Campaign::window(system)` returns the trip length now, the
+  shortest trip within 180 days and how long to wait for it. Hovering a system
+  on the interstellar map reads out e.g. `Ostara: 6.6 days, as short as it
+  gets` or `Calyx: 24.5 days now, 21.2 days if you leave in 180 days`.
+* Checked in play: jumping out and back in. A right-click move order that
+  seemed not to work was the starscape moving under the fleet, not a bug.
+* Known gaps:
+  * When the best departure falls at the end of the 180-day horizon the trip is
+    still getting shorter, and "if you leave in 180 days" misleads.
+  * A Raider can wait beside the starting shipyard (seeds 11 and 12) and
+    attacks right after undocking; this is generator behaviour from C5/C6.
+  * Delivery contracts have time limits too short to buy the goods after
+    accepting them; you need the goods first (C9 issue).
+  * C10d (traders between systems) is not built, so away systems still starve
+    or flourish on their own stock.
