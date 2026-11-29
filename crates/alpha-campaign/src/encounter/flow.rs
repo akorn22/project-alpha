@@ -432,8 +432,8 @@ impl Campaign {
         }
     }
 
-    /// What the hailing fleet says: its template's words for the player's
-    /// standing with its faction, or a default for its role.
+    /// What the hailing fleet says: its faction's words for how the two fleets
+    /// measure up and for its attitude to the player, or a default.
     #[must_use]
     pub fn hail_text(&self, db: &ContentDb) -> String {
         let Some(fleet) = self
@@ -442,18 +442,32 @@ impl Campaign {
         else {
             return String::new();
         };
+        let strength = Strength::compare(
+            self.fleet_value(&fleet.ships),
+            self.fleet_value(&self.ships),
+        );
         let band = self.band(&fleet.faction);
-        let words = db
-            .fleet_template(&fleet.template)
-            .map(|template| match band {
-                Band::Hostile => &template.hail.hostile,
-                Band::Neutral => &template.hail.neutral,
-                Band::Friendly => &template.hail.friendly,
-            })
-            .filter(|words| !words.is_empty());
-        words
-            .cloned()
-            .unwrap_or_else(|| default_hail(fleet.role, band).to_owned())
+        let words = db.faction(&fleet.faction).map(|faction| {
+            let lines = match strength {
+                Strength::Weaker => &faction.hail.weaker,
+                Strength::Even => &faction.hail.even,
+                Strength::Stronger => &faction.hail.stronger,
+            };
+            match band {
+                Band::Hostile => &lines.hostile,
+                Band::Neutral => &lines.neutral,
+                Band::Friendly => &lines.friendly,
+            }
+        });
+        match words {
+            Some(words) if !words.is_empty() => words.clone(),
+            _ => default_hail(strength, band).to_owned(),
+        }
+    }
+
+    /// What a fleet's ships are worth, as a measure of its strength.
+    fn fleet_value(&self, ships: &[ShipSpawn]) -> f64 {
+        ships.iter().map(|ship| self.hull_value(ship)).sum()
     }
 
     /// Answer the hail with `option`, if it is on offer. Only fleeing can end
@@ -807,16 +821,45 @@ impl Campaign {
     }
 }
 
-/// What a fleet says when its template has no words for the occasion.
-fn default_hail(role: FleetRole, band: Band) -> &'static str {
-    match (role, band) {
-        (FleetRole::Pirate, Band::Hostile) => "Cut your engines and hand over the hold.",
-        (FleetRole::Pirate, _) => "You are in our space. Pass, and keep your distance.",
-        (FleetRole::Patrol, Band::Hostile) => "You are wanted here. Stand down.",
-        (FleetRole::Patrol, Band::Neutral) => "Patrol. State your business, or move along.",
-        (FleetRole::Patrol, Band::Friendly) => "Patrol. Good to see a friendly flag out here.",
-        (FleetRole::Trader, Band::Hostile) => "Keep away from us!",
-        (FleetRole::Trader, _) => "Hauler under way. We are not looking for trouble.",
+/// How the hailing fleet measures up against the player's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Strength {
+    Weaker,
+    Even,
+    Stronger,
+}
+
+/// A fleet worth this many times the other (or its inverse) is clearly the
+/// stronger (or weaker) one.
+const CLEAR_RATIO: f64 = 1.5;
+
+impl Strength {
+    /// `theirs` against `yours`, both fleet values.
+    fn compare(theirs: f64, yours: f64) -> Self {
+        if theirs > yours * CLEAR_RATIO {
+            Strength::Stronger
+        } else if theirs * CLEAR_RATIO < yours {
+            Strength::Weaker
+        } else {
+            Strength::Even
+        }
+    }
+}
+
+/// What a fleet says when its faction has no words for the occasion.
+fn default_hail(strength: Strength, band: Band) -> &'static str {
+    match (strength, band) {
+        (Strength::Stronger, Band::Hostile) => {
+            "You are outgunned. Cut your engines and surrender the hold."
+        }
+        (Strength::Even, Band::Hostile) => "Hostile contact. Stand down, or we open fire.",
+        (Strength::Weaker, Band::Hostile) => "Keep your distance! We will fight if we must.",
+        (Strength::Stronger, Band::Neutral) => {
+            "This is our space. State your business and keep clear."
+        }
+        (Strength::Even, Band::Neutral) => "Unknown fleet. State your business, or move along.",
+        (Strength::Weaker, Band::Neutral) => "We are not looking for trouble. Please give us room.",
+        (_, Band::Friendly) => "Friendly flag. Fair winds, and safe flying.",
     }
 }
 
@@ -1312,15 +1355,24 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_hail_has_words_from_the_template_or_a_default() {
+    fn a_hail_depends_on_relative_strength_and_attitude() {
+        assert_eq!(Strength::compare(100.0, 100.0), Strength::Even);
+        assert_eq!(Strength::compare(140.0, 100.0), Strength::Even);
+        assert_eq!(Strength::compare(160.0, 100.0), Strength::Stronger);
+        assert_eq!(Strength::compare(60.0, 100.0), Strength::Weaker);
+        assert_eq!(Strength::compare(10.0, 0.0), Strength::Stronger);
+        assert_ne!(
+            default_hail(Strength::Stronger, Band::Hostile),
+            default_hail(Strength::Weaker, Band::Hostile)
+        );
+    }
+
+    #[test]
+    fn a_hail_has_words_from_the_faction_or_a_default() {
         let db = db();
         let (mut campaign, pirate) = beside_pirate(&db);
         campaign.engage(pirate).unwrap();
         assert_ne!(campaign.hail_text(&db), "");
-        assert_eq!(
-            default_hail(FleetRole::Pirate, Band::Hostile),
-            "Cut your engines and hand over the hold."
-        );
     }
 
     #[test]

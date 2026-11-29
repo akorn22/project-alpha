@@ -6,11 +6,6 @@
     role: trader,
     speed: 1200.0,
     weight: 1.0,
-    hail: (
-        hostile: "Stay away from us! We carry nothing worth dying for.",
-        neutral: "Freight under way. We are not looking for trouble.",
-        friendly: "Hauler here. Good to see a friendly flag on the lane.",
-    ),
     ships: [
         (
             ship: "base.ship.freighter",

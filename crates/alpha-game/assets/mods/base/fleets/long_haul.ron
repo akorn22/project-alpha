@@ -6,11 +6,6 @@
     role: trader,
     speed: 1200.0,
     weight: 0.5,
-    hail: (
-        hostile: "Keep off! Every crate on this ship is spoken for.",
-        neutral: "Long-haul freight, between systems. Please give us room.",
-        friendly: "Long-haul freight, between systems. Fair winds, friend.",
-    ),
     interstellar: true,
     ships: [
         (

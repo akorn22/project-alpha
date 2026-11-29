@@ -976,6 +976,8 @@ pub struct FactionDef {
     pub color: [u8; 3],
     #[serde(default)]
     pub relation: Relation,
+    #[serde(default)]
+    pub hail: HailDef,
 }
 
 /// One ingredient of a module or hull recipe.
@@ -1231,13 +1233,25 @@ pub struct FleetTemplateDef {
     /// system they are placed in, so every system keeps its own traders.
     #[serde(default)]
     pub interstellar: bool,
-    /// What the fleet says when it meets the player.
-    #[serde(default)]
-    pub hail: HailText,
 }
 
-/// What a fleet says in a hail, by the player's standing with its faction. An
-/// empty line falls back to a default for the fleet's role.
+/// What a faction's fleets say when they hail the player: by how their fleet
+/// measures up against the player's, then by their attitude (the player's
+/// standing with the faction). An empty line falls back to a default.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HailDef {
+    /// Their fleet is clearly the weaker one.
+    #[serde(default)]
+    pub weaker: HailText,
+    #[serde(default)]
+    pub even: HailText,
+    /// Their fleet is clearly the stronger one.
+    #[serde(default)]
+    pub stronger: HailText,
+}
+
+/// One line per attitude.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HailText {

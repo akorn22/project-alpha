@@ -5,4 +5,21 @@
     description: "The player's side: independent stations and their escorts.",
     color: [90, 200, 255],
     relation: friendly,
+    hail: (
+        weaker: (
+            hostile: "Keep off! We carry nothing worth dying for.",
+            neutral: "Freight under way. We are not looking for trouble.",
+            friendly: "Good to see a friendly flag on the lane.",
+        ),
+        even: (
+            hostile: "Hostile registry. Stand down and power your weapons off.",
+            neutral: "Freeholds patrol. State your business, or move along.",
+            friendly: "Freeholds patrol. Quiet shift so far; safe flying.",
+        ),
+        stronger: (
+            hostile: "Hostile registry. Surrender your fleet to the Freeholds.",
+            neutral: "You are in Freehold space. Keep your guns cold and your course steady.",
+            friendly: "Freeholds escort. Stay close, friend, and we will see you through.",
+        ),
+    ),
 )

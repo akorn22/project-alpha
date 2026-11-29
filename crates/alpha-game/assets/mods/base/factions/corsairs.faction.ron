@@ -5,4 +5,21 @@
     description: "Raiders operating at the edge of the settled lanes.",
     color: [255, 90, 70],
     relation: hostile,
+    hail: (
+        weaker: (
+            hostile: "Back off! We bite harder than we look.",
+            neutral: "Easy now. We only want to be left to the belt.",
+            friendly: "Friend! Mind the patrols, there are more of them than of us.",
+        ),
+        even: (
+            hostile: "Cut your engines and hand over the hold, or we take it off your wreck.",
+            neutral: "This belt is ours. Keep your guns cold and your distance.",
+            friendly: "You again. Fly on, friend, and tell nobody where we sit.",
+        ),
+        stronger: (
+            hostile: "You are outgunned. Drop your cargo and live.",
+            neutral: "You are in our space. Pay the toll or turn around.",
+            friendly: "You are welcome here, friend. Anyone else would have paid.",
+        ),
+    ),
 )
