@@ -1,0 +1,12 @@
+// A tiny example mod: it depends on the base content and only adds things.
+// Copy this directory to start your own; every ID is prefixed with `example.`
+// so it cannot collide with base content or other mods.
+(
+    id: "example",
+    name: "Example: Raider Pack",
+    description: "Shows how to add a hull and a scenario without touching base data.",
+    version: "0.1.0",
+    api_version: 4,
+    authors: ["You"],
+    depends_on: ["base"],
+)

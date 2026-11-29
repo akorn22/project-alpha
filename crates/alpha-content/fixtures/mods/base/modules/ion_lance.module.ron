@@ -1,0 +1,13 @@
+(
+    kind: "module",
+    id: "base.module.ion_lance",
+    name: "Ion Lance",
+    description: "A medium ion weapon that strips shields and disrupts exposed systems.",
+    size: medium,
+    tags: ["laser", "ion"],
+    mass: 4.0,
+    health: 45.0,
+    recipe: [Good(good: "base.good.components", qty: 12), Good(good: "base.good.metal", qty: 18), Family(family: "electronics", min_grade: 1, qty: 6)],
+    tier: 1,
+    effect: (type: "weapon", weapon: "base.weapon.ion_lance"),
+)

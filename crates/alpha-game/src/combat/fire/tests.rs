@@ -485,12 +485,9 @@ fn an_autofire_group_tracks_its_target_and_fires_once_in_range() {
 
 #[test]
 fn kestrel_coilgun_time_to_kill_stays_in_band() {
-    use alpha_content::load_mods;
     use alpha_sim::combat::WeaponState;
-    use std::path::Path;
 
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/mods");
-    let report = load_mods(&root);
+    let report = alpha_content::fixtures::load();
     let scenario = report
         .db
         .scenario(&"base.scenario.skirmish".parse().unwrap())

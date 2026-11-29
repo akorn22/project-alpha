@@ -210,13 +210,10 @@ fn body_card(campaign: &Campaign, _db: &ContentDb, id: BodyId) -> Card {
 mod tests {
     use super::*;
     use alpha_campaign::StationId;
-    use alpha_content::load_mods;
-    use std::path::Path;
 
     #[test]
     fn a_station_card_names_the_station_its_owner_and_how_far_it_is() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/mods");
-        let db = load_mods(&root).db;
+        let db = alpha_content::fixtures::load().db;
         let campaign = Campaign::new_galaxy(&db, 11).unwrap();
         let card = target_card(&campaign, &db, Target::Station(StationId(0))).unwrap();
         assert_eq!(card.title, campaign.here.system.stations[0].name);

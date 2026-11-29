@@ -530,16 +530,12 @@ mod tests {
     use super::*;
     use crate::campaign::{Campaign, TimeSpeed};
     use crate::generate;
-    use alpha_content::load_mods;
+
     use alpha_content::prelude::ShipCondition;
     use glam::DVec2;
-    use std::path::Path;
 
     fn db() -> ContentDb {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../alpha-game/assets/mods");
-        let report = load_mods(&root);
-        assert!(report.errors.is_empty(), "{:#?}", report.errors);
-        report.db
+        alpha_content::fixtures::db()
     }
 
     fn campaign(db: &ContentDb, seed: u64) -> Campaign {

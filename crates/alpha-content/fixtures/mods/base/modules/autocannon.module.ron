@@ -1,0 +1,13 @@
+(
+    kind: "module",
+    id: "base.module.autocannon",
+    name: "Autocannon",
+    description: "A medium autocannon. Needs a medium weapon mount.",
+    size: medium,
+    tags: ["kinetic"],
+    mass: 4.5,
+    health: 35.0,
+    recipe: [Good(good: "base.good.components", qty: 12), Good(good: "base.good.metal", qty: 18), Family(family: "electronics", min_grade: 1, qty: 6)],
+    tier: 0,
+    effect: ( type: "weapon", weapon: "base.weapon.autocannon" ),
+)

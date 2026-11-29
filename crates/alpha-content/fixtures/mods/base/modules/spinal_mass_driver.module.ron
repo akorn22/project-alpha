@@ -1,0 +1,14 @@
+(
+    kind: "module",
+    id: "base.module.spinal_mass_driver",
+    name: "Spinal Mass Driver",
+    short_name: "Spinal Driver",
+    description: "A medium hardpoint spinal gun for corvette-scale hulls.",
+    size: medium,
+    tags: ["kinetic", "spinal"],
+    mass: 8.0,
+    health: 70.0,
+    recipe: [Good(good: "base.good.components", qty: 12), Good(good: "base.good.metal", qty: 18), Family(family: "electronics", min_grade: 2, qty: 6)],
+    tier: 2,
+    effect: (type: "weapon", weapon: "base.weapon.spinal_mass_driver"),
+)

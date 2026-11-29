@@ -863,14 +863,9 @@ fn whole(amount: f64) -> u32 {
 mod tests {
     use super::*;
     use crate::generate;
-    use alpha_content::load_mods;
-    use std::path::Path;
 
     fn db() -> ContentDb {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../alpha-game/assets/mods");
-        let report = load_mods(&root);
-        assert!(report.errors.is_empty(), "{:#?}", report.errors);
-        report.db
+        alpha_content::fixtures::db()
     }
 
     #[test]

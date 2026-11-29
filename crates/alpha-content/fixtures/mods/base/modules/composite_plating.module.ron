@@ -1,0 +1,19 @@
+(
+    kind: "module",
+    id: "base.module.composite_plating",
+    name: "Composite Plating",
+    short_name: "Composite",
+    description: "Hard, thin plates: much better mitigation, little extra armour health.",
+    size: small,
+    tags: ["plating"],
+    mass: 3.5,
+    health: 70.0,
+    recipe: [Good(good: "base.good.metal", qty: 14), Family(family: "ship_parts", min_grade: 1, qty: 3)],
+    tier: 1,
+    effect: (
+        type: "armor",
+        armor_bonus: 6.0,
+        health_bonus: 60.0,
+        structure_bonus: 0.0,
+    ),
+)

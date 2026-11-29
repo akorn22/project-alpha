@@ -1,0 +1,14 @@
+(
+    kind: "module",
+    id: "base.module.heavy_battery_bank",
+    name: "Heavy Battery Bank",
+    short_name: "Heavy Battery",
+    description: "A medium battery bank for sustained fire.",
+    size: medium,
+    tags: ["battery"],
+    mass: 4.5,
+    health: 50.0,
+    recipe: [Good(good: "base.good.components", qty: 12), Good(good: "base.good.metal", qty: 18), Family(family: "electronics", min_grade: 1, qty: 3)],
+    tier: 0,
+    effect: (type: "battery", capacity: 360.0),
+)

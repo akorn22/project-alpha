@@ -1,0 +1,12 @@
+(
+    kind: "station_archetype",
+    id: "base.station.agri_dome",
+    name: "Agri dome",
+    description: "Grows food on habitable bodies.",
+    weight: 1.5,
+    site_tags: ["habitable"],
+    produces: [(good: "base.good.food", rate: 50.0)],
+    consumes: [(good: "base.good.fuel", rate: 2.0)],
+    shipyard: false,
+    size: [0.5, 3],
+)

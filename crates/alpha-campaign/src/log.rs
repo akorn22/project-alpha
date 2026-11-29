@@ -115,12 +115,9 @@ impl Campaign {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alpha_content::load_mods;
-    use std::path::Path;
 
     fn campaign() -> Campaign {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../alpha-game/assets/mods");
-        let db = load_mods(&root).db;
+        let db = alpha_content::fixtures::load().db;
         Campaign::new_galaxy(&db, 11).unwrap()
     }
 

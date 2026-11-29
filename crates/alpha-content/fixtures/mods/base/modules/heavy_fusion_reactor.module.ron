@@ -1,0 +1,14 @@
+(
+    kind: "module",
+    id: "base.module.heavy_fusion_reactor",
+    name: "Heavy Fusion Reactor",
+    short_name: "Heavy Reactor",
+    description: "A medium reactor: a lot more power for the space.",
+    size: medium,
+    tags: ["reactor"],
+    mass: 6.0,
+    health: 70.0,
+    recipe: [Good(good: "base.good.components", qty: 15), Good(good: "base.good.metal", qty: 24), Family(family: "electronics", min_grade: 1, qty: 9)],
+    tier: 1,
+    effect: (type: "reactor", power: 110.0),
+)

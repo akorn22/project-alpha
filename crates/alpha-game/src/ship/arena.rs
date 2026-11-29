@@ -246,13 +246,10 @@ fn spawn_scenario(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alpha_content::load_mods;
-    use std::path::Path;
 
     #[test]
     fn a_refit_overrides_the_matching_slot_only() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/mods");
-        let report = load_mods(&root);
+        let report = alpha_content::fixtures::load();
         let scenario = report
             .db
             .scenario(&"base.scenario.skirmish".parse().unwrap())
@@ -276,8 +273,7 @@ mod tests {
 
     #[test]
     fn a_stale_refit_is_not_used_for_another_scenario() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/mods");
-        let report = load_mods(&root);
+        let report = alpha_content::fixtures::load();
         let base = report
             .db
             .scenario(&"base.scenario.skirmish".parse().unwrap())

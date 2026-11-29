@@ -1,0 +1,20 @@
+(
+    kind: "module",
+    id: "base.module.shield_projector",
+    name: "Shield Projector",
+    description: "A large shield projector for capital hulls.",
+    size: large,
+    tags: ["shield"],
+    mass: 8.0,
+    health: 100.0,
+    recipe: [Good(good: "base.good.components", qty: 36), Good(good: "base.good.metal", qty: 27), Family(family: "electronics", min_grade: 2, qty: 27)],
+    tier: 2,
+    effect: (
+        type: "shield",
+        capacity: 300.0,
+        regen: 25.0,
+        upkeep: 8.0,
+        regen_cost: 12.0,
+        recharge_delay: 5.0,
+    ),
+)

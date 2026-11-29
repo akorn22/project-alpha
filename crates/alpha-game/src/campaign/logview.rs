@@ -376,13 +376,10 @@ fn on_click(
 mod tests {
     use super::*;
     use alpha_campaign::StationId;
-    use alpha_content::load_mods;
-    use std::path::Path;
 
     #[test]
     fn an_entry_shows_its_date_and_clicks_through_only_to_what_is_here() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/mods");
-        let db = load_mods(&root).db;
+        let db = alpha_content::fixtures::load().db;
         let campaign = Campaign::new_galaxy(&db, 11).unwrap();
         let entry = LogEntry {
             day: 12.5,

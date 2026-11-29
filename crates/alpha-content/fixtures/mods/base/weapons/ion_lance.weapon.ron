@@ -1,0 +1,22 @@
+(
+    kind: "weapon",
+    id: "base.weapon.ion_lance",
+    name: "Ion Lance",
+    description: "A heavy ion bolt that punches through shields and disrupts exposed systems. Slow to recharge.",
+    damage: 55.0,
+    damage_type: ion,
+    class: energy,
+    turn_rate: 1.4,
+    cooldown: 1.1,
+    firing: (burst: 1, interval: 0.0, cooldown: 1.1),
+    energy: (per_shot: 12.0),
+    projectile_speed: 950.0,
+    spread: 0.004,
+    projectile_lifetime: 1.4,
+    projectile_radius: 5.0,
+    projectile: (
+        kind: hitscan,
+        damage_distance: 650.0,
+        falloff_fraction: 0.05,
+    ),
+)

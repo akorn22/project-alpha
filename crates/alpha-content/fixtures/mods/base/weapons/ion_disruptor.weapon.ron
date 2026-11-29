@@ -1,0 +1,22 @@
+(
+    kind: "weapon",
+    id: "base.weapon.ion_disruptor",
+    name: "Ion Disruptor",
+    description: "Fast ion pulses. Weak against armour and structure, devastating to shields.",
+    damage: 9.0,
+    damage_type: ion,
+    class: energy,
+    turn_rate: 3.2,
+    cooldown: 0.5,
+    firing: (burst: 3, interval: 0.05, cooldown: 0.5),
+    energy: (per_shot: 4.0),
+    projectile_speed: 700.0,
+    spread: 0.012,
+    projectile_lifetime: 1.2,
+    projectile_radius: 4.0,
+    projectile: (
+        kind: hitscan,
+        damage_distance: 480.0,
+        falloff_fraction: 0.05,
+    ),
+)

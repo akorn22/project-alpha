@@ -1,0 +1,9 @@
+(
+    kind: "good",
+    id: "base.good.components",
+    name: "Components",
+    description: "Machined parts for ships and stations.",
+    base_value: 90.0,
+    volume: 0.5,
+    tags: ["manufactured"],
+)

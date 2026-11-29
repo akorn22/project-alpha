@@ -1,0 +1,21 @@
+(
+    kind: "weapon",
+    id: "base.weapon.pulse_laser",
+    name: "Pulse Laser",
+    description: "Cheap, reliable, light damage. The standard dogfight gun.",
+    damage: 8.0,
+    damage_type: thermal,
+    class: energy,
+    turn_rate: 2.5,
+    cooldown: 0.22,
+    projectile_speed: 600.0,
+    spread: 0.012,
+    projectile_lifetime: 2.4,
+    energy: (per_shot: 2.5),
+    projectile_radius: 4.0,
+    projectile: (
+        kind: hitscan,
+        damage_distance: 600.0,
+        falloff_fraction: 0.05,
+    ),
+)

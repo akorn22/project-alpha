@@ -106,9 +106,7 @@ mod tests {
 
     #[test]
     fn the_kestrel_icon_is_filled_in_the_middle_and_clear_at_the_corners() {
-        use alpha_content::load_mods;
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/mods");
-        let report = load_mods(&root);
+        let report = alpha_content::fixtures::load();
         let kestrel = report
             .db
             .ship(&"base.ship.kestrel".parse().unwrap())

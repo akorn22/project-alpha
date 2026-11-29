@@ -1,0 +1,15 @@
+(
+    kind: "weapon",
+    id: "base.weapon.autocannon",
+    name: "Autocannon",
+    description: "Slower shells, heavy punch. Punishes predictable flying.",
+    damage: 20.0,
+    damage_type: kinetic,
+    class: ballistic,
+    turn_rate: 1.8,
+    cooldown: 0.6,
+    projectile_speed: 500.0,
+    spread: 0.03,
+    projectile_lifetime: 2.8,
+    projectile_radius: 6.0,
+)

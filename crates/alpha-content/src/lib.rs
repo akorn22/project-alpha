@@ -20,6 +20,7 @@
 
 pub mod defs;
 pub mod error;
+pub mod fixtures;
 pub mod id;
 pub mod mods;
 pub mod registry;

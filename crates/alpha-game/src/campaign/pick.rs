@@ -76,12 +76,9 @@ pub fn pick_body(campaign: &Campaign, point: DVec2, world_per_px: f64) -> Option
 mod tests {
     use super::*;
     use alpha_campaign::StationId;
-    use alpha_content::load_mods;
-    use std::path::Path;
 
     fn campaign() -> Campaign {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/mods");
-        let db = load_mods(&root).db;
+        let db = alpha_content::fixtures::load().db;
         Campaign::new_galaxy(&db, 11).unwrap()
     }
 

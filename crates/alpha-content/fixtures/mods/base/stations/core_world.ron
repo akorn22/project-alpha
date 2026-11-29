@@ -1,0 +1,14 @@
+(
+    kind: "station_archetype",
+    id: "base.station.core_world",
+    name: "Core world",
+    description: "A heavily settled world: it eats raw materials and food by the shipload and exports the best goods.",
+    weight: 1.0,
+    site_tags: ["habitable"],
+    produces: [(good: "base.good.consumer_goods", rate: 20.0), (good: "base.good.advanced_electronics", rate: 5.0), (good: "base.good.pristine_ship_parts", rate: 4.0)],
+    consumes: [(good: "base.good.ore", rate: 30.0), (good: "base.good.metal", rate: 30.0), (good: "base.good.food", rate: 40.0), (good: "base.good.fuel", rate: 20.0), (good: "base.good.components", rate: 20.0), (good: "base.good.electronics", rate: 8.0), (good: "base.good.ship_parts", rate: 5.0)],
+    shipyard: true,
+    size: [6, 20],
+    exchange: true,
+    core: true,
+)

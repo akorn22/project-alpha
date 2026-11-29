@@ -1,0 +1,11 @@
+(
+    kind: "good",
+    id: "base.good.pristine_ship_parts",
+    name: "Pristine ship parts",
+    description: "Flawless fittings from core foundries.",
+    base_value: 400.0,
+    volume: 0.6,
+    tags: ["manufactured", "advanced"],
+    family: "ship_parts",
+    grade: 2,
+)

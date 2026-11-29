@@ -1,0 +1,48 @@
+// How a new campaign begins (docs/CAMPAIGN_PLAN.md). Placeholder start: one
+// support frigate fitted as a hauler, and two spare cargo holds.
+(
+    kind: "campaign_start",
+    id: "base.campaign_start.default",
+    name: "Independent hauler",
+    description: "A converted tender with four cargo holds, a little money and a lot of room to grow.",
+    credits: 2000,
+    ships: [
+        (
+            ship: "base.ship.tender",
+            name: "Wayfarer",
+            faction: "base.faction.freeholds",
+            loadout: [
+                (mount: "main_1", module: "base.module.heavy_thruster"),
+                (mount: "main_2", module: "base.module.heavy_thruster"),
+                (mount: "main_3", module: "base.module.heavy_thruster"),
+                (mount: "main_4", module: "base.module.heavy_thruster"),
+                (mount: "retro_1", module: "base.module.thruster"),
+                (mount: "retro_2", module: "base.module.thruster"),
+                (mount: "strafe_left_fore", module: "base.module.thruster"),
+                (mount: "strafe_left_aft", module: "base.module.thruster"),
+                (mount: "strafe_right_fore", module: "base.module.thruster"),
+                (mount: "strafe_right_aft", module: "base.module.thruster"),
+                (mount: "turn_left_bow", module: "base.module.rcs_cluster"),
+                (mount: "turn_left_stern", module: "base.module.rcs_cluster"),
+                (mount: "turn_right_bow", module: "base.module.rcs_cluster"),
+                (mount: "turn_right_stern", module: "base.module.rcs_cluster"),
+                (mount: "turret_port", module: "base.module.heavy_pulse_laser"),
+                (mount: "pd_aft", module: "base.module.flak_cannon"),
+                (mount: "reactor_port", module: "base.module.heavy_fusion_reactor"),
+                (mount: "reactor_starboard", module: "base.module.heavy_fusion_reactor"),
+                (mount: "battery", module: "base.module.heavy_battery_bank"),
+                (mount: "support_1", module: "base.module.cargo_hold_small"),
+                (mount: "support_2", module: "base.module.cargo_hold_small"),
+                (mount: "support_3", module: "base.module.cargo_hold_small"),
+                (mount: "support_4", module: "base.module.cargo_hold_small"),
+                (mount: "shield", module: "base.module.shield_generator"),
+                (mount: "plating_core", module: "base.module.heavy_plating"),
+                (mount: "plating_nose", module: "base.module.heavy_plating"),
+                (mount: "plating_rear", module: "base.module.heavy_plating"),
+            ],
+        ),
+    ],
+    modules: [
+        (module: "base.module.cargo_hold_small", count: 2),
+    ],
+)

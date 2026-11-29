@@ -66,12 +66,9 @@ pub(crate) fn module(name: &str, offset: Vec2, health: f32) -> ModuleRuntime {
 /// Hits a fresh, unshielded ship takes at `point` before its first module
 /// goes offline, and before the hull dies.
 fn hits_until_module_off_and_dead(spawn: &ShipSpawn, point: Vec2, damage: f32) -> (usize, usize) {
-    use alpha_content::load_mods;
     use alpha_sim::damage::{DamageRules, DamageType};
-    use std::path::Path;
 
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/mods");
-    let report = load_mods(&root);
+    let report = alpha_content::fixtures::load();
     let build = report.db.build_ship(spawn).expect("ship builds");
     let hull = report.db.ship(&spawn.ship).expect("hull");
     let radius = HullShape::new(hull_polygons(hull)).bound();
@@ -104,12 +101,9 @@ fn hits_until_module_off_and_dead(spawn: &ShipSpawn, point: Vec2, damage: f32) -
 
 #[test]
 fn a_big_shot_through_the_bastions_bow_reaches_its_enclosed_sections() {
-    use alpha_content::load_mods;
     use alpha_sim::damage::{DamageRules, DamageType};
-    use std::path::Path;
 
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/mods");
-    let report = load_mods(&root);
+    let report = alpha_content::fixtures::load();
     let scenario = report
         .db
         .scenario(&"base.scenario.taskforce".parse().unwrap())
@@ -152,11 +146,7 @@ fn a_big_shot_through_the_bastions_bow_reaches_its_enclosed_sections() {
 
 #[test]
 fn modules_survive_a_decent_number_of_hits_before_the_hull_gives_out() {
-    use alpha_content::load_mods;
-    use std::path::Path;
-
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/mods");
-    let report = load_mods(&root);
+    let report = alpha_content::fixtures::load();
     let scenario = report
         .db
         .scenario(&"base.scenario.taskforce".parse().unwrap())
@@ -182,11 +172,7 @@ fn modules_survive_a_decent_number_of_hits_before_the_hull_gives_out() {
 
 #[test]
 fn ai_range_comes_from_the_fitted_weapons() {
-    use alpha_content::load_mods;
-    use std::path::Path;
-
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/mods");
-    let report = load_mods(&root);
+    let report = alpha_content::fixtures::load();
     let scenario = report
         .db
         .scenario(&"base.scenario.skirmish".parse().unwrap())
@@ -207,12 +193,9 @@ fn ai_range_comes_from_the_fitted_weapons() {
 
 #[test]
 fn the_hull_mesh_is_the_armour_regions() {
-    use alpha_content::load_mods;
     use bevy::mesh::VertexAttributeValues;
-    use std::path::Path;
 
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/mods");
-    let report = load_mods(&root);
+    let report = alpha_content::fixtures::load();
     let kestrel = report
         .db
         .ship(&"base.ship.kestrel".parse().unwrap())
@@ -244,11 +227,7 @@ fn the_hull_mesh_is_the_armour_regions() {
 
 #[test]
 fn short_range_weapons_keep_the_standoff_inside_the_engage_range() {
-    use alpha_content::load_mods;
-    use std::path::Path;
-
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/mods");
-    let report = load_mods(&root);
+    let report = alpha_content::fixtures::load();
     let scenario = report
         .db
         .scenario(&"base.scenario.skirmish".parse().unwrap())
@@ -278,11 +257,8 @@ fn short_range_weapons_keep_the_standoff_inside_the_engage_range() {
 #[test]
 fn player_point_defence_groups_autofire_in_the_refit_and_at_spawn() {
     use crate::hangar::FleetRefit;
-    use alpha_content::load_mods;
-    use std::path::Path;
 
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/mods");
-    let report = load_mods(&root);
+    let report = alpha_content::fixtures::load();
     let scenario = report
         .db
         .scenario(&"base.scenario.torpedo_run".parse().unwrap())
@@ -789,12 +765,9 @@ fn flight_modules_add_up_while_they_work() {
 
 #[test]
 fn every_shipped_loadout_can_fly_in_every_direction() {
-    use alpha_content::load_mods;
     use alpha_sim::flight::ThrusterControl as Channel;
-    use std::path::Path;
 
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/mods");
-    let report = load_mods(&root);
+    let report = alpha_content::fixtures::load();
     for scenario in report.db.scenarios() {
         let ships = std::iter::once(&scenario.player)
             .chain(&scenario.allies)

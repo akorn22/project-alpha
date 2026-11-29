@@ -1,0 +1,14 @@
+(
+    kind: "module",
+    id: "base.module.capital_fusion_reactor",
+    name: "Capital Fusion Reactor",
+    short_name: "Capital Reactor",
+    description: "A large reactor for capital hulls.",
+    size: large,
+    tags: ["reactor"],
+    mass: 14.0,
+    health: 120.0,
+    recipe: [Good(good: "base.good.components", qty: 45), Good(good: "base.good.metal", qty: 72), Family(family: "electronics", min_grade: 2, qty: 27)],
+    tier: 2,
+    effect: (type: "reactor", power: 300.0),
+)

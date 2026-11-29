@@ -1,0 +1,14 @@
+(
+    kind: "module",
+    id: "base.module.sensor_array",
+    name: "Sensor Array",
+    description: "Long-range sensors: your guided missiles acquire and hold targets 50% farther out.",
+    size: small,
+    tags: ["support"],
+    mass: 2.5,
+    health: 30.0,
+    grid_dependence: 0.6,
+    recipe: [Good(good: "base.good.components", qty: 4), Good(good: "base.good.metal", qty: 4), Family(family: "electronics", min_grade: 1, qty: 2)],
+    tier: 0,
+    effect: (type: "utility", effect: (type: "sensor_array", seek_range_mult: 1.5)),
+)

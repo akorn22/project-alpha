@@ -1,0 +1,38 @@
+// System generation parameters. Distances are in compressed system units and
+// times in game days; every number is a placeholder to tune by feel.
+(
+    kind: "system_gen",
+    id: "base.system_gen.default",
+    name: "Default systems",
+    star_names: [
+        "Kestrel", "Halcyon", "Meridian", "Corvus", "Tamsin", "Vesper", "Ardent", "Lumen",
+        "Soren", "Calyx", "Brandt", "Ostara", "Rook", "Isolde", "Marrow", "Thessaly",
+    ],
+    star_classes: [
+        (id: "f", name: "F dwarf", weight: 1.0, color: [255, 244, 214], radius: 40.0, frost_line: 2200.0, habitable_zone: [800.0, 1300.0]),
+        (id: "g", name: "G dwarf", weight: 2.0, color: [255, 224, 150], radius: 34.0, frost_line: 1500.0, habitable_zone: [500.0, 900.0]),
+        (id: "k", name: "K dwarf", weight: 2.0, color: [255, 180, 110], radius: 28.0, frost_line: 900.0, habitable_zone: [300.0, 520.0]),
+        (id: "m", name: "M dwarf", weight: 3.0, color: [255, 130, 90], radius: 22.0, frost_line: 500.0, habitable_zone: [180.0, 300.0]),
+    ],
+    planet_count: [4, 8],
+    belt_chance: 0.2,
+    moon_chance: 0.6,
+    max_moons: 3,
+    inner_orbit: 200.0,
+    orbit_ratio: [1.45, 1.9],
+    max_eccentricity: 0.12,
+    inner_period_days: 20.0,
+    satellite_period_days: 0.5,
+    moon_zone_fraction: 0.12,
+    rocky_radius: [5.0, 10.0],
+    giant_radius: [14.0, 24.0],
+    station_count: [5, 9],
+    edge_factor: [2.5, 3.5],
+    darkening_fraction: 0.6,
+    core_chance: 0.5,
+    hostile_station_chance: 0.1,
+    flow: 1000.0,
+    traders: [4, 7],
+    patrols: [1, 2],
+    pirates: [1, 2],
+)

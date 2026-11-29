@@ -1,0 +1,14 @@
+(
+    kind: "module",
+    id: "base.module.plasma_projector",
+    name: "Plasma Projector",
+    short_name: "Plasma",
+    description: "A small thermal turret for close-range energy brawling.",
+    size: small,
+    tags: ["laser", "plasma"],
+    mass: 3.2,
+    health: 35.0,
+    recipe: [Good(good: "base.good.components", qty: 4), Good(good: "base.good.metal", qty: 6), Family(family: "electronics", min_grade: 1, qty: 2)],
+    tier: 1,
+    effect: (type: "weapon", weapon: "base.weapon.plasma_projector"),
+)

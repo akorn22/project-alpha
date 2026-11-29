@@ -1,0 +1,15 @@
+(
+    kind: "module",
+    id: "base.module.cargo_hold_large",
+    name: "Cargo Hold (Large)",
+    short_name: "Hold L",
+    description: "Pressurised cargo space: +180 volume.",
+    size: large,
+    tags: ["cargo"],
+    mass: 24.0,
+    health: 40.0,
+    grid_dependence: 0.0,
+    recipe: [Good(good: "base.good.components", qty: 18), Good(good: "base.good.metal", qty: 72)],
+    tier: 0,
+    effect: (type: "utility", effect: (type: "cargo", capacity: 180.0)),
+)

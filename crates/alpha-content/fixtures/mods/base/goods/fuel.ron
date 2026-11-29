@@ -1,0 +1,9 @@
+(
+    kind: "good",
+    id: "base.good.fuel",
+    name: "Fuel",
+    description: "Reaction mass and fusion fuel.",
+    base_value: 25.0,
+    volume: 1.0,
+    tags: ["consumable"],
+)

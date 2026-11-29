@@ -515,17 +515,13 @@ mod tests {
     use crate::campaign::{Campaign, TimeSpeed};
     use crate::fleets::{FleetId, Plan};
     use crate::system::Location;
-    use alpha_content::load_mods;
+
     use alpha_content::prelude::{ContentDb, FleetRole};
     use glam::DVec2;
     use std::collections::{BTreeMap, BTreeSet};
-    use std::path::Path;
 
     fn db() -> ContentDb {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../alpha-game/assets/mods");
-        let report = load_mods(&root);
-        assert!(report.errors.is_empty(), "{:#?}", report.errors);
-        report.db
+        alpha_content::fixtures::db()
     }
 
     fn traders(campaign: &Campaign) -> BTreeMap<FleetId, (Location, bool)> {

@@ -640,12 +640,9 @@ fn on_scroll(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alpha_content::load_mods;
-    use std::path::Path;
 
     fn setup() -> (Campaign, ContentDb) {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/mods");
-        let db = load_mods(&root).db;
+        let db = alpha_content::fixtures::load().db;
         (Campaign::new_galaxy(&db, 11).unwrap(), db)
     }
 

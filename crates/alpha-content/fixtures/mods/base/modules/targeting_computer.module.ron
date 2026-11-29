@@ -1,0 +1,15 @@
+(
+    kind: "module",
+    id: "base.module.targeting_computer",
+    name: "Targeting Computer",
+    short_name: "Targeting",
+    description: "Fire-control computer: weapons slew 30% faster and shoot 30% tighter.",
+    size: small,
+    tags: ["support"],
+    mass: 3.0,
+    health: 35.0,
+    grid_dependence: 0.7,
+    recipe: [Good(good: "base.good.components", qty: 4), Good(good: "base.good.metal", qty: 4), Family(family: "electronics", min_grade: 1, qty: 2)],
+    tier: 1,
+    effect: (type: "utility", effect: (type: "targeting_computer", tracking_mult: 1.3, spread_mult: 0.7)),
+)

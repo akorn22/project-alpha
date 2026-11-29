@@ -1,0 +1,14 @@
+(
+    kind: "module",
+    id: "base.module.point_defence_laser",
+    name: "Point Defence Laser",
+    short_name: "PD Laser",
+    description: "A hitscan point-defence turret. Fast tracking, short range, excellent against rockets.",
+    size: small,
+    tags: ["laser", "pd"],
+    mass: 1.1,
+    health: 25.0,
+    recipe: [Good(good: "base.good.components", qty: 4), Good(good: "base.good.metal", qty: 6), Family(family: "electronics", min_grade: 1, qty: 2)],
+    tier: 0,
+    effect: (type: "weapon", weapon: "base.weapon.point_defence_laser"),
+)

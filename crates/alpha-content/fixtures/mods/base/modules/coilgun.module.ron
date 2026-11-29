@@ -1,0 +1,13 @@
+(
+    kind: "module",
+    id: "base.module.coilgun",
+    name: "Coilgun",
+    description: "A small kinetic hardpoint weapon with a narrow firing arc.",
+    size: small,
+    tags: ["kinetic"],
+    mass: 1.5,
+    health: 30.0,
+    recipe: [Good(good: "base.good.components", qty: 4), Good(good: "base.good.metal", qty: 6), Family(family: "electronics", min_grade: 1, qty: 2)],
+    tier: 0,
+    effect: (type: "weapon", weapon: "base.weapon.coilgun"),
+)

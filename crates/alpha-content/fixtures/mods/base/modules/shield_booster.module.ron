@@ -1,0 +1,14 @@
+(
+    kind: "module",
+    id: "base.module.shield_booster",
+    name: "Shield Booster",
+    description: "Extra emitters for a ship that has a shield: more capacity and faster regeneration.",
+    size: small,
+    tags: ["support"],
+    mass: 4.0,
+    health: 40.0,
+    grid_dependence: 0.4,
+    recipe: [Good(good: "base.good.components", qty: 4), Good(good: "base.good.metal", qty: 4), Family(family: "electronics", min_grade: 1, qty: 2)],
+    tier: 0,
+    effect: (type: "utility", effect: (type: "shield_booster", capacity: 60.0, regen: 3.0)),
+)

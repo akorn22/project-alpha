@@ -1,0 +1,11 @@
+(
+    kind: "good",
+    id: "base.good.electronics",
+    name: "Electronics",
+    description: "Control boards and sensors for ships and stations.",
+    base_value: 180.0,
+    volume: 0.4,
+    tags: ["manufactured"],
+    family: "electronics",
+    grade: 1,
+)

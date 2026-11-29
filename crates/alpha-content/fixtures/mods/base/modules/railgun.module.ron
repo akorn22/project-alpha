@@ -1,0 +1,13 @@
+(
+    kind: "module",
+    id: "base.module.railgun",
+    name: "Railgun",
+    description: "A medium spinal or fixed gun that throws a very fast, armour-piercing slug.",
+    size: medium,
+    tags: ["kinetic", "spinal"],
+    mass: 7.0,
+    health: 65.0,
+    recipe: [Good(good: "base.good.components", qty: 12), Good(good: "base.good.metal", qty: 18), Family(family: "electronics", min_grade: 1, qty: 6)],
+    tier: 1,
+    effect: (type: "weapon", weapon: "base.weapon.railgun"),
+)

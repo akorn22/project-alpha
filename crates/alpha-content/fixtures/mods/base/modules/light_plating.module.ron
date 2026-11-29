@@ -1,0 +1,18 @@
+(
+    kind: "module",
+    id: "base.module.light_plating",
+    name: "Light Plating",
+    description: "A balanced armour layer for whichever region its mount covers.",
+    size: small,
+    tags: ["plating"],
+    mass: 2.5,
+    health: 80.0,
+    recipe: [Good(good: "base.good.metal", qty: 14), Family(family: "ship_parts", min_grade: 1, qty: 3)],
+    tier: 0,
+    effect: (
+    type: "armor",
+    armor_bonus: 3.0,
+    health_bonus: 135.0,
+    structure_bonus: 0.0,
+),
+)

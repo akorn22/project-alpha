@@ -1,0 +1,20 @@
+(
+    kind: "module",
+    id: "base.module.shield_cell",
+    name: "Shield Cell",
+    description: "A light shield bubble. Collapse overloads it and disrupts systems; switch it off to avoid that.",
+    size: small,
+    tags: ["shield"],
+    mass: 1.2,
+    health: 35.0,
+    recipe: [Good(good: "base.good.components", qty: 4), Good(good: "base.good.metal", qty: 3), Family(family: "electronics", min_grade: 1, qty: 3)],
+    tier: 0,
+    effect: (
+        type: "shield",
+        capacity: 40.0,
+        regen: 5.0,
+        upkeep: 2.0,
+        regen_cost: 3.0,
+        recharge_delay: 4.0,
+    ),
+)

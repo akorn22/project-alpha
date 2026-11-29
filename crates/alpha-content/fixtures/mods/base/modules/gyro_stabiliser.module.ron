@@ -1,0 +1,14 @@
+(
+    kind: "module",
+    id: "base.module.gyro_stabiliser",
+    name: "Gyro Stabiliser",
+    description: "Reaction wheels: enemy fire adds 40% less spin, and turn thrusters push 15% harder.",
+    size: small,
+    tags: ["support"],
+    mass: 4.0,
+    health: 40.0,
+    grid_dependence: 0.5,
+    recipe: [Good(good: "base.good.components", qty: 4), Good(good: "base.good.metal", qty: 4), Family(family: "electronics", min_grade: 1, qty: 2)],
+    tier: 0,
+    effect: (type: "utility", effect: (type: "gyro_stabiliser", hit_spin_mult: 0.6, turn_mult: 1.15)),
+)

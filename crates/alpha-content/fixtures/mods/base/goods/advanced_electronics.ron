@@ -1,0 +1,11 @@
+(
+    kind: "good",
+    id: "base.good.advanced_electronics",
+    name: "Advanced electronics",
+    description: "Foundry-grade electronics; only the core worlds make them.",
+    base_value: 420.0,
+    volume: 0.4,
+    tags: ["manufactured", "advanced"],
+    family: "electronics",
+    grade: 2,
+)

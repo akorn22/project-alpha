@@ -776,12 +776,9 @@ pub(super) fn visible_modules(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alpha_content::load_mods;
-    use std::path::Path;
 
     fn content() -> alpha_content::LoadReport {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/mods");
-        load_mods(&root)
+        alpha_content::fixtures::load()
     }
 
     fn default_scenario(

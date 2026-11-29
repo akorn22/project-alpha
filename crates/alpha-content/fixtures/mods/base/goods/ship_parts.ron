@@ -1,0 +1,11 @@
+(
+    kind: "good",
+    id: "base.good.ship_parts",
+    name: "Ship parts",
+    description: "Standard fittings and frames for ships.",
+    base_value: 150.0,
+    volume: 0.6,
+    tags: ["manufactured"],
+    family: "ship_parts",
+    grade: 1,
+)

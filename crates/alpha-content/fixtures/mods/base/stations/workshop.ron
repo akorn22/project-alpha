@@ -1,0 +1,12 @@
+(
+    kind: "station_archetype",
+    id: "base.station.workshop",
+    name: "Component works",
+    description: "Turns metal into components.",
+    weight: 1.0,
+    site_tags: [],
+    produces: [(good: "base.good.components", rate: 20.0)],
+    consumes: [(good: "base.good.metal", rate: 30.0), (good: "base.good.food", rate: 4.0)],
+    shipyard: false,
+    size: [1, 6],
+)
