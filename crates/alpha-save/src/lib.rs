@@ -18,17 +18,28 @@ use ron::ser::PrettyConfig;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 /// The schema version this build writes.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 #[derive(Serialize, Deserialize)]
 struct SaveFile {
     version: u32,
     /// [`ContentDb::fingerprint`] when the save was made.
     fingerprint: u64,
+    info: SlotInfo,
     snapshot: Snapshot,
+}
+
+/// What a list of saves shows about each one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SlotInfo {
+    pub system: String,
+    /// Campaign days elapsed.
+    pub day: f64,
+    pub credits: i64,
 }
 
 /// Just enough of a save to decide whether to read the rest.
@@ -38,10 +49,18 @@ struct Header {
     fingerprint: u64,
 }
 
+/// The header of a save of this version, for listing.
+#[derive(Deserialize)]
+struct Listing {
+    info: SlotInfo,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum SaveError {
     #[error("you cannot save during a fight")]
     InEncounter,
+    #[error("a save name is 1 to {MAX_NAME} letters, digits, spaces, '-' or '_'")]
+    BadName,
     #[error("could not write the save: {0}")]
     Encode(#[from] ron::Error),
     #[error("{0}")]
@@ -64,6 +83,8 @@ pub enum LoadError {
     ContentChanged,
     #[error(transparent)]
     Restore(#[from] RestoreError),
+    #[error("a save name is 1 to {MAX_NAME} letters, digits, spaces, '-' or '_'")]
+    BadName,
 }
 
 /// The text of a save of `campaign`.
@@ -78,6 +99,11 @@ pub fn to_text(db: &ContentDb, campaign: &Campaign) -> Result<String, SaveError>
     let file = SaveFile {
         version: VERSION,
         fingerprint: db.fingerprint(),
+        info: SlotInfo {
+            system: campaign.here.system.name.clone(),
+            day: campaign.day,
+            credits: campaign.player.credits,
+        },
         snapshot: campaign.snapshot(),
     };
     Ok(ron::ser::to_string_pretty(&file, PrettyConfig::default())?)
@@ -145,6 +171,102 @@ pub fn load(db: &ContentDb, path: &Path) -> Result<Campaign, LoadError> {
     from_text(db, &fs::read_to_string(path)?)
 }
 
+/// The longest slot name.
+pub const MAX_NAME: usize = 40;
+
+/// The slot the game writes by itself.
+pub const AUTOSAVE: &str = "autosave";
+
+/// One save in a folder of slots.
+#[derive(Debug)]
+pub struct Slot {
+    pub name: String,
+    pub modified: SystemTime,
+    /// What the save says about itself, or why it cannot be loaded by this build.
+    pub info: Result<SlotInfo, String>,
+}
+
+fn slot_path(dir: &Path, name: &str) -> Result<PathBuf, SaveError> {
+    let name = name.trim();
+    let allowed = |c: char| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_');
+    if name.is_empty() || name.chars().count() > MAX_NAME || !name.chars().all(allowed) {
+        return Err(SaveError::BadName);
+    }
+    Ok(dir.join(format!("{name}.ron")))
+}
+
+/// Every slot in `dir`, newest first. A missing folder holds none; files that
+/// are not saves of this build are listed with the reason.
+#[must_use]
+pub fn slots(dir: &Path) -> Vec<Slot> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut found: Vec<Slot> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let path = entry.path();
+            if path.extension()? != "ron" {
+                return None;
+            }
+            let name = path.file_stem()?.to_str()?.to_owned();
+            let modified = entry.metadata().ok()?.modified().ok()?;
+            let info = fs::read_to_string(&path)
+                .map_err(|error| error.to_string())
+                .and_then(|text| read_info(&text));
+            Some(Slot {
+                name,
+                modified,
+                info,
+            })
+        })
+        .collect();
+    found.sort_by(|a, b| {
+        b.modified
+            .cmp(&a.modified)
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    found
+}
+
+fn read_info(text: &str) -> Result<SlotInfo, String> {
+    let header: Header = ron::from_str(text).map_err(|error| error.to_string())?;
+    if header.version != VERSION {
+        return Err(format!("old format (version {})", header.version));
+    }
+    let listing: Listing = ron::from_str(text).map_err(|error| error.to_string())?;
+    Ok(listing.info)
+}
+
+/// Save `campaign` as slot `name` in `dir`.
+///
+/// # Errors
+/// As [`save`], and for a name that is not a valid file name.
+pub fn save_slot(
+    db: &ContentDb,
+    campaign: &Campaign,
+    dir: &Path,
+    name: &str,
+) -> Result<(), SaveError> {
+    save(db, campaign, &slot_path(dir, name)?)
+}
+
+/// Load slot `name` from `dir`.
+///
+/// # Errors
+/// As [`load`], and for an invalid name.
+pub fn load_slot(db: &ContentDb, dir: &Path, name: &str) -> Result<Campaign, LoadError> {
+    load(db, &slot_path(dir, name).map_err(|_| LoadError::BadName)?)
+}
+
+/// Delete slot `name` from `dir`.
+///
+/// # Errors
+/// When the name is invalid or the file cannot be removed.
+pub fn delete_slot(dir: &Path, name: &str) -> Result<(), SaveError> {
+    Ok(fs::remove_file(slot_path(dir, name)?)?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -191,7 +313,7 @@ mod tests {
         let db = db();
         let campaign = played(&db);
         let text = to_text(&db, &campaign).unwrap();
-        assert!(text.starts_with("(\n    version: 3,"));
+        assert!(text.starts_with("(\n    version: 4,"));
         assert_eq!(from_text(&db, &text).unwrap(), campaign);
     }
 
@@ -236,12 +358,12 @@ mod tests {
         let campaign = played(&db);
         let text = to_text(&db, &campaign).unwrap();
 
-        let newer = text.replacen("version: 3,", "version: 99,", 1);
+        let newer = text.replacen("version: 4,", "version: 99,", 1);
         assert!(matches!(
             from_text(&db, &newer),
             Err(LoadError::TooNew { found: 99, .. })
         ));
-        let older = text.replacen("version: 3,", "version: 1,", 1);
+        let older = text.replacen("version: 4,", "version: 1,", 1);
         assert!(matches!(
             from_text(&db, &older),
             Err(LoadError::Unsupported(1))
@@ -269,5 +391,65 @@ mod tests {
             load(&db, &scratch("missing").join("nothing.ron")),
             Err(LoadError::Io(_))
         ));
+    }
+
+    #[test]
+    fn slots_list_newest_first_with_their_header() {
+        let db = db();
+        let dir = scratch("slots");
+        let mut campaign = played(&db);
+        assert!(slots(&dir).is_empty());
+        save_slot(&db, &campaign, &dir, "first").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        campaign.player.credits = 777;
+        save_slot(&db, &campaign, &dir, "second one").unwrap();
+        fs::write(dir.join("broken.ron"), "nonsense").unwrap();
+        fs::write(dir.join("notes.txt"), "ignored").unwrap();
+
+        let listed = slots(&dir);
+        let names: Vec<_> = listed.iter().map(|slot| slot.name.as_str()).collect();
+        assert_eq!(listed.len(), 3, "{names:?}");
+        assert_eq!(names[0], "broken", "{names:?}");
+        let second = listed.iter().find(|s| s.name == "second one").unwrap();
+        let info = second.info.as_ref().unwrap();
+        assert_eq!(info.credits, 777);
+        assert_eq!(info.system, campaign.here.system.name);
+        assert!(
+            listed
+                .iter()
+                .find(|s| s.name == "broken")
+                .unwrap()
+                .info
+                .is_err()
+        );
+
+        assert_eq!(load_slot(&db, &dir, "second one").unwrap(), campaign);
+        delete_slot(&dir, "first").unwrap();
+        assert_eq!(slots(&dir).len(), 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn slot_names_cannot_leave_the_folder() {
+        let db = db();
+        let dir = scratch("names");
+        let campaign = played(&db);
+        for name in [
+            "",
+            "  ",
+            "../escape",
+            "a/b",
+            "dot.dot",
+            &"x".repeat(MAX_NAME + 1),
+        ] {
+            assert!(
+                matches!(
+                    save_slot(&db, &campaign, &dir, name),
+                    Err(SaveError::BadName)
+                ),
+                "{name:?}"
+            );
+        }
+        assert!(!dir.exists());
     }
 }

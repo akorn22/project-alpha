@@ -11,12 +11,15 @@ use bevy::prelude::*;
 use crate::state::AppState;
 use crate::ui::kit::{self, ACCENT, DIM, VALUE, label};
 
+mod load;
 mod main_menu;
 mod mods;
+mod pause;
 mod result;
 mod scenario;
 mod settings;
 
+pub use pause::PauseMenu;
 pub use settings::GameSettings;
 
 pub struct MenuPlugin;
@@ -34,7 +37,9 @@ impl Plugin for MenuPlugin {
                 main_menu::MainMenuPlugin,
                 scenario::ScenarioPlugin,
                 settings::SettingsPlugin,
+                load::LoadPlugin,
                 mods::ModsPlugin,
+                pause::PausePlugin,
                 result::ResultPlugin,
             ));
     }

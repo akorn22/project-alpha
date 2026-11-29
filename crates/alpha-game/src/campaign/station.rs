@@ -117,14 +117,32 @@ pub(super) struct StationPlugin;
 
 impl Plugin for StationPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<StationScreen>().add_systems(
-            Update,
-            (sync_screen, screen_input, update_screen)
-                .chain()
-                .after(super::input)
-                .run_if(in_state(AppState::Campaign))
-                .run_if(resource_exists::<ActiveCampaign>),
-        );
+        app.init_resource::<StationScreen>()
+            .add_systems(Update, hide_under_menu)
+            .add_systems(
+                Update,
+                (sync_screen, screen_input, update_screen)
+                    .chain()
+                    .after(super::input)
+                    .run_if(|menu: Res<crate::ui::menu::PauseMenu>| !menu.is_open())
+                    .run_if(in_state(AppState::Campaign))
+                    .run_if(resource_exists::<ActiveCampaign>),
+            );
+    }
+}
+
+/// The escape menu opens over the station screen; the screen steps aside.
+fn hide_under_menu(
+    menu: Res<crate::ui::menu::PauseMenu>,
+    mut root: Query<&mut Visibility, With<StationRoot>>,
+) {
+    let wanted = if menu.is_open() {
+        Visibility::Hidden
+    } else {
+        Visibility::Inherited
+    };
+    for mut visibility in &mut root {
+        visibility.set_if_neq(wanted);
     }
 }
 
@@ -505,17 +523,17 @@ fn update_screen(
     if let Ok(mut text) = texts.p3().single_mut() {
         text.0 = match screen.tab {
             Tab::Goods => format!(
-                "Up/Down good | Left/Right quantity ({}) | B buy | S sell | M buy max | A sell all | Tab next{} | E or Esc undock",
+                "Up/Down good | Left/Right quantity ({}) | B buy | S sell | M buy max | A sell all | Tab next{} | E undock | Esc menu",
                 STEPS[screen.step],
                 if has_yard { " | R refit" } else { "" }
             ),
-            Tab::Jobs => "Up/Down contract | B take an offer or hand over a delivery | Tab next | E or Esc undock"
+            Tab::Jobs => "Up/Down contract | B take an offer or hand over a delivery | Tab next | E undock | Esc menu"
                 .to_owned(),
             Tab::Yard => {
-                "Up/Down item | B buy (modules go to the hold's spares, hulls join the fleet) | Tab goods | R refit | E or Esc undock"
+                "Up/Down item | B buy (modules go to the hold's spares, hulls join the fleet) | Tab goods | R refit | E undock | Esc menu"
                     .to_owned()
             }
-            Tab::Repair => "Up/Down ship | B repair fully | Tab goods | R refit (damaged modules stay fitted) | E or Esc undock"
+            Tab::Repair => "Up/Down ship | B repair fully | Tab goods | R refit (damaged modules stay fitted) | E undock | Esc menu"
                 .to_owned(),
         };
     }

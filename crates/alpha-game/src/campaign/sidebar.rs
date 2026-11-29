@@ -95,6 +95,13 @@ impl Plugin for SidebarPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Sidebar>()
             .add_observer(on_row_click)
+            // The map is built again on entering, so the rows have to be too.
+            .add_systems(
+                OnEnter(AppState::Campaign),
+                |mut sidebar: ResMut<Sidebar>| {
+                    sidebar.shown.clear();
+                },
+            )
             .add_systems(
                 Update,
                 (toggle, sync, update_rows, chrome)

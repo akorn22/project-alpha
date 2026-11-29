@@ -27,8 +27,13 @@ use crate::content::GameContent;
 use crate::render::backdrop::SkyBrightness;
 use crate::ship::flight::cursor_world;
 use crate::state::AppState;
+use crate::ui::menu::PauseMenu;
 
 pub(crate) use battle::CampaignBattle;
+
+/// The map's keyboard and mouse handling, for systems that must run after it.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct CampaignInput;
 
 /// The running campaign, present while in [`AppState::Campaign`].
 #[derive(Resource)]
@@ -77,16 +82,16 @@ pub(super) fn standing_text(
     format!("standing {:.0} ({band})", campaign.standing(faction))
 }
 
-/// Where the quicksave lives: `$ALPHA_SAVES/campaign.ron`, or `saves/campaign.ron`
-/// in the working directory.
-pub(crate) fn save_path() -> std::path::PathBuf {
-    std::env::var_os("ALPHA_SAVES")
-        .map_or_else(
-            || std::path::PathBuf::from("saves"),
-            std::path::PathBuf::from,
-        )
-        .join("campaign.ron")
+/// The folder of save slots: `$ALPHA_SAVES`, or `saves` in the working directory.
+pub(crate) fn save_dir() -> std::path::PathBuf {
+    std::env::var_os("ALPHA_SAVES").map_or_else(
+        || std::path::PathBuf::from("saves"),
+        std::path::PathBuf::from,
+    )
 }
+
+/// How often the campaign saves itself, in real seconds.
+const AUTOSAVE_SECS: f32 = 300.0;
 
 pub struct CampaignPlugin;
 
@@ -114,7 +119,13 @@ impl Plugin for CampaignPlugin {
             .add_systems(OnEnter(AppState::MainMenu), end_campaign)
             .add_systems(
                 Update,
-                (quicksave, input, step, show_news)
+                (
+                    quicksave,
+                    autosave,
+                    input.in_set(CampaignInput),
+                    step,
+                    show_news,
+                )
                     .chain()
                     .run_if(in_state(AppState::Campaign)),
             );
@@ -224,14 +235,37 @@ fn quicksave(
     let (Some(mut campaign), Some(content)) = (campaign, content) else {
         return;
     };
-    let text = match alpha_save::save(content.db(), &campaign.0, &save_path()) {
-        Ok(()) => "Game saved.".to_owned(),
+    let text = match alpha_save::save_slot(content.db(), &campaign.0, &save_dir(), "quicksave") {
+        Ok(()) => "Game saved (quicksave).".to_owned(),
         Err(error) => {
             error!(%error, "could not save");
             format!("Could not save: {error}")
         }
     };
     campaign.0.log(LogKind::World, text, None);
+}
+
+/// Save to the autosave slot every few minutes of real time, unless a fight (which
+/// a save cannot hold) is under way.
+fn autosave(
+    time: Res<Time<Real>>,
+    campaign: Option<Res<ActiveCampaign>>,
+    content: Option<Res<GameContent>>,
+    mut since: Local<f32>,
+) {
+    *since += time.delta_secs();
+    let (Some(campaign), Some(content)) = (campaign, content) else {
+        return;
+    };
+    if *since < AUTOSAVE_SECS || campaign.0.encounter().is_some() {
+        return;
+    }
+    *since = 0.0;
+    if let Err(error) =
+        alpha_save::save_slot(content.db(), &campaign.0, &save_dir(), alpha_save::AUTOSAVE)
+    {
+        warn!(%error, "could not autosave");
+    }
 }
 
 #[allow(
@@ -253,12 +287,19 @@ fn input(
     mut resume: ResMut<ResumeSpeed>,
     mut steering: ResMut<Steering>,
     mut view: ResMut<map::MapView>,
+    mut pause: ResMut<PauseMenu>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     let Some(mut campaign) = campaign else {
         return;
     };
     let campaign = &mut campaign.0;
+    // The escape menu owns the keys and the mouse while it is up.
+    if pause.is_open() {
+        steering.0 = DVec2::ZERO;
+        pointer.press = None;
+        return;
+    }
     // During an encounter the pre-battle screen owns the keys.
     if campaign.encounter().is_some() {
         steering.0 = DVec2::ZERO;
@@ -270,7 +311,9 @@ fn input(
     if campaign.is_docked() {
         steering.0 = DVec2::ZERO;
         pointer.press = None;
-        if (keys.just_pressed(KeyCode::KeyE) || keys.just_pressed(KeyCode::Escape))
+        if keys.just_pressed(KeyCode::Escape) {
+            pause.open(campaign);
+        } else if keys.just_pressed(KeyCode::KeyE)
             && let Some(dock) = campaign.docked()
         {
             dock.undock();
@@ -278,7 +321,7 @@ fn input(
         return;
     }
     if keys.just_pressed(KeyCode::Escape) {
-        next.set(AppState::MainMenu);
+        pause.open(campaign);
         return;
     }
     if keys.just_pressed(KeyCode::KeyJ) && campaign.can_jump_out() {

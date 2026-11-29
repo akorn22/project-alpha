@@ -6,7 +6,7 @@ use bevy::prelude::*;
 use super::{
     MenuClick, MenuCursor, confirmed, navigate, spawn_heading, spawn_hint, spawn_root, spawn_row,
 };
-use crate::campaign::{ActiveCampaign, save_path};
+use crate::campaign::{ActiveCampaign, save_dir};
 use crate::content::GameContent;
 use crate::state::AppState;
 use crate::ui::kit::{self, DIM, label};
@@ -26,10 +26,11 @@ impl Plugin for MainMenuPlugin {
     }
 }
 
-const ITEMS: [&str; 6] = [
+const ITEMS: [&str; 7] = [
     "New game",
     "Campaign (prototype)",
     "Continue campaign",
+    "Load game",
     "Mods",
     "Settings",
     "Quit",
@@ -71,7 +72,9 @@ fn setup(
         root.spawn((node, background, outline))
             .with_children(|panel| {
                 for (index, item) in ITEMS.iter().enumerate() {
-                    let text = if index == CONTINUE && !save_path().exists() {
+                    let text = if matches!(index, CONTINUE | 3)
+                        && alpha_save::slots(&save_dir()).is_empty()
+                    {
                         format!("{item} (no save)")
                     } else {
                         (*item).to_owned()
@@ -113,7 +116,12 @@ fn continue_campaign(
         "No content is loaded.".clone_into(&mut message.0);
         return;
     };
-    match alpha_save::load(content.db(), &save_path()) {
+    // The newest save, the autosave included.
+    let Some(slot) = alpha_save::slots(&save_dir()).into_iter().next() else {
+        "There is no save to continue.".clone_into(&mut message.0);
+        return;
+    };
+    match alpha_save::load_slot(content.db(), &save_dir(), &slot.name) {
         Ok(mut campaign) => {
             message.0.clear();
             // Come back paused, so there is time to look around first.
@@ -148,9 +156,10 @@ fn update(
             next.set(AppState::Campaign);
         }
         CONTINUE => continue_campaign(&mut commands, content.as_deref(), &mut message, &mut next),
-        3 => next.set(AppState::ModsInfo),
-        4 => next.set(AppState::Settings),
-        5 => {
+        3 => next.set(AppState::LoadGame),
+        4 => next.set(AppState::ModsInfo),
+        5 => next.set(AppState::Settings),
+        6 => {
             commands.write_message(AppExit::Success);
         }
         _ => {}

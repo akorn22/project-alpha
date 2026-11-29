@@ -22,11 +22,12 @@ use crate::state::AppState;
 pub struct BackdropPlugin;
 
 /// The screens that show the starfield behind their panels.
-const MENU_STATES: [AppState; 6] = [
+const MENU_STATES: [AppState; 7] = [
     AppState::MainMenu,
     AppState::ScenarioSelect,
     AppState::Settings,
     AppState::ModsInfo,
+    AppState::LoadGame,
     AppState::Dead,
     AppState::Victory,
 ];

@@ -21,6 +21,7 @@
 use std::collections::VecDeque;
 use std::path::PathBuf;
 
+use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input::mouse::{MouseButton, MouseButtonInput, MouseScrollUnit, MouseWheel};
 use bevy::input::touch::TouchPhase;
 use bevy::input::{ButtonState, InputSystems};
@@ -89,6 +90,22 @@ enum BridgeStep {
     Wait,
 }
 
+/// The character a letter, digit, space or backspace key types.
+fn typed_key(key: KeyCode) -> Option<Key> {
+    match key {
+        KeyCode::Space => return Some(Key::Space),
+        KeyCode::Backspace => return Some(Key::Backspace),
+        _ => {}
+    }
+    let name = format!("{key:?}");
+    let character = name
+        .strip_prefix("Key")
+        .or_else(|| name.strip_prefix("Digit"))
+        .filter(|rest| rest.len() == 1)?
+        .to_lowercase();
+    Some(Key::Character(character.as_str().into()))
+}
+
 /// Executes one queued step per frame. Running after [`InputSystems`] means a
 /// press is visible to gameplay in the same frame, while releases happen on a
 /// later frame so `just_pressed` / `just_released` behave like real input.
@@ -101,6 +118,7 @@ fn run_bridge_steps(
     mut mouse_buttons: ResMut<ButtonInput<MouseButton>>,
     mut window_events: MessageWriter<WindowEvent>,
     mut mouse_events: MessageWriter<MouseButtonInput>,
+    mut text_events: MessageWriter<KeyboardInput>,
     mut wheel_events: MessageWriter<MouseWheel>,
 ) {
     let mut window = windows.single_mut().ok();
@@ -120,10 +138,23 @@ fn run_bridge_steps(
     };
 
     match step {
-        BridgeStep::Key { key, state } => match state {
-            ButtonState::Pressed => keys.press(key),
-            ButtonState::Released => keys.release(key),
-        },
+        BridgeStep::Key { key, state } => {
+            // Text fields read key messages, not the key state.
+            if let Some(logical_key) = typed_key(key) {
+                text_events.write(KeyboardInput {
+                    key_code: key,
+                    logical_key,
+                    state,
+                    text: None,
+                    repeat: false,
+                    window: window_entity,
+                });
+            }
+            match state {
+                ButtonState::Pressed => keys.press(key),
+                ButtonState::Released => keys.release(key),
+            }
+        }
         BridgeStep::Cursor(position) => {
             // Keep Bevy's logical cursor in sync so aiming and `cursor_world`
             // see the synthetic pointer, not the user's desktop cursor.

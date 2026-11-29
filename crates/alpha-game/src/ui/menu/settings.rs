@@ -32,11 +32,23 @@ impl Default for GameSettings {
     }
 }
 
+/// Where Esc and "Back" lead from the settings screen: the title screen, or the
+/// campaign when it was opened from the escape menu.
+#[derive(Resource)]
+pub(super) struct SettingsReturn(pub AppState);
+
+impl Default for SettingsReturn {
+    fn default() -> Self {
+        Self(AppState::MainMenu)
+    }
+}
+
 pub(super) struct SettingsPlugin;
 
 impl Plugin for SettingsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(OnEnter(AppState::Settings), setup)
+        app.init_resource::<SettingsReturn>()
+            .add_systems(OnEnter(AppState::Settings), setup)
             .add_systems(
                 Update,
                 (update, show_values.after(update)).run_if(in_state(AppState::Settings)),
@@ -99,6 +111,7 @@ fn update(
     mut quality: ResMut<FxQuality>,
     mut shake: ResMut<ShakeSetting>,
     mut next: ResMut<NextState<AppState>>,
+    mut back: ResMut<SettingsReturn>,
     mut window: Query<&mut Window, With<PrimaryWindow>>,
 ) {
     navigate(&keys, &mut cursor, NAMES.len());
@@ -123,7 +136,7 @@ fn update(
     }
 
     if keys.just_pressed(KeyCode::Escape) {
-        next.set(AppState::MainMenu);
+        next.set(leave(&mut back));
         return;
     }
 
@@ -155,9 +168,14 @@ fn update(
             };
         }
         4 => shake.0 = !shake.0,
-        6 => next.set(AppState::MainMenu),
+        6 => next.set(leave(&mut back)),
         _ => {}
     }
+}
+
+/// The state to go back to, which is the title screen again afterwards.
+fn leave(back: &mut SettingsReturn) -> AppState {
+    std::mem::replace(&mut back.0, AppState::MainMenu)
 }
 
 fn show_values(

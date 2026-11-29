@@ -812,9 +812,8 @@ generation a save-format change.
   save.
 * Format changes bump the version and add an upgrade step; older saves are
   upgraded one version at a time. There is one version so far.
-* The game keeps one save (`$ALPHA_SAVES/campaign.ron`, default
-  `saves/campaign.ron`), written with F6 on the map and loaded from the main
-  menu. It loads paused.
+* The game keeps its saves as named slots in `$ALPHA_SAVES` (default `saves/`),
+  see 0040 and `docs/CAMPAIGN_UX.md` (U8). Loading is always paused.
 
 **Consequences:** any edit to a mod makes older saves unloadable until the mod
 is restored; during development that is the intended trade for never loading

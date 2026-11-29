@@ -37,6 +37,8 @@ pub enum AppState {
     Hangar,
     /// Window/audio/input placeholders.
     Settings,
+    /// The saved campaigns, to load one.
+    LoadGame,
     /// Read-only list of loaded mods.
     ModsInfo,
     Combat,

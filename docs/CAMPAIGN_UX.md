@@ -1,6 +1,6 @@
 # Campaign UX pass
 
-Status: **accepted in DECISIONS 0040; U1 to U4 are built (see "As built" at the end).** The UI of the campaign is still the C2 prototype. This is the design for the pass over everything Stage 2 (C8 to C11) added, in nine milestones (U1 to U9), built and handed over one at a time.
+Status: **accepted in DECISIONS 0040; U1 to U4 and U8 are built (see "As built" at the end).** The UI of the campaign is still the C2 prototype. This is the design for the pass over everything Stage 2 (C8 to C11) added, in nine milestones (U1 to U9), built and handed over one at a time.
 
 ## Why
 
@@ -148,3 +148,12 @@ An overlay menu on Esc that pauses time; options through the settings screen wit
 * **The list's chrome:** the tab that opens and closes the list is a small `<` inside the list's top-right corner, with no box of its own, and it only shows while the pointer is over the list; closed, the list shrinks to a slim bar with a `>` so it can be opened again (L works either way). A thin scroll bar runs down the list's right edge when there is more than fits (`chrome` in `sidebar.rs`). The list is capped at 60% of the window height.
 * The log counts repeats: an identical entry (same kind, text and subject) on the same game day is not written again, the last entry's `count` goes up and the panel shows `x3`. The notice line shows only what was just logged, in place of the notice before it (it used to pile up every message of the last ten seconds).
 
+### U8 Escape menu and save slots
+
+* **Save format 4** (`alpha-save`): the file carries a `SlotInfo` (system, day, credits) next to the version and fingerprint, so a list of slots reads only the top of each file. Slots are files `<name>.ron` in one folder (`$ALPHA_SAVES`, default `saves/`): `slots(dir)` (newest first; files that this build cannot read are listed with the reason), `save_slot`, `load_slot`, `delete_slot`. A name is 1 to 40 letters, digits, spaces, `-` or `_` (`BadName` otherwise, so a name cannot leave the folder). Older saves are refused as before; the old `campaign.ron` is not read.
+* **Escape menu** (`ui/menu/pause.rs`, `PauseMenu`): Esc in open space (not docked, not in an encounter) opens it and stops the clock; Resume or Esc gives the speed back. Pages: Main (Resume, Save, Load, Options, Quit to main menu), Save ("New save" names the slot "<system> day <n>", made unique; picking a slot overwrites it) and Load (the autosave is listed here only). Delete removes the highlighted slot on both pages. Load puts the player in the loaded campaign, paused. Options opens the settings screen with `SettingsReturn(Campaign)`, so Esc or Back comes back to the map and the menu. The menu is built from the title screen's row helpers; the map's `input` returns early while it is open (`CampaignInput` is the set the menu's own system runs after, so the Esc that opened it does not also close it).
+* **Autosave**: to the slot `autosave` on quitting to the main menu and every 5 minutes of real time (not during a fight, which a save cannot hold). F6 still quicksaves, to the slot `quicksave`. "Continue campaign" loads the newest slot, whichever it is.
+* Fixed on the way: the system list stayed empty after the map was rebuilt for the same system (`Sidebar::shown` is cleared on entering the campaign).
+* Checked in play (dev bridge, seed 3): the menu and its pages, saving twice, Options and back, Load, quitting (autosave written) and Continue.
+* **Added after review:** "New save" opens a name page (prefilled with the default name; letters, digits, spaces, `-` and `_`, up to 40, read from keyboard messages). Saving over a slot, by name or by picking it, and deleting one (the Delete key or the small Delete button on each slot row) ask first on a Yes/No page; Esc cancels. Esc while docked now opens the menu too (E still undocks); the station screen hides while the menu is up and its keys are off. The dev bridge sends key messages for letters, digits, space and backspace so text fields can be driven.
+* Not done: nothing from this milestone.
