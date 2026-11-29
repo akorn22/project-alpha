@@ -47,6 +47,8 @@ pub(super) enum HudButton {
     FreeCamera,
     /// Open or close the system list.
     List,
+    /// Open or close the intel screen.
+    Intel,
     /// Set the speed of time.
     Speed(TimeSpeed),
 }
@@ -158,11 +160,13 @@ fn spawn(mut commands: Commands) {
                         panel.spawn((label("", TEXT, VALUE), Slot::Target));
                         spawn_row(panel, 3.0).with_children(|row| {
                             spawn_button(row, HudButton::FreeCamera);
+                            spawn_button(row, HudButton::Intel);
                             spawn_button(row, HudButton::AutoFlight);
                             spawn_button(row, HudButton::JumpOut);
                         });
                         panel.spawn((label("", TEXT, crate::render::style::WARNING), Slot::Notice));
                     });
+                super::tracked::spawn(column);
                 super::sidebar::spawn(column);
             });
         });
@@ -220,6 +224,7 @@ fn on_button_click(
     mut campaign: Option<ResMut<ActiveCampaign>>,
     mut view: ResMut<super::map::MapView>,
     mut sidebar: ResMut<super::sidebar::Sidebar>,
+    mut intel: ResMut<super::intel::Intel>,
     mut resume: ResMut<super::ResumeSpeed>,
     mut next: ResMut<NextState<AppState>>,
 ) {
@@ -240,6 +245,7 @@ fn on_button_click(
             view.set_free(on);
         }
         HudButton::List => sidebar.open = !sidebar.open,
+        HudButton::Intel => intel.toggle(campaign),
         HudButton::Speed(speed) => {
             if *speed == TimeSpeed::Paused && campaign.speed != TimeSpeed::Paused {
                 resume.0 = campaign.speed;
@@ -264,7 +270,7 @@ fn is_lit(
 ) -> bool {
     match button {
         HudButton::AutoFlight => campaign.fleet.auto_flight,
-        HudButton::JumpOut => false,
+        HudButton::JumpOut | HudButton::Intel => false,
         HudButton::FreeCamera => view.free(),
         HudButton::List => sidebar.open,
         HudButton::Speed(speed) => campaign.speed == speed,
@@ -435,6 +441,7 @@ fn update(
                     HudButton::JumpOut => "Jump out (J)",
                     HudButton::FreeCamera if view.free() => "Free camera: on",
                     HudButton::FreeCamera => "Free camera: off",
+                    HudButton::Intel => "Intel (I)",
                     HudButton::List if sidebar.open => "<",
                     HudButton::List => ">",
                     HudButton::Speed(TimeSpeed::Paused) => "||",

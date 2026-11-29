@@ -1,6 +1,6 @@
 # Campaign UX pass
 
-Status: **accepted in DECISIONS 0040; U1 to U8 are built (see "As built" at the end).** The UI of the campaign is still the C2 prototype. This is the design for the pass over everything Stage 2 (C8 to C11) added, in nine milestones (U1 to U9), built and handed over one at a time.
+Status: **accepted in DECISIONS 0040; U1 to U9 are built (see "As built" at the end).** The UI of the campaign is still the C2 prototype. This is the design for the pass over everything Stage 2 (C8 to C11) added, in nine milestones (U1 to U9), built and handed over one at a time.
 
 ## Why
 
@@ -193,3 +193,11 @@ An overlay menu on Esc that pauses time; options through the settings screen wit
 * **Added after the fourth review — repairs in the deal:** a deal also holds full repairs of the player's ships (`Deal.repairs`, `Line::Repair`). They are settled after the goods and modules sold and before any ship is sold, so the fleet's indices still hold and a ship repaired in the deal can be sold in it (the fleet pane lets it be put in once its repair is). The Repair tab shows the deal strip; a ship whose repair is in the deal leaves the repair list. Only contracts and deliveries still happen at once.
 * Not done: moving several ships at once (one per move), and a deal that survives a refit.
 
+### U9 Intel and pins
+
+* **Model** (`alpha-campaign`, `intel.rs`): what is pinned is a whole job: `Player.pinned` holds contract ids (at most `MAX_PINS` = 8) and `Player.seen` the offers on the boards of the stations the player docked at. `Campaign::toggle_pin`, `is_pinned`, `job` (a held contract or an offer seen), `pinned_jobs` (the pinned jobs that still exist, in the order pinned) and `prune_pins` (daily, and when pinning): a pin goes with its job when it is done, runs out or is gone, and stays when an offer is taken. `find_fleet` finds a fleet in any place; `subject_name`, `subject_place` and `subject_position` describe a station or fleet. Docking records the faction board in `seen`, in place of what was remembered of that board; `offers_seen` leaves out what ran out, what the player took, what is no longer on the live board of this place and bounties on fleets that are gone. `Campaign::describe_parts` gives a job's sentence as pieces (`Part::Text`, `Part::Link` of a station or fleet); `describe` is those pieces joined.
+* **Links** (`campaign/links.rs`): a job is drawn as its sentence, a wrapping row of words, with the stations and fleets it names as underlined links, like in a web page. Hovering one shows its card (the map's card when it is in this place; otherwise its name and the system it is in); clicking one selects it as the target when it is here, and closes the intel screen if that is where the click was. A link to something in another system is dim and only shows its card.
+* **Intel screen** (`campaign/intel.rs`): the Intel button on the HUD or I (Esc or I closes) opens a panel with the jobs held and the offers seen (ten at most, the rest counted), each with its reward and a Pin or Unpin toggle. The clock stops while it is open and the map ignores input; it does not open while docked or in an encounter.
+* **Tracked list** (`campaign/tracked.rs`): a panel in the HUD column, between the status panel and the system list, that takes no room until a job is pinned. Each pinned job is its sentence with the same links, its reward (green when held, dim when it is only an offer) and an `x` that unpins it.
+* Checked in play (dev bridge, seed 3): the screen with two bounty offers seen from the start dock, links with their underline and the hover card over a fleet link, pinning a job and the tracked row showing it. Clicking a link in the tracked row and the `x` were not played.
+* Not done: pins on star systems from the interstellar map, offers seen only remember the boards of stations the player docked at, and the intel screen holds jobs only (as planned).

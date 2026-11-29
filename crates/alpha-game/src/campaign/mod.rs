@@ -7,6 +7,8 @@ mod battle;
 mod cards;
 mod hail;
 mod hud;
+mod intel;
+mod links;
 mod logview;
 mod map;
 mod pick;
@@ -16,6 +18,7 @@ mod reserves;
 mod retreat;
 mod sidebar;
 mod station;
+mod tracked;
 mod transit;
 
 use alpha_campaign::{Campaign, LogKind, Target, TimeSpeed};
@@ -117,6 +120,12 @@ impl Plugin for CampaignPlugin {
                 sidebar::SidebarPlugin,
                 station::StationPlugin,
                 transit::TransitPlugin,
+            ))
+            // Jobs: the intel screen, the links inside them, the tracked list.
+            .add_plugins((
+                intel::IntelPlugin,
+                links::LinksPlugin,
+                tracked::TrackedPlugin,
             ))
             .add_systems(OnEnter(AppState::Campaign), start)
             .add_systems(OnExit(AppState::Campaign), leave)
@@ -272,6 +281,21 @@ fn autosave(
     }
 }
 
+/// The overlays that take the keyboard and the mouse from the map while they
+/// are up.
+#[derive(bevy::ecs::system::SystemParam)]
+struct Modals<'w> {
+    pause: ResMut<'w, PauseMenu>,
+    report: Res<'w, report::Report>,
+    intel: Res<'w, intel::Intel>,
+}
+
+impl Modals<'_> {
+    fn any_open(&self) -> bool {
+        self.pause.is_open() || self.report.is_open() || self.intel.is_open()
+    }
+}
+
 #[allow(
     clippy::too_many_arguments,
     clippy::type_complexity,
@@ -291,8 +315,7 @@ fn input(
     mut resume: ResMut<ResumeSpeed>,
     mut steering: ResMut<Steering>,
     mut view: ResMut<map::MapView>,
-    mut pause: ResMut<PauseMenu>,
-    report: Res<report::Report>,
+    mut modal: Modals,
     mut next: ResMut<NextState<AppState>>,
 ) {
     let Some(mut campaign) = campaign else {
@@ -300,7 +323,7 @@ fn input(
     };
     let campaign = &mut campaign.0;
     // The escape menu owns the keys and the mouse while it is up.
-    if pause.is_open() || report.is_open() {
+    if modal.any_open() {
         steering.0 = DVec2::ZERO;
         pointer.press = None;
         return;
@@ -317,7 +340,7 @@ fn input(
         steering.0 = DVec2::ZERO;
         pointer.press = None;
         if keys.just_pressed(KeyCode::Escape) {
-            pause.open(campaign);
+            modal.pause.open(campaign);
         } else if keys.just_pressed(KeyCode::KeyE)
             && let Some(dock) = campaign.docked()
         {
@@ -326,7 +349,7 @@ fn input(
         return;
     }
     if keys.just_pressed(KeyCode::Escape) {
-        pause.open(campaign);
+        modal.pause.open(campaign);
         return;
     }
     if keys.just_pressed(KeyCode::KeyJ) && campaign.can_jump_out() {

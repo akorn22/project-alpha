@@ -537,6 +537,7 @@ impl Campaign {
         self.speed = TimeSpeed::Paused;
         self.fleet.velocity = DVec2::ZERO;
         self.clear_target();
+        self.note_offers(station);
         Ok(Dock::new(self, station))
     }
 

@@ -90,7 +90,7 @@ fn spawn(mut commands: Commands) {
         node,
         background,
         outline,
-        GlobalZIndex(40),
+        GlobalZIndex(200),
         Pickable::IGNORE,
         CardRoot,
     ));

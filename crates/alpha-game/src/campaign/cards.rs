@@ -1,6 +1,6 @@
 //! The hover cards of the map: what the pointer is on, in a few lines.
 
-use alpha_campaign::{BodyId, BodyKind, Campaign, Location, Target};
+use alpha_campaign::{BodyId, BodyKind, Campaign, Location, Subject, Target};
 use alpha_content::prelude::{ContentDb, FleetRole};
 use bevy::math::DVec2;
 use bevy::picking::hover::HoverMap;
@@ -9,6 +9,7 @@ use bevy::window::PrimaryWindow;
 
 use super::ActiveCampaign;
 use super::hud::BlocksMap;
+use super::logview::subject_target;
 use super::map::MapView;
 use super::pick::{pick, pick_body};
 use super::sidebar::standing_color;
@@ -75,6 +76,28 @@ fn hover_cards(
         });
     if let Some(found) = found {
         card.show(found);
+    }
+}
+
+/// The card for a station or fleet a job names, wherever it is: the map's card
+/// when it is in this place, otherwise where it is.
+pub(super) fn subject_card(campaign: &Campaign, db: &ContentDb, subject: Subject) -> Card {
+    if let Some(card) =
+        subject_target(campaign, subject).and_then(|target| target_card(campaign, db, target))
+    {
+        return card;
+    }
+    let Some(name) = campaign.subject_name(subject) else {
+        return Card::new("Lost contact", DANGER).dim("It is no longer here");
+    };
+    let place = campaign
+        .subject_place(subject)
+        .and_then(|place| campaign.place(place))
+        .map(|state| state.system.name.clone());
+    let card = Card::new(name, VALUE);
+    match place {
+        Some(system) => card.line(format!("In {system}")).dim("Not in this system"),
+        None => card.dim("Not in this system"),
     }
 }
 

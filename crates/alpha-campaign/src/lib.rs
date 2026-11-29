@@ -13,6 +13,7 @@ pub mod encounter;
 pub mod fleets;
 pub mod galaxy;
 pub mod generate;
+pub mod intel;
 pub mod jump;
 pub mod log;
 pub mod orbit;
@@ -36,6 +37,7 @@ pub use encounter::{
 pub use fleets::{FleetId, NpcFleet, Plan, Presence};
 pub use galaxy::{Galaxy, generate_galaxy};
 pub use generate::{GenError, generate};
+pub use intel::MAX_PINS;
 pub use jump::JumpError;
 pub use log::{LogEntry, LogKind, Subject};
 pub use orbit::Orbit;

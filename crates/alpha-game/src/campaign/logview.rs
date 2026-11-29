@@ -330,7 +330,7 @@ fn on_scroll(
 }
 
 /// What a click on an entry selects, if what it is about is here.
-fn subject_target(campaign: &Campaign, subject: Subject) -> Option<Target> {
+pub(super) fn subject_target(campaign: &Campaign, subject: Subject) -> Option<Target> {
     match subject {
         Subject::Station { system, id } if system == campaign.location() => {
             Some(Target::Station(id))

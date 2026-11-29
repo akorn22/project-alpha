@@ -40,6 +40,12 @@ pub struct Player {
     /// Contracts the player has taken.
     #[serde(default)]
     pub contracts: Vec<crate::contracts::Contract>,
+    /// Jobs the player keeps in view, held or only offered.
+    #[serde(default)]
+    pub pinned: Vec<crate::contracts::ContractId>,
+    /// Offers seen on the boards of the stations the player docked at.
+    #[serde(default)]
+    pub seen: Vec<crate::contracts::Contract>,
 }
 
 impl Player {
@@ -57,6 +63,8 @@ impl Player {
             traded_standing: BTreeMap::new(),
             trade_day: 0,
             contracts: Vec::new(),
+            pinned: Vec::new(),
+            seen: Vec::new(),
         }
     }
 }

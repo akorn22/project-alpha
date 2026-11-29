@@ -28,6 +28,14 @@ pub enum Task {
     Bounty { fleet: FleetId, name: String },
 }
 
+/// A piece of a contract's description.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Part {
+    Text(String),
+    /// A station or fleet, with the words that name it.
+    Link(Subject, String),
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Contract {
     pub id: ContractId,
@@ -90,6 +98,7 @@ impl Campaign {
             let station = StationId(u16::try_from(index).unwrap_or(u16::MAX));
             self.post_offers(station);
         }
+        self.prune_pins();
     }
 
     /// Post `station`'s jobs on its faction's board, up to the board's limit:
@@ -321,17 +330,34 @@ impl Campaign {
     /// A short description, e.g. `deliver 40 Food to Marrow II by day 23`.
     #[must_use]
     pub fn describe(&self, contract: &Contract) -> String {
-        let station = self.issuer_name(contract);
+        self.describe_parts(contract)
+            .into_iter()
+            .map(|part| match part {
+                Part::Text(text) | Part::Link(_, text) => text,
+            })
+            .collect()
+    }
+
+    /// The description in pieces: plain text, and the stations and fleets it
+    /// names, which a screen can make selectable.
+    #[must_use]
+    pub fn describe_parts(&self, contract: &Contract) -> Vec<Part> {
+        let station = Part::Link(subject_of(contract), self.issuer_name(contract));
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let by = contract.deadline.max(0.0).floor() as u64;
         match &contract.task {
-            Task::Delivery { good, qty } => {
-                format!(
-                    "deliver {qty} {} to {station} by day {by}",
-                    short_name(good)
-                )
-            }
-            Task::Bounty { name, .. } => format!("destroy {name} for {station} by day {by}"),
+            Task::Delivery { good, qty } => vec![
+                Part::Text(format!("deliver {qty} {} to ", short_name(good))),
+                station,
+                Part::Text(format!(" by day {by}")),
+            ],
+            Task::Bounty { fleet, name } => vec![
+                Part::Text("destroy ".to_owned()),
+                Part::Link(Subject::Fleet(*fleet), name.clone()),
+                Part::Text(" for ".to_owned()),
+                station,
+                Part::Text(format!(" by day {by}")),
+            ],
         }
     }
 }
