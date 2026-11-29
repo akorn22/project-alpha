@@ -6,6 +6,11 @@
     role: pirate,
     speed: 1500.0,
     weight: 1.0,
+    hail: (
+        hostile: "Cut your engines and hand over the hold, or we take it off your wreck.",
+        neutral: "This belt is ours. Keep your guns cold and your distance.",
+        friendly: "You again. Fly on, friend, and tell nobody where we sit.",
+    ),
     ships: [
         (
             ship: "base.ship.corsair",

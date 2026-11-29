@@ -5,6 +5,7 @@
 
 mod battle;
 mod cards;
+mod hail;
 mod hud;
 mod logview;
 mod map;
@@ -103,6 +104,7 @@ impl Plugin for CampaignPlugin {
             .insert_resource(ResumeSpeed(TimeSpeed::X1))
             .add_plugins((
                 map::MapPlugin,
+                hail::HailPlugin,
                 hud::CampaignHudPlugin,
                 battle::BattlePlugin,
                 cards::CardsPlugin,

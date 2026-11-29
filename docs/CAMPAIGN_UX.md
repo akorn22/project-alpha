@@ -1,6 +1,6 @@
 # Campaign UX pass
 
-Status: **accepted in DECISIONS 0040; U1 to U4 and U8 are built (see "As built" at the end).** The UI of the campaign is still the C2 prototype. This is the design for the pass over everything Stage 2 (C8 to C11) added, in nine milestones (U1 to U9), built and handed over one at a time.
+Status: **accepted in DECISIONS 0040; U1 to U5 and U8 are built (see "As built" at the end).** The UI of the campaign is still the C2 prototype. This is the design for the pass over everything Stage 2 (C8 to C11) added, in nine milestones (U1 to U9), built and handed over one at a time.
 
 ## Why
 
@@ -157,3 +157,13 @@ An overlay menu on Esc that pauses time; options through the settings screen wit
 * Checked in play (dev bridge, seed 3): the menu and its pages, saving twice, Options and back, Load, quitting (autosave written) and Continue.
 * **Added after review:** "New save" opens a name page (prefilled with the default name; letters, digits, spaces, `-` and `_`, up to 40, read from keyboard messages). Saving over a slot, by name or by picking it, and deleting one (the Delete key or the small Delete button on each slot row) ask first on a Yes/No page; Esc cancels. Esc while docked now opens the menu too (E still undocks); the station screen hides while the menu is up and its keys are off. The dev bridge sends key messages for letters, digits, space and backspace so text fields can be driven.
 * Not done: nothing from this milestone.
+
+### U5 Hail and pre-battle
+
+* **Model** (`alpha-campaign`): an encounter now opens in a third phase, `Encounter<Hail>` (`EncounterState::Hail`), before pre-battle. It knows who `initiator()` closed in on whom and offers `options()` as `HailOption`s: for a fleet the player closed in on, `Attack` or `Leave`; for one that came for the player (an intercepting hostile), `Fight` or `Flee`. `Campaign::answer_hail(db, option)` moves on: `Attack` costs standing (`standing_from_attack`, now only here; `engage` and `detect_contact` just open the hail) and opens pre-battle with `player_attacked`; `Fight` opens it without; `Leave` ends the encounter with nothing lost; `Flee` opens it and rolls the flee at once (the `FightStart` it returns). An option not on offer is ignored. `flee_chance` also answers in the hail, so the screen can show it.
+* **Words** (`alpha-content`): `FleetTemplateDef.hail` (`HailText` with `hostile`, `neutral`, `friendly`, each optional) holds what a fleet says by the player's band with its faction. An empty line falls back to a default by role and band (`default_hail`). `Campaign::hail_text(db)` picks it. The four shipped fleets have their own lines. A mod's templates without `hail` still load.
+* **Hail screen** (`campaign/hail.rs`): title, faction and standing, the fleet's words, its ships as icon rows, then the options as buttons (Up/Down and Enter, a click, or Esc for Leave). Attack names the standing it costs unless the faction is already hostile; Flee shows the chance.
+* **Pre-battle screen** (`campaign/prebattle.rs`) rebuilt on nodes: both fleets side by side as ship rows with a `hull_icon`, name, hull, damage text, damage bar (green, orange, red) and a tag (takes part, reserve, lost); the other fleet's words on the first round; Fight, Flee (with its chance) and Call off buttons next to Enter, F and Esc. Clicking a row, or Space on the highlighted one, takes a ship part or sits it out. The screen is rebuilt only when what it shows changes. Rows and buttons are shared with the hail screen (`ship_row`, `action_button`).
+* Checked in play (dev bridge, seed 3): a raider's hail, Fight into pre-battle, a row click toggling reserve, Fight by click into the arena. Tested in the model: both option sets, the standing cost on Attack only, Leave, Flee from the hail, and the words.
+* Not done: the player-initiated hail (clicking a fleet) is covered by tests but was not played; hail text for stations is not part of this.
+

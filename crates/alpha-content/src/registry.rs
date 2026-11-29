@@ -202,6 +202,11 @@ impl ContentDb {
         self.campaign_starts.values().next()
     }
 
+    #[must_use]
+    pub fn fleet_template(&self, id: &FleetTemplateId) -> Option<&Sourced<FleetTemplateDef>> {
+        self.fleet_templates.get(id)
+    }
+
     pub fn fleet_templates(&self) -> impl Iterator<Item = &Sourced<FleetTemplateDef>> {
         self.fleet_templates.values()
     }

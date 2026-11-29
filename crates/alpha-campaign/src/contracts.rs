@@ -593,7 +593,7 @@ mod tests {
         campaign.docked().unwrap().undock();
 
         campaign.fleet.position = at;
-        campaign.engage(pirate).unwrap();
+        campaign.attack_for_test(&db, pirate);
         assert!(matches!(
             campaign.fight(&db),
             Some(crate::encounter::FightStart::Round(_))

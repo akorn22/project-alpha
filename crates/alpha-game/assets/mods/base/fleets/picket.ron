@@ -6,6 +6,11 @@
     role: patrol,
     speed: 1500.0,
     weight: 1.0,
+    hail: (
+        hostile: "Hostile registry. Stand down and power your weapons off.",
+        neutral: "Picket on patrol. State your business, or move along.",
+        friendly: "Picket on patrol. Quiet shift so far; safe flying.",
+    ),
     ships: [
         (
             ship: "base.ship.warden",

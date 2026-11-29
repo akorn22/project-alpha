@@ -1231,6 +1231,22 @@ pub struct FleetTemplateDef {
     /// system they are placed in, so every system keeps its own traders.
     #[serde(default)]
     pub interstellar: bool,
+    /// What the fleet says when it meets the player.
+    #[serde(default)]
+    pub hail: HailText,
+}
+
+/// What a fleet says in a hail, by the player's standing with its faction. An
+/// empty line falls back to a default for the fleet's role.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HailText {
+    #[serde(default)]
+    pub hostile: String,
+    #[serde(default)]
+    pub neutral: String,
+    #[serde(default)]
+    pub friendly: String,
 }
 
 /// How a new campaign begins.

@@ -28,8 +28,8 @@ pub use campaign::{
 pub use dock::{Dock, DockError, ItemError, ItemRow, MarketRow, Player, TradeError};
 pub use economy::{Buyer, Economy, EconomyError, Item, ItemQuote, ItemRefusal, Refusal};
 pub use encounter::{
-    Aftermath, BattleResult, Encounter, EncounterState, EngageError, Fate, FightStart, PreBattle,
-    Rebuild, Round, RoundResult, Side, Status,
+    Aftermath, BattleResult, Encounter, EncounterState, EngageError, Fate, FightStart, Hail,
+    HailOption, PreBattle, Rebuild, Round, RoundResult, Side, Status,
 };
 pub use fleets::{FleetId, NpcFleet, Plan, Presence};
 pub use galaxy::{Galaxy, generate_galaxy};

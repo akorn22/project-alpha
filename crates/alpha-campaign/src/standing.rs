@@ -229,7 +229,7 @@ mod tests {
             .position;
         campaign.fleet.position = position;
         let before = campaign.standing(&faction);
-        campaign.engage(trader).unwrap();
+        campaign.attack_for_test(&db, trader);
         assert!(
             campaign.standing(&faction) < before,
             "attacking costs standing"

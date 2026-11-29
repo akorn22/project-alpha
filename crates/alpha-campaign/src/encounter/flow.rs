@@ -10,6 +10,7 @@ use super::{BattleResult, reinforcement, scenario};
 use crate::campaign::{Campaign, TimeSpeed};
 use crate::encounter::Aftermath;
 use crate::fleets::FleetId;
+use crate::standing::Band;
 use alpha_content::prelude::{ContentDb, FleetRole, ScenarioDef, ShipCondition, ShipSpawn};
 use alpha_sim::rng::Rng;
 
@@ -56,6 +57,26 @@ struct Core {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PreBattle;
 
+/// The first words of an encounter, before anyone has committed to a fight.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hail {
+    /// Who closed in on whom.
+    initiator: Side,
+}
+
+/// What the player can answer a hail with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HailOption {
+    /// Open fire on a fleet that has not attacked; this costs standing.
+    Attack,
+    /// Accept the fight a fleet has brought.
+    Fight,
+    /// Try to get away from a fleet that has brought a fight.
+    Flee,
+    /// Part ways with a fleet the player closed in on.
+    Leave,
+}
+
 /// A round being fought in the arena.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Round {
@@ -86,6 +107,7 @@ pub struct Encounter<P> {
 /// The phase the campaign's encounter is in.
 #[derive(Debug, Clone, PartialEq)]
 pub enum EncounterState {
+    Hail(Encounter<Hail>),
     PreBattle(Encounter<PreBattle>),
     Round(Encounter<Round>),
 }
@@ -149,22 +171,48 @@ impl<P> Encounter<P> {
     }
 }
 
-impl Encounter<PreBattle> {
-    fn new(fleet: FleetId, player_attacked: bool, player: usize, enemy: usize) -> Self {
+impl Encounter<Hail> {
+    fn new(fleet: FleetId, initiator: Side, player: usize, enemy: usize) -> Self {
         Self {
             core: Core {
                 fleet,
-                player_attacked,
+                player_attacked: false,
                 player: vec![Status::Deployed; player],
                 // shortcut: the NPC side deploys everything; keep cargo-only
                 // hulls back once fleets mix haulers and warships.
                 enemy: vec![Status::Deployed; enemy],
                 rounds: 0,
             },
-            phase: PreBattle,
+            phase: Hail { initiator },
         }
     }
 
+    /// Who closed in on whom.
+    #[must_use]
+    pub fn initiator(&self) -> Side {
+        self.phase.initiator
+    }
+
+    /// The answers on offer: a fleet that came for the player brings a fight to
+    /// accept or flee; one the player came to is attacked or left alone.
+    #[must_use]
+    pub fn options(&self) -> Vec<HailOption> {
+        match self.phase.initiator {
+            Side::Enemy => vec![HailOption::Fight, HailOption::Flee],
+            Side::Player => vec![HailOption::Attack, HailOption::Leave],
+        }
+    }
+
+    fn proceed(mut self, attacked: bool) -> Encounter<PreBattle> {
+        self.core.player_attacked = attacked;
+        Encounter {
+            core: self.core,
+            phase: PreBattle,
+        }
+    }
+}
+
+impl Encounter<PreBattle> {
     /// Put the player's ship at `index` into the next round or keep it back.
     /// Returns false for a destroyed or unknown ship.
     pub fn set_deployed(&mut self, index: usize, deployed: bool) -> bool {
@@ -245,13 +293,6 @@ impl Encounter<PreBattle> {
         .unwrap_or_else(|_| unreachable!("both sides have a deployed ship"));
         round.phase.breakaway = Some(fleer);
         round
-    }
-
-    fn statuses(&self, side: Side) -> &[Status] {
-        match side {
-            Side::Player => &self.core.player,
-            Side::Enemy => &self.core.enemy,
-        }
     }
 }
 
@@ -375,6 +416,81 @@ impl Campaign {
         Some((slot, reinforcement(ship.clone(), side, slot)))
     }
 
+    /// Close in on `fleet` and attack it at once, as before there was a hail.
+    #[cfg(test)]
+    pub(crate) fn attack_for_test(&mut self, db: &ContentDb, fleet: FleetId) {
+        self.engage(fleet).unwrap();
+        self.answer_hail(db, HailOption::Attack);
+    }
+
+    /// The hail, if the encounter is still in it.
+    #[must_use]
+    pub fn hail(&self) -> Option<&Encounter<Hail>> {
+        match &self.encounter {
+            Some(EncounterState::Hail(hail)) => Some(hail),
+            _ => None,
+        }
+    }
+
+    /// What the hailing fleet says: its template's words for the player's
+    /// standing with its faction, or a default for its role.
+    #[must_use]
+    pub fn hail_text(&self, db: &ContentDb) -> String {
+        let Some(fleet) = self
+            .hail()
+            .and_then(|hail| self.here.fleets.iter().find(|f| f.id == hail.fleet()))
+        else {
+            return String::new();
+        };
+        let band = self.band(&fleet.faction);
+        let words = db
+            .fleet_template(&fleet.template)
+            .map(|template| match band {
+                Band::Hostile => &template.hail.hostile,
+                Band::Neutral => &template.hail.neutral,
+                Band::Friendly => &template.hail.friendly,
+            })
+            .filter(|words| !words.is_empty());
+        words
+            .cloned()
+            .unwrap_or_else(|| default_hail(fleet.role, band).to_owned())
+    }
+
+    /// Answer the hail with `option`, if it is on offer. Only fleeing can end
+    /// the encounter's pre-battle phase at once (see [`Campaign::flee`]), which
+    /// is the [`FightStart`] returned.
+    pub fn answer_hail(&mut self, db: &ContentDb, option: HailOption) -> Option<FightStart> {
+        let Some(EncounterState::Hail(hail)) = &self.encounter else {
+            return None;
+        };
+        if !hail.options().contains(&option) {
+            return None;
+        }
+        let Some(EncounterState::Hail(hail)) = self.encounter.take() else {
+            return None;
+        };
+        let faction = self
+            .here
+            .fleets
+            .iter()
+            .find(|f| f.id == hail.fleet())
+            .map(|f| f.faction.clone());
+        match option {
+            HailOption::Leave => None,
+            HailOption::Attack | HailOption::Fight | HailOption::Flee => {
+                let attacked = option == HailOption::Attack;
+                if let (true, Some(faction)) = (attacked, faction) {
+                    self.standing_from_attack(&faction);
+                }
+                self.encounter = Some(EncounterState::PreBattle(hail.proceed(attacked)));
+                if option == HailOption::Flee {
+                    return self.flee(db);
+                }
+                None
+            }
+        }
+    }
+
     /// The pre-battle phase, if the encounter is in it.
     pub fn pre_battle(&mut self) -> Option<&mut Encounter<PreBattle>> {
         match &mut self.encounter {
@@ -383,8 +499,8 @@ impl Campaign {
         }
     }
 
-    /// The player attacks `fleet`. The clock stops and the encounter opens in
-    /// its pre-battle phase.
+    /// The player closes in on `fleet`. The clock stops and the encounter opens
+    /// with a hail; nothing is decided until the player answers it.
     ///
     /// # Errors
     /// When docked, already in a fight, stunned, or the fleet is not touching
@@ -408,17 +524,16 @@ impl Campaign {
                 f.position.distance(self.fleet.position) <= f.radius() + self.fleet_radius()
             })
             .ok_or(EngageError::TooFar)?;
-        let (enemy, faction) = (target.ships.len(), target.faction.clone());
-        self.open_encounter(fleet, true, enemy);
-        self.standing_from_attack(&faction);
+        let enemy = target.ships.len();
+        self.open_encounter(fleet, Side::Player, enemy);
         Ok(())
     }
 
     /// Start an encounter with `fleet`, which has `enemy` ships.
-    pub(crate) fn open_encounter(&mut self, fleet: FleetId, player_attacked: bool, enemy: usize) {
-        self.encounter = Some(EncounterState::PreBattle(Encounter::new(
+    pub(crate) fn open_encounter(&mut self, fleet: FleetId, initiator: Side, enemy: usize) {
+        self.encounter = Some(EncounterState::Hail(Encounter::new(
             fleet,
-            player_attacked,
+            initiator,
             self.ships.len(),
             enemy,
         )));
@@ -465,28 +580,30 @@ impl Campaign {
         self.try_to_flee(db, Side::Player)
     }
 
-    /// The chance `fleer` gets away from the pre-battle phase: the fleeing
+    /// The chance `fleer` gets away from the hail or pre-battle phase: the fleeing
     /// side's slowest ship against the pursuer's fastest, less the fleer's
     /// fatigue. Every ship of the fleeing side has to get away, whether it was
     /// chosen for the next round or not.
     #[must_use]
     pub fn flee_chance(&self, db: &ContentDb, fleer: Side) -> Option<f32> {
-        let Some(EncounterState::PreBattle(encounter)) = &self.encounter else {
-            return None;
+        let core = match &self.encounter {
+            Some(EncounterState::PreBattle(encounter)) => &encounter.core,
+            Some(EncounterState::Hail(hail)) => &hail.core,
+            _ => return None,
         };
-        let enemy = self
-            .here
-            .fleets
-            .iter()
-            .find(|f| f.id == encounter.fleet())?;
+        let enemy = self.here.fleets.iter().find(|f| f.id == core.fleet)?;
         let speeds = |side: Side| -> Vec<f32> {
             let ships = match side {
                 Side::Player => &self.ships,
                 Side::Enemy => &enemy.ships,
             };
+            let statuses = match side {
+                Side::Player => &core.player,
+                Side::Enemy => &core.enemy,
+            };
             ships
                 .iter()
-                .zip(encounter.statuses(side))
+                .zip(statuses)
                 .filter(|(_, status)| **status != Status::Destroyed)
                 .map(|(ship, _)| super::top_speed(db, ship))
                 .collect()
@@ -531,6 +648,7 @@ impl Campaign {
 
     fn encounter_fleet(&self) -> Option<FleetId> {
         match self.encounter.as_ref()? {
+            EncounterState::Hail(encounter) => Some(encounter.fleet()),
             EncounterState::PreBattle(encounter) => Some(encounter.fleet()),
             EncounterState::Round(round) => Some(round.fleet()),
         }
@@ -689,6 +807,19 @@ impl Campaign {
     }
 }
 
+/// What a fleet says when its template has no words for the occasion.
+fn default_hail(role: FleetRole, band: Band) -> &'static str {
+    match (role, band) {
+        (FleetRole::Pirate, Band::Hostile) => "Cut your engines and hand over the hold.",
+        (FleetRole::Pirate, _) => "You are in our space. Pass, and keep your distance.",
+        (FleetRole::Patrol, Band::Hostile) => "You are wanted here. Stand down.",
+        (FleetRole::Patrol, Band::Neutral) => "Patrol. State your business, or move along.",
+        (FleetRole::Patrol, Band::Friendly) => "Patrol. Good to see a friendly flag out here.",
+        (FleetRole::Trader, Band::Hostile) => "Keep away from us!",
+        (FleetRole::Trader, _) => "Hauler under way. We are not looking for trouble.",
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -754,6 +885,15 @@ pub(crate) mod tests {
         campaign.engage(pirate).unwrap();
         assert_eq!(campaign.speed, TimeSpeed::Paused);
         assert_eq!(campaign.engage(pirate), Err(EngageError::Busy));
+        let hail = campaign.hail().unwrap();
+        assert_eq!(hail.initiator(), Side::Player);
+        assert_eq!(hail.options(), [HailOption::Attack, HailOption::Leave]);
+        assert!(campaign.answer_hail(&db, HailOption::Fight).is_none());
+        assert!(
+            campaign.hail().is_some(),
+            "an option not on offer is ignored"
+        );
+        assert!(campaign.answer_hail(&db, HailOption::Attack).is_none());
         let encounter = campaign.pre_battle().unwrap();
         assert!(encounter.player_attacked() && encounter.can_fight());
         assert_eq!(encounter.player(), &[Status::Deployed, Status::Deployed]);
@@ -792,9 +932,11 @@ pub(crate) mod tests {
         campaign.speed = TimeSpeed::X1;
         campaign.select(crate::Target::Fleet(pirate));
         campaign.step(glam::DVec2::ZERO);
-        let encounter = campaign.pre_battle().expect("an encounter opened");
-        assert!(encounter.player_attacked());
+        let hail = campaign.hail().expect("an encounter opened");
+        assert_eq!(hail.initiator(), Side::Player);
         assert_eq!(campaign.fleet.target, None, "the target is spent");
+        campaign.answer_hail(&db, HailOption::Attack);
+        assert!(campaign.pre_battle().unwrap().player_attacked());
     }
 
     #[test]
@@ -803,9 +945,12 @@ pub(crate) mod tests {
         let (mut campaign, pirate) = beside_pirate(&db);
         campaign.speed = TimeSpeed::X1;
         campaign.step(glam::DVec2::ZERO);
-        let encounter = campaign.pre_battle().expect("the pirate attacked");
-        assert!(!encounter.player_attacked());
-        assert_eq!(encounter.fleet(), pirate);
+        let hail = campaign.hail().expect("the pirate attacked");
+        assert_eq!(hail.initiator(), Side::Enemy);
+        assert_eq!(hail.fleet(), pirate);
+        assert_eq!(hail.options(), [HailOption::Fight, HailOption::Flee]);
+        campaign.answer_hail(&db, HailOption::Fight);
+        assert!(!campaign.pre_battle().unwrap().player_attacked());
     }
 
     #[test]
@@ -821,7 +966,7 @@ pub(crate) mod tests {
     fn only_deployed_ships_fight_and_slots_map_back() {
         let db = db();
         let (mut campaign, pirate) = beside_pirate(&db);
-        campaign.engage(pirate).unwrap();
+        campaign.attack_for_test(&db, pirate);
         assert!(campaign.pre_battle().unwrap().set_deployed(0, false));
         let scenario = round_started(campaign.fight(&db));
         assert!(scenario.allies.is_empty(), "one player ship deployed");
@@ -858,7 +1003,7 @@ pub(crate) mod tests {
     fn a_side_with_nothing_left_ends_the_encounter() {
         let db = db();
         let (mut campaign, pirate) = beside_pirate(&db);
-        campaign.engage(pirate).unwrap();
+        campaign.attack_for_test(&db, pirate);
         round_started(campaign.fight(&db));
         let enemies = enemy_ships(&campaign, pirate);
         let credits = campaign.player.credits;
@@ -878,7 +1023,7 @@ pub(crate) mod tests {
     fn a_survivor_left_out_of_a_lost_round_can_fight_again() {
         let db = db();
         let (mut campaign, pirate) = beside_pirate(&db);
-        campaign.engage(pirate).unwrap();
+        campaign.attack_for_test(&db, pirate);
         campaign.pre_battle().unwrap().set_deployed(1, false);
         round_started(campaign.fight(&db));
         let enemies = enemy_ships(&campaign, pirate);
@@ -900,7 +1045,7 @@ pub(crate) mod tests {
     fn the_attacker_can_withdraw_before_the_first_round() {
         let db = db();
         let (mut campaign, pirate) = beside_pirate(&db);
-        campaign.engage(pirate).unwrap();
+        campaign.attack_for_test(&db, pirate);
         let after = campaign.withdraw().unwrap();
         assert!(!after.enemy_destroyed && after.ships_lost == 0);
         assert!(campaign.encounter().is_none());
@@ -920,7 +1065,7 @@ pub(crate) mod tests {
     fn a_reserve_joins_the_round_at_its_own_edge() {
         let db = db();
         let (mut campaign, pirate) = beside_pirate(&db);
-        campaign.engage(pirate).unwrap();
+        campaign.attack_for_test(&db, pirate);
         campaign.pre_battle().unwrap().set_deployed(1, false);
         let scenario = round_started(campaign.fight(&db));
         assert_eq!(
@@ -965,7 +1110,7 @@ pub(crate) mod tests {
     fn a_fleet_that_retreats_comes_back_to_the_pre_battle_screen() {
         let db = db();
         let (mut campaign, pirate) = beside_pirate(&db);
-        campaign.engage(pirate).unwrap();
+        campaign.attack_for_test(&db, pirate);
         round_started(campaign.fight(&db));
         let enemies = enemy_ships(&campaign, pirate);
         let hurt = ShipCondition {
@@ -998,7 +1143,7 @@ pub(crate) mod tests {
             };
             let (id, position) = (trader.id, trader.position);
             campaign.fleet.position = position;
-            campaign.engage(id).unwrap();
+            campaign.attack_for_test(db, id);
             return (campaign, id);
         }
         panic!("no seed has a trader");
@@ -1012,7 +1157,7 @@ pub(crate) mod tests {
     fn getting_away_ends_the_encounter_and_stuns_the_pursuer() {
         let db = db();
         let (mut campaign, pirate) = beside_pirate(&db);
-        campaign.engage(pirate).unwrap();
+        campaign.attack_for_test(&db, pirate);
         campaign.rules.flee_range = [1.0, 1.0];
         let Some(FightStart::Escaped { by, after }) = campaign.flee(&db) else {
             panic!("a sure escape");
@@ -1034,7 +1179,7 @@ pub(crate) mod tests {
     fn a_failed_escape_is_a_breakaway_round_for_the_whole_fleet() {
         let db = db();
         let (mut campaign, pirate) = beside_pirate(&db);
-        campaign.engage(pirate).unwrap();
+        campaign.attack_for_test(&db, pirate);
         campaign.pre_battle().unwrap().set_deployed(1, false);
         campaign.rules.flee_range = [0.0, 0.0];
         let scenario = round_started(campaign.flee(&db));
@@ -1083,7 +1228,7 @@ pub(crate) mod tests {
     fn fighting_again_tires_both_sides_and_fatigue_wears_off() {
         let db = db();
         let (mut campaign, pirate) = beside_pirate(&db);
-        campaign.engage(pirate).unwrap();
+        campaign.attack_for_test(&db, pirate);
         round_started(campaign.fight(&db));
         assert!(
             campaign.player.fatigue.abs() < 1e-9,
@@ -1115,7 +1260,7 @@ pub(crate) mod tests {
     fn slower_and_wearier_fleets_get_away_less_often() {
         let db = db();
         let (mut campaign, pirate) = beside_pirate(&db);
-        campaign.engage(pirate).unwrap();
+        campaign.attack_for_test(&db, pirate);
         let fresh = campaign.flee_chance(&db, Side::Player).unwrap();
         campaign.player.fatigue = 2.0;
         let tired = campaign.flee_chance(&db, Side::Player).unwrap();
@@ -1144,5 +1289,55 @@ pub(crate) mod tests {
         assert!(super::super::top_speed(&db, &campaign.ships[0]) < before);
         let slowed = campaign.flee_chance(&db, Side::Player).unwrap();
         assert!(slowed <= fresh);
+    }
+
+    #[test]
+    fn leaving_a_hail_costs_nothing_and_attacking_costs_standing() {
+        let db = db();
+        let (mut campaign, pirate) = beside_pirate(&db);
+        let faction = campaign
+            .here
+            .fleets
+            .iter()
+            .find(|f| f.id == pirate)
+            .unwrap()
+            .faction
+            .clone();
+        let before = campaign.standing(&faction);
+        campaign.engage(pirate).unwrap();
+        assert!((campaign.standing(&faction) - before).abs() < f64::EPSILON);
+        assert!(campaign.answer_hail(&db, HailOption::Leave).is_none());
+        assert!(campaign.encounter().is_none());
+        assert!((campaign.standing(&faction) - before).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn a_hail_has_words_from_the_template_or_a_default() {
+        let db = db();
+        let (mut campaign, pirate) = beside_pirate(&db);
+        campaign.engage(pirate).unwrap();
+        assert_ne!(campaign.hail_text(&db), "");
+        assert_eq!(
+            default_hail(FleetRole::Pirate, Band::Hostile),
+            "Cut your engines and hand over the hold."
+        );
+    }
+
+    #[test]
+    fn fleeing_from_the_hail_goes_through_the_pre_battle_flee() {
+        let db = db();
+        let (mut campaign, pirate) = beside_pirate(&db);
+        campaign.speed = TimeSpeed::X1;
+        campaign.step(glam::DVec2::ZERO);
+        assert_eq!(campaign.hail().unwrap().initiator(), Side::Enemy);
+        let start = campaign.answer_hail(&db, HailOption::Flee);
+        assert!(
+            matches!(
+                start,
+                Some(FightStart::Escaped { .. } | FightStart::Round(_))
+            ),
+            "{start:?}"
+        );
+        let _ = pirate;
     }
 }

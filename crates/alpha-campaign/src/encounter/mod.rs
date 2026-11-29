@@ -6,8 +6,8 @@
 mod flow;
 
 pub use flow::{
-    Encounter, EncounterState, EngageError, Fate, FightStart, PreBattle, Round, RoundResult, Side,
-    Status,
+    Encounter, EncounterState, EngageError, Fate, FightStart, Hail, HailOption, PreBattle, Round,
+    RoundResult, Side, Status,
 };
 
 use crate::campaign::Campaign;
@@ -231,7 +231,7 @@ impl Campaign {
         });
         if let Some(fleet) = caught {
             let (id, ships) = (fleet.id, fleet.ships.len());
-            self.open_encounter(id, false, ships);
+            self.open_encounter(id, Side::Enemy, ships);
         }
     }
 
@@ -412,9 +412,7 @@ mod tests {
     /// The fleet that attacked the player, if one has.
     fn contact(campaign: &Campaign) -> Option<FleetId> {
         match campaign.encounter()? {
-            EncounterState::PreBattle(encounter) if !encounter.player_attacked() => {
-                Some(encounter.fleet())
-            }
+            EncounterState::Hail(hail) if hail.initiator() == Side::Enemy => Some(hail.fleet()),
             _ => None,
         }
     }
@@ -433,7 +431,7 @@ mod tests {
         let db = db();
         let (mut campaign, pirate) = with_pirate(&db);
         campaign.fleet.position = fleet_mut(&mut campaign, pirate).position;
-        campaign.engage(pirate).unwrap();
+        campaign.attack_for_test(&db, pirate);
         let scenario = round_started(campaign.fight(&db));
         assert_eq!(1 + scenario.allies.len(), campaign.ships.len());
         let enemy = campaign

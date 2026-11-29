@@ -1,8 +1,9 @@
-//! The pre-battle screen of an encounter: both fleets with the damage each
-//! ship carries, the player choosing which ships take part, then the fight (or,
-//! for an attack the player started, calling it off).
+//! The screens that open an encounter: the pre-battle screen (both fleets as
+//! ship rows with icons and damage bars, the player choosing who takes part,
+//! then the fight, a flight or, for an attack the player started, calling it
+//! off) and the widgets it shares with the hail screen.
 
-use alpha_campaign::{EncounterState, FightStart, LogKind, Side, Status};
+use alpha_campaign::{EncounterState, FightStart, HailOption, LogKind, Side, Status};
 use alpha_content::defs::{ShipCondition, ShipSpawn};
 use bevy::prelude::*;
 use std::fmt::Write as _;
@@ -10,74 +11,211 @@ use std::fmt::Write as _;
 use super::ActiveCampaign;
 use super::battle::{CampaignBattle, aftermath_text};
 use crate::content::GameContent;
+use crate::render::hull_icon::hull_icon;
 use crate::render::style;
 use crate::state::AppState;
-use crate::ui::kit::{self, DIM, VALUE, label};
+use crate::ui::kit::{self, BAD, DIM, GOOD, VALUE, label};
 
-/// Lines the screen shows; both fleets have to fit.
-const ROWS: usize = 18;
-
+/// What the encounter's other fleet said when it hailed, kept for the
+/// pre-battle screen.
 #[derive(Resource, Default)]
-struct Screen {
-    selected: usize,
-    message: String,
+pub(super) struct HailWords(pub String);
+
+/// A button of an encounter screen.
+#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Action {
+    Fight,
+    Flee,
+    CallOff,
+    Hail(HailOption),
 }
 
-#[derive(Component)]
-struct Root;
+/// The button the player clicked, for the screen's input system to act on.
+#[derive(Resource, Default)]
+pub(super) struct Requested(pub Option<Action>);
 
 #[derive(Component)]
-struct HeaderText;
-
-#[derive(Component)]
-struct RowText(usize);
-
-#[derive(Component)]
-struct MessageText;
-
-#[derive(Component)]
-struct HintText;
-
-pub(super) struct PreBattlePlugin;
-
-impl Plugin for PreBattlePlugin {
-    fn build(&self, app: &mut App) {
-        app.init_resource::<Screen>().add_systems(
-            Update,
-            (sync_screen, screen_input, update_screen)
-                .chain()
-                .after(super::input)
-                .run_if(in_state(AppState::Campaign))
-                .run_if(resource_exists::<ActiveCampaign>),
-        );
-    }
+struct ButtonLook {
+    primary: bool,
 }
 
-fn in_pre_battle(campaign: &ActiveCampaign) -> bool {
-    matches!(campaign.0.encounter(), Some(EncounterState::PreBattle(_)))
-}
-
-fn sync_screen(
-    mut commands: Commands,
-    campaign: Res<ActiveCampaign>,
-    mut screen: ResMut<Screen>,
-    existing: Query<Entity, With<Root>>,
+/// A button: `text`, drawn solid when `primary`.
+pub(super) fn action_button(
+    parent: &mut ChildSpawnerCommands,
+    text: &str,
+    primary: bool,
+    action: Action,
 ) {
-    match (in_pre_battle(&campaign), existing.single()) {
-        (true, Err(_)) => {
-            *screen = Screen::default();
-            spawn(&mut commands);
-        }
-        (false, Ok(root)) => commands.entity(root).despawn(),
-        _ => {}
+    parent
+        .spawn((
+            Node {
+                padding: UiRect::axes(px(14.0), px(8.0)),
+                flex_grow: 1.0,
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            BackgroundColor(kit::button_background(primary, false)),
+            Outline::new(px(1.0), px(0.0), kit::button_outline(primary, false)),
+            ButtonLook { primary },
+            action,
+            Pickable::default(),
+        ))
+        .with_child(label(text, kit::size::BODY + 1.0, VALUE));
+}
+
+fn on_action_click(
+    click: On<PointerClick>,
+    actions: Query<&Action>,
+    mut requested: ResMut<Requested>,
+) {
+    if let Ok(action) = actions.get(click.event_target()) {
+        requested.0 = Some(*action);
     }
 }
 
-fn spawn(commands: &mut Commands) {
+fn on_button_hover(
+    over: On<PointerOver>,
+    mut buttons: Query<(&ButtonLook, &mut BackgroundColor, &mut Outline)>,
+) {
+    if let Ok((look, mut background, mut outline)) = buttons.get_mut(over.event_target()) {
+        background.0 = kit::button_background(look.primary, true);
+        outline.color = kit::button_outline(look.primary, true);
+    }
+}
+
+fn on_button_leave(
+    out: On<PointerOut>,
+    mut buttons: Query<(&ButtonLook, &mut BackgroundColor, &mut Outline)>,
+) {
+    if let Ok((look, mut background, mut outline)) = buttons.get_mut(out.event_target()) {
+        background.0 = kit::button_background(look.primary, false);
+        outline.color = kit::button_outline(look.primary, false);
+    }
+}
+
+/// A ship of a fleet that can be clicked to take part or sit out.
+#[derive(Component)]
+struct ShipRow(usize);
+
+/// One ship as a row: its icon, name, hull, damage bar and a tag.
+#[allow(clippy::too_many_lines)]
+pub(super) fn ship_row(
+    parent: &mut ChildSpawnerCommands,
+    images: &mut Assets<Image>,
+    content: &GameContent,
+    ship: &ShipSpawn,
+    status: Status,
+    enemy: bool,
+    selected: Option<(usize, bool)>,
+) {
+    let def = content.db().ship(&ship.ship);
+    let hull = def.map_or_else(|| ship.ship.to_string(), |def| def.name.clone());
+    let name = ship.name.clone().unwrap_or_else(|| hull.clone());
+    let tint = match (status, enemy) {
+        (Status::Destroyed, _) => Color::srgb(0.3, 0.33, 0.37),
+        (Status::Reserve, _) => Color::srgb(0.45, 0.55, 0.65),
+        (_, true) => style::WARNING,
+        (_, false) => style::ACCENT,
+    };
+    let (tag, tag_color) = match status {
+        Status::Deployed => ("takes part", if enemy { style::WARNING } else { GOOD }),
+        Status::Reserve => ("reserve", DIM),
+        Status::Destroyed => ("lost", BAD),
+    };
+    let damage = ship
+        .condition
+        .as_ref()
+        .map_or(0.0, ShipCondition::hull_damage);
+    let bar = match damage {
+        d if d < 0.3 => GOOD,
+        d if d < 0.65 => style::WARNING,
+        _ => style::DANGER,
+    };
+    let mut row = parent.spawn((
+        Node {
+            width: percent(100.0),
+            flex_shrink: 0.0,
+            align_items: AlignItems::Center,
+            column_gap: px(10.0),
+            padding: UiRect::axes(px(8.0), px(5.0)),
+            ..default()
+        },
+        BackgroundColor(Color::srgba(
+            0.08,
+            0.13,
+            0.19,
+            if selected.is_some() { 0.7 } else { 0.0 },
+        )),
+        Outline::new(
+            px(1.0),
+            px(0.0),
+            match selected {
+                Some((_, true)) => kit::button_outline(true, true),
+                _ => Color::NONE,
+            },
+        ),
+        Pickable::default(),
+    ));
+    if let Some((index, _)) = selected {
+        row.insert(ShipRow(index));
+    }
+    row.with_children(|row| {
+        let icon = def.map(|def| images.add(hull_icon(def, tint, 48)));
+        row.spawn((
+            Node {
+                width: px(40.0),
+                height: px(40.0),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            ImageNode::new(icon.unwrap_or_default()),
+            Pickable::IGNORE,
+        ));
+        row.spawn((
+            Node {
+                flex_direction: FlexDirection::Column,
+                flex_grow: 1.0,
+                flex_basis: px(0.0),
+                row_gap: px(2.0),
+                ..default()
+            },
+            Pickable::IGNORE,
+        ))
+        .with_children(|text| {
+            text.spawn((
+                Node {
+                    justify_content: JustifyContent::SpaceBetween,
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ))
+            .with_children(|line| {
+                let name_color = if status == Status::Destroyed {
+                    DIM
+                } else {
+                    VALUE
+                };
+                line.spawn(label(name, kit::size::BODY, name_color));
+                line.spawn(label(tag, kit::size::SMALL, tag_color));
+            });
+            let state = if status == Status::Destroyed {
+                hull
+            } else {
+                format!("{hull}  |  {}", damage_summary(ship.condition.as_ref()))
+            };
+            text.spawn(label(state, kit::size::SMALL, DIM));
+            if status != Status::Destroyed {
+                kit::bar(text, 1.0 - damage, bar);
+            }
+        });
+    });
+}
+
+/// The panel every encounter screen sits in, over a veil.
+pub(super) fn screen_root(commands: &mut Commands, name: &'static str) -> Entity {
     commands
         .spawn((
-            Name::new("pre-battle screen"),
-            Root,
+            Name::new(name),
             Node {
                 width: percent(100.0),
                 height: percent(100.0),
@@ -88,30 +226,110 @@ fn spawn(commands: &mut Commands) {
             BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.55)),
             DespawnOnExit(AppState::Campaign),
         ))
-        .with_children(|root| {
-            let (mut node, background, outline) = kit::panel();
-            node.flex_direction = FlexDirection::Column;
-            node.row_gap = px(4.0);
-            node.min_width = px(720.0);
-            node.max_width = percent(96.0);
-            node.padding = UiRect::all(px(18.0));
-            root.spawn((node, background, outline))
-                .with_children(|panel| {
-                    panel.spawn((label("", kit::size::TITLE, VALUE), HeaderText));
-                    panel.spawn(kit::divider());
-                    for index in 0..ROWS {
-                        panel.spawn((label("", kit::size::BODY, VALUE), RowText(index)));
-                    }
-                    panel.spawn(kit::divider());
-                    panel.spawn((label("", kit::size::BODY, style::WARNING), MessageText));
-                    panel.spawn((label("", kit::size::SMALL, DIM), HintText));
-                });
-        });
+        .id()
+}
+
+pub(super) fn screen_panel() -> (Node, BackgroundColor, Outline) {
+    let (mut node, background, outline) = kit::panel();
+    node.row_gap = px(8.0);
+    node.min_width = px(760.0);
+    node.max_width = percent(96.0);
+    node.max_height = percent(94.0);
+    node.padding = UiRect::all(px(18.0));
+    (node, background, outline)
+}
+
+/// The faction's name and the player's standing with it, e.g. `Corsairs, standing
+/// -50 (hostile)`.
+pub(super) fn faction_line(
+    campaign: &alpha_campaign::Campaign,
+    content: &GameContent,
+    fleet: &alpha_campaign::NpcFleet,
+) -> String {
+    let faction = content
+        .db()
+        .faction(&fleet.faction)
+        .map_or("unknown", |faction| faction.name.as_str());
+    format!(
+        "{faction}  |  {}",
+        super::standing_text(campaign, &fleet.faction)
+    )
+}
+
+/// What the screen showed last, so it is only built again when that changes.
+#[derive(Debug, Clone, PartialEq)]
+struct Shown {
+    player: Vec<Status>,
+    enemy: Vec<Status>,
+    selected: usize,
+    message: String,
+    flee: Option<u32>,
+    rounds: u32,
+    words: String,
+}
+
+#[derive(Resource, Default)]
+struct Screen {
+    selected: usize,
+    message: String,
+    shown: Option<Shown>,
+}
+
+#[derive(Component)]
+struct Root;
+
+pub(super) struct PreBattlePlugin;
+
+impl Plugin for PreBattlePlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Screen>()
+            .init_resource::<Requested>()
+            .init_resource::<HailWords>()
+            .add_observer(on_action_click)
+            .add_observer(on_button_hover)
+            .add_observer(on_button_leave)
+            .add_observer(on_ship_click)
+            .add_systems(
+                Update,
+                (screen_input, sync_screen)
+                    .chain()
+                    .after(super::input)
+                    .run_if(in_state(AppState::Campaign))
+                    .run_if(resource_exists::<ActiveCampaign>),
+            );
+    }
+}
+
+fn on_ship_click(
+    click: On<PointerClick>,
+    rows: Query<&ShipRow>,
+    mut screen: ResMut<Screen>,
+    mut campaign: ResMut<ActiveCampaign>,
+) {
+    let Ok(row) = rows.get(click.event_target()) else {
+        return;
+    };
+    screen.selected = row.0;
+    if let Some(encounter) = campaign.0.pre_battle() {
+        toggle(encounter, row.0, &mut screen);
+    }
+}
+
+fn toggle(
+    encounter: &mut alpha_campaign::Encounter<alpha_campaign::PreBattle>,
+    index: usize,
+    screen: &mut Screen,
+) {
+    let deployed = encounter.player().get(index) == Some(&Status::Deployed);
+    if !encounter.set_deployed(index, !deployed) {
+        "That ship is lost.".clone_into(&mut screen.message);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn screen_input(
     keys: Res<ButtonInput<KeyCode>>,
+    mut requested: ResMut<Requested>,
     mut commands: Commands,
     mut campaign: ResMut<ActiveCampaign>,
     content: Res<GameContent>,
@@ -120,6 +338,12 @@ fn screen_input(
 ) {
     let Some(encounter) = campaign.0.pre_battle() else {
         return;
+    };
+    let action = match requested.0 {
+        Some(action @ (Action::Fight | Action::Flee | Action::CallOff)) => {
+            requested.0.take().map(|_| action)
+        }
+        _ => None,
     };
     let len = encounter.player().len();
     if keys.just_pressed(KeyCode::ArrowUp) {
@@ -130,29 +354,38 @@ fn screen_input(
     }
     screen.selected = screen.selected.min(len - 1);
     if keys.just_pressed(KeyCode::Space) {
-        let deployed = encounter.player()[screen.selected] == Status::Deployed;
-        if !encounter.set_deployed(screen.selected, !deployed) {
-            "That ship is lost.".clone_into(&mut screen.message);
-        }
+        let index = screen.selected;
+        toggle(encounter, index, &mut screen);
     }
-    if keys.just_pressed(KeyCode::Escape) && encounter.can_withdraw() {
+    let call_off = keys.just_pressed(KeyCode::Escape) || action == Some(Action::CallOff);
+    if call_off && encounter.can_withdraw() {
         if let Some(after) = campaign.0.withdraw() {
             let text = aftermath_text("You called off the attack.", &after);
             campaign.0.log(LogKind::Combat, text, None);
         }
         return;
     }
-    let start = if keys.just_pressed(KeyCode::Enter) {
+    let start = if keys.just_pressed(KeyCode::Enter) || action == Some(Action::Fight) {
         let start = campaign.0.fight(content.db());
         if start.is_none() {
             "Send at least one ship.".clone_into(&mut screen.message);
         }
         start
-    } else if keys.just_pressed(KeyCode::KeyF) {
+    } else if keys.just_pressed(KeyCode::KeyF) || action == Some(Action::Flee) {
         campaign.0.flee(content.db())
     } else {
         None
     };
+    begin(start, &mut commands, &mut campaign, &mut next);
+}
+
+/// Act on how leaving a phase turned out: a round in the arena, or a flight.
+pub(super) fn begin(
+    start: Option<FightStart>,
+    commands: &mut Commands,
+    campaign: &mut ActiveCampaign,
+    next: &mut NextState<AppState>,
+) {
     match start {
         Some(FightStart::Round(scenario)) => {
             let breakaway = campaign
@@ -178,6 +411,181 @@ fn screen_input(
     }
 }
 
+/// Build the screen when the fleet enters pre-battle, build it again when what
+/// it shows changes, and take it down when the phase ends.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn sync_screen(
+    mut commands: Commands,
+    campaign: Res<ActiveCampaign>,
+    content: Res<GameContent>,
+    mut images: ResMut<Assets<Image>>,
+    mut screen: ResMut<Screen>,
+    mut words: ResMut<HailWords>,
+    existing: Query<Entity, With<Root>>,
+) {
+    let campaign = &campaign.0;
+    let Some(EncounterState::PreBattle(encounter)) = campaign.encounter() else {
+        for root in &existing {
+            commands.entity(root).despawn();
+        }
+        *screen = Screen::default();
+        if campaign.encounter().is_none() {
+            words.0.clear();
+        }
+        return;
+    };
+    let Some(enemy) = campaign
+        .here
+        .fleets
+        .iter()
+        .find(|f| f.id == encounter.fleet())
+    else {
+        return;
+    };
+    let wanted = Shown {
+        player: encounter.player().to_vec(),
+        enemy: encounter.enemy().to_vec(),
+        selected: screen.selected,
+        message: screen.message.clone(),
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        flee: campaign
+            .flee_chance(content.db(), Side::Player)
+            .map(|chance| (chance * 100.0).round() as u32),
+        rounds: encounter.rounds(),
+        words: words.0.clone(),
+    };
+    if screen.shown.as_ref() == Some(&wanted) && !existing.is_empty() {
+        return;
+    }
+    for root in &existing {
+        commands.entity(root).despawn();
+    }
+    let root = screen_root(&mut commands, "pre-battle screen");
+    commands.entity(root).insert(Root);
+    commands.entity(root).with_children(|root| {
+        let (node, background, outline) = screen_panel();
+        root.spawn((node, background, outline))
+            .with_children(|panel| {
+                let who = if encounter.player_attacked() {
+                    format!("You engage {}", enemy.name)
+                } else {
+                    format!("{} attacks you", enemy.name)
+                };
+                let title = if encounter.rounds() == 0 {
+                    who
+                } else {
+                    format!("{who}   after round {}", encounter.rounds())
+                };
+                panel.spawn(label(title, kit::size::TITLE, VALUE));
+                panel.spawn(label(
+                    faction_line(campaign, &content, enemy),
+                    kit::size::SMALL,
+                    DIM,
+                ));
+                if encounter.rounds() == 0 && !wanted.words.is_empty() {
+                    panel.spawn(label(
+                        format!("\"{}\"", wanted.words),
+                        kit::size::BODY,
+                        style::TEXT,
+                    ));
+                }
+                panel.spawn(kit::divider());
+                panel
+                    .spawn(Node {
+                        column_gap: px(18.0),
+                        align_items: AlignItems::FlexStart,
+                        ..default()
+                    })
+                    .with_children(|columns| {
+                        let column = |columns: &mut ChildSpawnerCommands| {
+                            columns
+                                .spawn((Node {
+                                    flex_direction: FlexDirection::Column,
+                                    flex_grow: 1.0,
+                                    flex_basis: px(0.0),
+                                    row_gap: px(4.0),
+                                    ..default()
+                                },))
+                                .id()
+                        };
+                        let left = column(columns);
+                        let right = column(columns);
+                        let fatigue = |side: Side| {
+                            let level = campaign.fatigue(side);
+                            if level >= 0.05 {
+                                format!("   fatigue {level:.1}")
+                            } else {
+                                String::new()
+                            }
+                        };
+                        columns.commands().entity(left).with_children(|list| {
+                            list.spawn(label(
+                                format!("Your fleet{}", fatigue(Side::Player)),
+                                kit::size::HEADING,
+                                style::ACCENT,
+                            ));
+                            for (index, (ship, status)) in
+                                campaign.ships.iter().zip(encounter.player()).enumerate()
+                            {
+                                ship_row(
+                                    list,
+                                    &mut images,
+                                    &content,
+                                    ship,
+                                    *status,
+                                    false,
+                                    Some((index, index == wanted.selected)),
+                                );
+                            }
+                        });
+                        columns.commands().entity(right).with_children(|list| {
+                            list.spawn(label(
+                                format!("{}{}", enemy.name, fatigue(Side::Enemy)),
+                                kit::size::HEADING,
+                                style::WARNING,
+                            ));
+                            for (ship, status) in enemy.ships.iter().zip(encounter.enemy()) {
+                                ship_row(list, &mut images, &content, ship, *status, true, None);
+                            }
+                        });
+                    });
+                panel.spawn(kit::divider());
+                if !wanted.message.is_empty() {
+                    panel.spawn(label(
+                        wanted.message.clone(),
+                        kit::size::BODY,
+                        style::WARNING,
+                    ));
+                }
+                panel
+                    .spawn(Node {
+                        column_gap: px(8.0),
+                        ..default()
+                    })
+                    .with_children(|buttons| {
+                        action_button(buttons, "Fight  (Enter)", true, Action::Fight);
+                        if let Some(chance) = wanted.flee {
+                            action_button(
+                                buttons,
+                                &format!("Flee {chance}%  (F)"),
+                                false,
+                                Action::Flee,
+                            );
+                        }
+                        if encounter.can_withdraw() {
+                            action_button(buttons, "Call off  (Esc)", false, Action::CallOff);
+                        }
+                    });
+                panel.spawn(label(
+                    "Up/Down or click a ship, Space to take part or sit out",
+                    kit::size::SMALL,
+                    DIM,
+                ));
+            });
+    });
+    screen.shown = Some(wanted);
+}
+
 /// A short account of a ship's damage.
 pub(super) fn damage_summary(condition: Option<&ShipCondition>) -> String {
     let Some(condition) = condition else {
@@ -197,136 +605,4 @@ pub(super) fn damage_summary(condition: Option<&ShipCondition>) -> String {
         let _ = write!(text, ", {down} down");
     }
     text
-}
-
-fn ship_line(content: &GameContent, ship: &ShipSpawn, status: Status, selected: bool) -> String {
-    let hull = content
-        .db()
-        .ship(&ship.ship)
-        .map_or_else(|| ship.ship.to_string(), |def| def.name.clone());
-    let name = ship.name.clone().unwrap_or_else(|| hull.clone());
-    let mark = match status {
-        Status::Deployed => "[x]",
-        Status::Reserve => "[ ]",
-        Status::Destroyed => " - ",
-    };
-    let state = if status == Status::Destroyed {
-        "lost".to_owned()
-    } else {
-        damage_summary(ship.condition.as_ref())
-    };
-    format!(
-        "{} {mark} {name:<20} {hull:<12} {state}",
-        if selected { ">" } else { " " }
-    )
-}
-
-#[allow(clippy::type_complexity)]
-fn update_screen(
-    campaign: Res<ActiveCampaign>,
-    screen: Res<Screen>,
-    content: Res<GameContent>,
-    mut texts: ParamSet<(
-        Query<&mut Text, With<HeaderText>>,
-        Query<&mut Text, With<MessageText>>,
-        Query<&mut Text, With<HintText>>,
-        Query<(&RowText, &mut Text, &mut TextColor)>,
-    )>,
-) {
-    let campaign = &campaign.0;
-    let Some(EncounterState::PreBattle(encounter)) = campaign.encounter() else {
-        return;
-    };
-    let Some(enemy) = campaign
-        .here
-        .fleets
-        .iter()
-        .find(|f| f.id == encounter.fleet())
-    else {
-        return;
-    };
-    let faction = content
-        .db()
-        .faction(&enemy.faction)
-        .map_or("unknown", |faction| faction.name.as_str());
-
-    if let Ok(mut text) = texts.p0().single_mut() {
-        let who = if encounter.player_attacked() {
-            format!("You engage {} ({faction})", enemy.name)
-        } else {
-            format!("{} ({faction}) attacks you", enemy.name)
-        };
-        text.0 = if encounter.rounds() == 0 {
-            who
-        } else {
-            format!("{who}   after round {}", encounter.rounds())
-        };
-    }
-    if let Ok(mut text) = texts.p1().single_mut() {
-        text.0.clone_from(&screen.message);
-    }
-    if let Ok(mut text) = texts.p2().single_mut() {
-        let flee = campaign
-            .flee_chance(content.db(), Side::Player)
-            .map_or_else(String::new, |chance| {
-                format!(" | F flee ({:.0}%)", chance * 100.0)
-            });
-        text.0 = format!(
-            "Up/Down ship | Space take part or sit out | Enter fight{flee}{}",
-            if encounter.can_withdraw() {
-                " | Esc call off"
-            } else {
-                ""
-            }
-        );
-    }
-
-    // Your ships (selectable), then theirs.
-    let fatigue = |side: Side| {
-        let level = campaign.fatigue(side);
-        if level >= 0.05 {
-            format!("   fatigue {level:.1}")
-        } else {
-            String::new()
-        }
-    };
-    let mut lines: Vec<(String, Color)> =
-        vec![(format!("Your fleet{}", fatigue(Side::Player)), DIM)];
-    for (index, (ship, status)) in campaign.ships.iter().zip(encounter.player()).enumerate() {
-        let selected = index == screen.selected;
-        let color = if selected {
-            style::ACCENT
-        } else if *status == Status::Deployed {
-            VALUE
-        } else {
-            DIM
-        };
-        lines.push((ship_line(&content, ship, *status, selected), color));
-    }
-    lines.push((String::new(), DIM));
-    lines.push((
-        format!(
-            "{} ({faction}, {}){}",
-            enemy.name,
-            super::standing_text(campaign, &enemy.faction),
-            fatigue(Side::Enemy)
-        ),
-        DIM,
-    ));
-    for (ship, status) in enemy.ships.iter().zip(encounter.enemy()) {
-        let color = if *status == Status::Deployed {
-            style::WARNING
-        } else {
-            DIM
-        };
-        lines.push((ship_line(&content, ship, *status, false), color));
-    }
-    for (RowText(index), mut text, mut color) in &mut texts.p3() {
-        let Some((line, line_color)) = lines.get(*index) else {
-            text.0.clear();
-            continue;
-        };
-        text.0.clone_from(line);
-        color.0 = *line_color;
-    }
 }
