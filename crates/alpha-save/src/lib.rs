@@ -52,6 +52,7 @@ struct Header {
 /// The header of a save of this version, for listing.
 #[derive(Deserialize)]
 struct Listing {
+    version: u32,
     info: SlotInfo,
 }
 
@@ -178,7 +179,7 @@ pub const MAX_NAME: usize = 40;
 pub const AUTOSAVE: &str = "autosave";
 
 /// One save in a folder of slots.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Slot {
     pub name: String,
     pub modified: SystemTime,
@@ -229,13 +230,18 @@ pub fn slots(dir: &Path) -> Vec<Slot> {
     found
 }
 
+/// A save is several megabytes, so a save of this version is parsed once; only
+/// one that does not read as a listing is parsed again to tell why.
 fn read_info(text: &str) -> Result<SlotInfo, String> {
-    let header: Header = ron::from_str(text).map_err(|error| error.to_string())?;
-    if header.version != VERSION {
-        return Err(format!("old format (version {})", header.version));
+    let old = |version| format!("old format (version {version})");
+    match ron::from_str::<Listing>(text) {
+        Ok(listing) if listing.version == VERSION => Ok(listing.info),
+        Ok(listing) => Err(old(listing.version)),
+        Err(error) => match ron::from_str::<Header>(text) {
+            Ok(header) if header.version != VERSION => Err(old(header.version)),
+            _ => Err(error.to_string()),
+        },
     }
-    let listing: Listing = ron::from_str(text).map_err(|error| error.to_string())?;
-    Ok(listing.info)
 }
 
 /// Save `campaign` as slot `name` in `dir`.
@@ -419,6 +425,15 @@ mod tests {
                 .info
                 .is_err()
         );
+
+        let old = to_text(&db, &campaign)
+            .unwrap()
+            .replacen(&format!("version: {VERSION},"), "version: 1,", 1);
+        fs::write(dir.join("old.ron"), old).unwrap();
+        let listed = slots(&dir);
+        let old = listed.iter().find(|s| s.name == "old").unwrap();
+        assert_eq!(old.info, Err("old format (version 1)".to_owned()));
+        fs::remove_file(dir.join("old.ron")).unwrap();
 
         assert_eq!(load_slot(&db, &dir, "second one").unwrap(), campaign);
         delete_slot(&dir, "first").unwrap();

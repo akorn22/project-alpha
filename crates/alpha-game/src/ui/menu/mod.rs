@@ -32,6 +32,8 @@ impl Plugin for MenuPlugin {
             .init_resource::<MenuClick>()
             .add_observer(on_row_over)
             .add_observer(on_row_click)
+            .add_observer(on_delete_hover)
+            .add_observer(on_delete_leave)
             .add_systems(Update, update_rows)
             .add_plugins((
                 main_menu::MainMenuPlugin,
@@ -78,6 +80,44 @@ fn on_row_over(over: On<PointerOver>, rows: Query<&MenuRow>, mut cursor: ResMut<
 fn on_row_click(click: On<PointerClick>, rows: Query<&MenuRow>, mut clicked: ResMut<MenuClick>) {
     if let Ok(row) = rows.get(click.event_target()) {
         clicked.0 = Some(row.index);
+    }
+}
+
+/// The small Delete button of a save slot's row; each screen listing slots
+/// observes its clicks.
+#[derive(Component)]
+pub(super) struct DeleteButton(pub String);
+
+/// A Delete button for the slot `name`, at the right of its row.
+pub(super) fn spawn_delete_button(row: &mut ChildSpawnerCommands, name: String) {
+    row.spawn((
+        Pickable::default(),
+        DeleteButton(name),
+        Node {
+            padding: UiRect::axes(px(6.0), px(2.0)),
+            ..default()
+        },
+        BackgroundColor(kit::button_background(false, false)),
+        Outline::new(px(1.0), px(0.0), kit::button_outline(false, false)),
+    ))
+    .with_child(label("Delete", kit::size::SMALL, kit::BAD));
+}
+
+fn on_delete_hover(
+    over: On<PointerOver>,
+    mut buttons: Query<&mut BackgroundColor, With<DeleteButton>>,
+) {
+    if let Ok(mut background) = buttons.get_mut(over.event_target()) {
+        background.0 = kit::button_background(false, true);
+    }
+}
+
+fn on_delete_leave(
+    out: On<PointerOut>,
+    mut buttons: Query<&mut BackgroundColor, With<DeleteButton>>,
+) {
+    if let Ok(mut background) = buttons.get_mut(out.event_target()) {
+        background.0 = kit::button_background(false, false);
     }
 }
 

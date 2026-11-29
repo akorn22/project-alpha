@@ -10,8 +10,8 @@ use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
 
 use super::{
-    MenuClick, MenuCursor, confirmed, navigate, spawn_heading, spawn_hint, spawn_root,
-    spawn_row_with,
+    DeleteButton, MenuClick, MenuCursor, confirmed, navigate, spawn_delete_button,
+    spawn_heading, spawn_hint, spawn_root, spawn_row_with,
 };
 use crate::campaign::{ActiveCampaign, save_dir};
 use crate::content::GameContent;
@@ -24,8 +24,6 @@ impl Plugin for PausePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PauseMenu>()
             .add_observer(on_delete_click)
-            .add_observer(on_delete_hover)
-            .add_observer(on_delete_leave)
             .add_systems(
                 Update,
                 // After the map's input, which opens the menu on Esc: the same press must
@@ -36,10 +34,6 @@ impl Plugin for PausePlugin {
             );
     }
 }
-
-/// The small Delete button of a slot row.
-#[derive(Component)]
-struct DeleteButton(String);
 
 fn on_delete_click(
     mut click: On<PointerClick>,
@@ -52,24 +46,6 @@ fn on_delete_click(
         if let Some(origin) = menu.page.filter(|p| matches!(p, Page::Save | Page::Load)) {
             menu.ask(Pending::Delete(button.0.clone()), origin);
         }
-    }
-}
-
-fn on_delete_hover(
-    over: On<PointerOver>,
-    mut buttons: Query<&mut BackgroundColor, With<DeleteButton>>,
-) {
-    if let Ok(mut background) = buttons.get_mut(over.event_target()) {
-        background.0 = kit::button_background(false, true);
-    }
-}
-
-fn on_delete_leave(
-    out: On<PointerOut>,
-    mut buttons: Query<&mut BackgroundColor, With<DeleteButton>>,
-) {
-    if let Ok(mut background) = buttons.get_mut(out.event_target()) {
-        background.0 = kit::button_background(false, false);
     }
 }
 
@@ -108,6 +84,9 @@ pub struct PauseMenu {
     fresh: bool,
     /// Bumped to make the page build again (a slot was saved or deleted).
     revision: u32,
+    /// The slots the Save or Load page lists, read when the page is entered:
+    /// listing parses every save file, far too slow to do each frame.
+    slots: Vec<Slot>,
 }
 
 impl PauseMenu {
@@ -139,9 +118,14 @@ impl PauseMenu {
         self.go(Page::Confirm);
     }
 
+    /// Show `page`. Saving, overwriting and deleting all come back through
+    /// here, so the slot pages list the folder as it is now.
     fn go(&mut self, page: Page) {
         self.page = Some(page);
         self.message.clear();
+        if matches!(page, Page::Save | Page::Load) {
+            self.slots = listed(page);
+        }
     }
 }
 
@@ -257,27 +241,13 @@ fn show(
                         spawn_row_with(panel, index, "New save", |_| {});
                         index += 1;
                     }
-                    for slot in listed(page) {
+                    for slot in &menu.slots {
                         let color = if slot.info.is_ok() { DIM } else { BAD };
-                        let text = describe(&slot);
+                        let text = describe(slot);
                         let name = slot.name.clone();
                         spawn_row_with(panel, index, &slot.name, |row| {
                             row.spawn(label(text, kit::size::SMALL, color));
-                            row.spawn((
-                                Pickable::default(),
-                                DeleteButton(name),
-                                Node {
-                                    padding: UiRect::axes(px(6.0), px(2.0)),
-                                    ..default()
-                                },
-                                BackgroundColor(kit::button_background(false, false)),
-                                Outline::new(px(1.0), px(0.0), kit::button_outline(false, false)),
-                            ))
-                            .with_child(label(
-                                "Delete",
-                                kit::size::SMALL,
-                                BAD,
-                            ));
+                            spawn_delete_button(row, name);
                         });
                         index += 1;
                     }
@@ -352,7 +322,7 @@ fn update(
         return;
     }
     let slots = if matches!(page, Page::Save | Page::Load) {
-        listed(page)
+        menu.slots.clone()
     } else {
         Vec::new()
     };

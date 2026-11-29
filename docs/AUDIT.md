@@ -113,6 +113,14 @@ save menus and the map.
   by adding `version` to `Listing`.
 - **If we skip it:** The menus stutter now and get worse every time the player
   saves.
+- **Status:** Fixed. The pause menu reads the list in `PauseMenu::go` when the
+  Save or Load page opens (saving, overwriting and deleting come back through
+  it), the title Load screen reads it on entering and after a delete, and the
+  main menu lists once. `read_info` parses a current save once (75 ms instead
+  of 100 ms for the same folder). Opening one of these screens still costs one
+  full listing, since every save is read whole; a lighter header would need
+  the slot info outside the snapshot. The title Load screen can now also delete
+  saves, with the same confirmation as the pause menu.
 
 ### 5. Delivery deadlines can be too short, or impossible from the start
 
@@ -233,8 +241,8 @@ before `rename`.
 ## Summary
 
 - **Verdict:** Fix 1 and 2 first, since both break the money rules, then 3,
-  which shows on every arrival in a system. 4 is felt in every save menu, and
-  5 makes some delivery jobs impossible to finish.
+  which shows on every arrival in a system. 5 makes some delivery jobs
+  impossible to finish. 4 is fixed.
 - **Lean:** about -45 lines possible, no dependencies to remove.
 - **Not checked:** The game was not launched, so the delivery deadlines in 5
   were read from the code, not timed in play. The combat side (`alpha-sim`,
