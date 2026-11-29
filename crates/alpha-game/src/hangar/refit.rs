@@ -707,7 +707,7 @@ impl ShipStats {
 // --------------------------------------------------------------------------
 
 /// What a module is, in one or two words: the keyword the picker groups by.
-pub(super) fn module_category(db: &ContentDb, module: &ModuleDef) -> String {
+pub(crate) fn module_category(db: &ContentDb, module: &ModuleDef) -> String {
     match &module.effect {
         ModuleKind::Weapon { weapon } => db.weapon(weapon).map_or_else(
             || "weapon".to_owned(),

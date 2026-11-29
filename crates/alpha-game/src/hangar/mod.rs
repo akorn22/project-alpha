@@ -27,6 +27,7 @@ mod autogroup;
 mod refit;
 mod scene;
 mod ui;
+pub(crate) use refit::module_category;
 pub(crate) use ui::module_summary;
 
 use alpha_content::ContentDb;

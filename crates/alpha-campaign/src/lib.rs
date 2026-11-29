@@ -6,6 +6,7 @@
 
 pub mod campaign;
 pub mod contracts;
+pub mod deal;
 pub mod dock;
 pub mod economy;
 pub mod encounter;
@@ -25,6 +26,7 @@ mod trade;
 pub use campaign::{
     CRUISE_SPEED, Campaign, Fleet, STATION_RADIUS, Target, TimeSpeed, fleet_radius,
 };
+pub use deal::{Deal, DealError, Line, Settlement};
 pub use dock::{Dock, DockError, ItemError, ItemRow, MarketRow, Player, TradeError};
 pub use economy::{Buyer, Economy, EconomyError, Item, ItemQuote, ItemRefusal, Refusal};
 pub use encounter::{
