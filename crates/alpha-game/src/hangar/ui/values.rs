@@ -340,7 +340,7 @@ pub(super) fn tags_of(module: Option<&ModuleDef>) -> Option<String> {
 // --------------------------------------------------------------------------
 
 /// The picker's one-line description: size and category, then the numbers.
-pub(super) fn module_summary(db: &ContentDb, module: &ModuleDef) -> String {
+pub(crate) fn module_summary(db: &ContentDb, module: &ModuleDef) -> String {
     format!(
         "{} {}  |  {}",
         module.size.label(),

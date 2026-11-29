@@ -7,9 +7,12 @@
 use crate::system::{StationId, System};
 use alpha_content::prelude::{
     ContentDb, ContractsDef, EconomyDef, FactionId, GoodId, Ingredient, ModuleId, Relation, ShipId,
-    ShipSpawn, StandingDef,
+    ShipSpawn, StandingDef, YardsDef,
 };
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+
+mod yard;
 
 const HOURS_PER_DAY: u64 = 24;
 const HOURS_PER_DAY_F: f64 = 24.0;
@@ -38,6 +41,8 @@ pub struct Rules {
     pub standing: StandingDef,
     /// How stations post contracts.
     pub contracts: ContractsDef,
+    /// How shipyards keep their shelves.
+    pub yards: YardsDef,
 }
 
 impl Rules {
@@ -59,6 +64,7 @@ impl Rules {
             friendly_spread: f64::from(def.friendly_spread),
             standing: def.standing,
             contracts: def.contracts,
+            yards: def.yards,
         }
     }
 
@@ -130,7 +136,7 @@ pub enum Buyer {
 }
 
 /// Something a shipyard can build.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Item {
     Module(ModuleId),
     Hull(ShipId),
@@ -163,6 +169,10 @@ pub enum ItemRefusal {
     TierTooHigh,
     #[error("the yard lacks {0}")]
     Missing(String),
+    #[error("the yard has none on its shelf")]
+    OutOfStock,
+    #[error("the yard does not want this")]
+    NotWanted,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -194,6 +204,8 @@ pub struct StationState {
     produces: Vec<Flow>,
     consumes: Vec<Flow>,
     pub stock: BTreeMap<GoodId, Stock>,
+    /// The modules and hulls on a shipyard's shelf (empty elsewhere).
+    pub items: BTreeMap<Item, u32>,
 }
 
 impl StationState {
@@ -360,6 +372,9 @@ pub struct Economy {
     pub items: BTreeMap<Item, ItemInfo>,
     /// Game hours simulated so far.
     pub hours: u64,
+    /// The system's seed: with the hour it seeds the yards' daily rolls, so
+    /// no generator state needs saving.
+    seed: u64,
 }
 
 impl Economy {
@@ -445,6 +460,7 @@ impl Economy {
                     produces,
                     consumes,
                     stock,
+                    items: BTreeMap::new(),
                 }
             })
             .collect();
@@ -459,7 +475,7 @@ impl Economy {
             .map(|faction| faction.id.clone())
             .collect();
         let items = catalogue(db);
-        Ok(Self {
+        let mut economy = Self {
             rules,
             goods,
             stations,
@@ -467,7 +483,10 @@ impl Economy {
             friendly,
             items,
             hours: 0,
-        })
+            seed: system.seed,
+        };
+        economy.stock_shelves();
+        Ok(economy)
     }
 
     #[must_use]
@@ -492,6 +511,9 @@ impl Economy {
         if self.hours.is_multiple_of(HOURS_PER_DAY) {
             for station in &mut self.stations {
                 station.step_population(&self.rules);
+            }
+            for index in 0..self.stations.len() {
+                self.step_yard(StationId(u16::try_from(index).unwrap_or(u16::MAX)));
             }
         }
     }

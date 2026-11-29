@@ -92,7 +92,8 @@ impl Campaign {
         }
     }
 
-    /// Fill `station`'s board up to the limit: deliveries first, then bounties.
+    /// Post `station`'s jobs on its faction's board, up to the board's limit:
+    /// deliveries first, then bounties.
     fn post_offers(&mut self, station: StationId) {
         let rules = self.here.economy.rules.contracts;
         let state = self.here.economy.station(station);
@@ -101,11 +102,11 @@ impl Campaign {
         }
         let owner = state.owner.clone();
         let here = self.here.system.station_position(station, self.day);
-        let mut room = (rules.offers_per_station as usize).saturating_sub(
+        let mut room = (rules.offers_per_board as usize).saturating_sub(
             self.here
                 .offers
                 .iter()
-                .filter(|o| o.issuer == station)
+                .filter(|o| o.faction == owner)
                 .count(),
         );
 
@@ -349,25 +350,30 @@ fn short_name(good: &GoodId) -> &str {
 }
 
 impl Dock<'_> {
-    /// The contracts this station offers.
+    /// The contracts on this station's board: every offer of its faction in
+    /// this system.
     #[must_use]
     pub fn offers(&self) -> Vec<Contract> {
-        let station = self.station();
+        let owner = self.owner();
         self.campaign()
             .here
             .offers
             .iter()
-            .filter(|offer| offer.issuer == station)
+            .filter(|offer| offer.faction == *owner)
             .cloned()
             .collect()
     }
 
-    /// Take the offer `id` from this station's board.
+    fn owner(&self) -> &FactionId {
+        &self.campaign().here.economy.station(self.station()).owner
+    }
+
+    /// Take the offer `id` from this station's board (its faction's).
     ///
     /// # Errors
     /// When this station does not offer it or the player holds too many.
     pub fn take_contract(&mut self, id: ContractId) -> Result<(), ContractError> {
-        let station = self.station();
+        let owner = self.owner().clone();
         let campaign = self.campaign_mut();
         let max = campaign.here.economy.rules.contracts.max_active;
         if campaign.player.contracts.len() >= max as usize {
@@ -377,7 +383,7 @@ impl Dock<'_> {
             .here
             .offers
             .iter()
-            .position(|offer| offer.id == id && offer.issuer == station)
+            .position(|offer| offer.id == id && offer.faction == owner)
             .ok_or(ContractError::NotOffered)?;
         let contract = campaign.here.offers.remove(index);
         campaign.player.contracts.push(contract);
@@ -633,15 +639,34 @@ mod tests {
         }
         assert!(campaign.contracts_day > 0);
         let rules = campaign.here.economy.rules.contracts;
-        for station in 0..campaign.here.system.stations.len() {
-            let station = StationId(u16::try_from(station).unwrap());
+        for station in &campaign.here.economy.stations {
             let count = campaign
                 .here
                 .offers
                 .iter()
-                .filter(|o| o.issuer == station)
+                .filter(|o| o.faction == station.owner)
                 .count();
-            assert!(count <= rules.offers_per_station as usize);
+            assert!(count <= rules.offers_per_board as usize);
+        }
+        // Every station of a faction shows its faction's whole board.
+        for index in 0..campaign.here.system.stations.len() {
+            let station = StationId(u16::try_from(index).unwrap());
+            if !campaign.here.economy.is_open(station) {
+                continue;
+            }
+            let owner = campaign.here.economy.station(station).owner.clone();
+            let board: Vec<_> = campaign
+                .here
+                .offers
+                .iter()
+                .filter(|o| o.faction == owner)
+                .cloned()
+                .collect();
+            let mut probe = campaign.clone();
+            probe.fleet.position = probe.here.system.station_position(station, probe.day);
+            if let Ok(dock) = probe.dock(station) {
+                assert_eq!(dock.offers(), board);
+            }
         }
         let restored = Campaign::restore(&db, campaign.snapshot()).unwrap();
         assert_eq!(restored.here.offers, campaign.here.offers);

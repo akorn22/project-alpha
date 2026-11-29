@@ -50,6 +50,7 @@ mod input;
 mod legend;
 mod stats;
 mod values;
+pub(crate) use values::module_summary;
 mod widgets;
 
 use confirmation::sync_confirmation;

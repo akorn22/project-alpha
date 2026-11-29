@@ -1,4 +1,4 @@
-//! Saving and restoring a campaign (save format 3, DECISIONS 0035, 0037 and 0038).
+//! Saving and restoring a campaign (save format 5, DECISIONS 0035, 0037, 0038 and 0040).
 //!
 //! Every star system and interstellar space are pure functions of their seeds
 //! and the content, so a snapshot holds only what has changed since a fresh
@@ -9,7 +9,7 @@
 use crate::campaign::{Campaign, Fleet, TimeSpeed};
 use crate::contracts::Contract;
 use crate::dock::Player;
-use crate::economy::{Economy, EconomyError};
+use crate::economy::{Economy, EconomyError, Item};
 use crate::encounter::Rebuild;
 use crate::fleets::{NpcFleet, Plan};
 use crate::galaxy::{interstellar, name_apart};
@@ -29,6 +29,8 @@ pub struct StationSnapshot {
     pub efficiency: f64,
     /// Units on hand of every good the station deals in.
     pub stock: BTreeMap<GoodId, f64>,
+    /// A shipyard's shelf.
+    pub items: BTreeMap<Item, u32>,
 }
 
 /// The changing state of one place of the galaxy.
@@ -105,6 +107,7 @@ fn snapshot_of(state: &SystemState) -> SystemSnapshot {
                     .iter()
                     .map(|(good, stock)| (good.clone(), stock.amount))
                     .collect(),
+                items: station.items.clone(),
             })
             .collect(),
         fleets: state.fleets.clone(),
@@ -136,6 +139,16 @@ fn restore_state(
         state.population = station.population;
         state.abandoned = station.abandoned;
         state.efficiency = station.efficiency;
+        if let Some(item) = station
+            .items
+            .keys()
+            .find(|item| !economy.items.contains_key(item))
+        {
+            return mismatch(format!(
+                "{name}: station #{index} holds an unknown {item:?}"
+            ));
+        }
+        state.items.clone_from(&station.items);
         for (good, amount) in &station.stock {
             if let Some(stock) = state.stock.get_mut(good) {
                 stock.amount = *amount;
@@ -345,10 +358,13 @@ mod tests {
                 .unwrap()
                 .good;
             dock.buy(&good, 5).unwrap();
-            dock.buy_item(&crate::economy::Item::Module(
-                "base.module.cargo_hold_small".parse().unwrap(),
-            ))
-            .unwrap();
+            let item = dock
+                .items()
+                .into_iter()
+                .find(|row| row.price.is_ok())
+                .unwrap()
+                .item;
+            dock.buy_item(&item).unwrap();
             dock.undock();
         }
         campaign.log(
@@ -373,6 +389,8 @@ mod tests {
                 enemy_alive: vec![false; ships],
             },
         );
+        // Keep the wreck waiting, so the save holds a rebuild.
+        campaign.here.rebuilds[0].ready = campaign.day + 1000.0;
         for _ in 0..500 {
             campaign.step(DVec2::ZERO);
         }

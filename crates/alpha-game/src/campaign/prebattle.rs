@@ -322,9 +322,10 @@ fn on_ship_click(
     click: On<PointerClick>,
     rows: Query<&ShipRow>,
     mut screen: ResMut<Screen>,
-    mut campaign: ResMut<ActiveCampaign>,
+    // Observers see clicks on every screen, outside a campaign too.
+    campaign: Option<ResMut<ActiveCampaign>>,
 ) {
-    let Ok(row) = rows.get(click.event_target()) else {
+    let (Ok(row), Some(mut campaign)) = (rows.get(click.event_target()), campaign) else {
         return;
     };
     screen.selected = row.0;

@@ -1330,14 +1330,55 @@ pub struct EconomyDef {
     /// How stations post contracts (deliveries and bounties). Placeholders.
     #[serde(default)]
     pub contracts: ContractsDef,
+    /// How shipyards keep their shelves of modules and hulls.
+    #[serde(default)]
+    pub yards: YardsDef,
+}
+
+/// A shipyard's shelf: the modules and hulls it has on hand to sell. It builds
+/// them from its own goods, buys some from the player, and takes in a few
+/// stray parts from elsewhere; what sits there long enough is taken apart.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct YardsDef {
+    /// Items a yard keeps on its shelf per unit of size times population.
+    pub stock_per_size: f32,
+    /// Daily chance, per item the shelf is short of, that one more arrives.
+    pub arrival_chance: f32,
+    /// Share of the arrivals that are stray parts from elsewhere (any item,
+    /// using no goods) instead of the yard's own build.
+    pub stray_share: f32,
+    /// Daily chance that each item on the shelf is taken apart.
+    pub dismantle_chance: f32,
+    /// Share of its recipe's goods a dismantled item gives back.
+    pub dismantle_return: f32,
+    /// Share of an item's price a yard pays the player for it.
+    pub resale: f32,
+    /// Most of one item a yard keeps; it buys no more of it beyond that.
+    pub max_each: u32,
+}
+
+impl Default for YardsDef {
+    fn default() -> Self {
+        Self {
+            stock_per_size: 3.0,
+            arrival_chance: 0.2,
+            stray_share: 0.1,
+            dismantle_chance: 1.0 / 60.0,
+            dismantle_return: 0.5,
+            resale: 0.5,
+            max_each: 3,
+        }
+    }
 }
 
 /// Contracts stations post for the player (DECISIONS 0036 stage 2, C9).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct ContractsDef {
-    /// Most offers one station shows at a time.
-    pub offers_per_station: u32,
+    /// Most offers one faction's board in a system shows at a time; every
+    /// station of the faction there shows the same board.
+    pub offers_per_board: u32,
     /// Most contracts the player can hold at once.
     pub max_active: u32,
     /// A station asks for a good it consumes once its stock ratio falls below
@@ -1371,7 +1412,7 @@ pub struct ContractsDef {
 impl Default for ContractsDef {
     fn default() -> Self {
         Self {
-            offers_per_station: 3,
+            offers_per_board: 6,
             max_active: 5,
             short_ratio: 0.5,
             delivery_qty: [10, 80],

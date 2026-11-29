@@ -27,6 +27,7 @@ mod autogroup;
 mod refit;
 mod scene;
 mod ui;
+pub(crate) use ui::module_summary;
 
 use alpha_content::ContentDb;
 use bevy::ecs::system::SystemParam;

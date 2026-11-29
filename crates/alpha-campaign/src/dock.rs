@@ -7,6 +7,7 @@ use crate::campaign::Campaign;
 use crate::economy::Refusal;
 use crate::economy::{Item, ItemQuote, ItemRefusal};
 use crate::system::StationId;
+use alpha_content::prelude::ContentDb;
 use alpha_content::prelude::{FactionId, GoodId, ModuleId, ShipSpawn};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -88,13 +89,23 @@ pub enum ItemError {
     Refused(#[from] ItemRefusal),
     #[error("you cannot afford {0} credits")]
     CannotAfford(i64),
+    #[error("you have none of these to sell")]
+    NotOwned,
+    #[error("you cannot sell your last ship")]
+    LastShip,
+    #[error("repair the ship before selling it")]
+    Damaged,
+    #[error("the other ships cannot carry the cargo")]
+    HoldTooSmall,
 }
 
-/// One thing the shipyard builds, with what it would cost the player now.
+/// One kind of item on the shipyard's shelf, with what it costs the player.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ItemRow {
     pub item: Item,
-    pub quote: Result<ItemQuote, ItemRefusal>,
+    /// How many the yard holds.
+    pub count: u32,
+    pub price: Result<f64, ItemRefusal>,
 }
 
 /// One line of a station's market, as the player sees it.
@@ -155,25 +166,24 @@ impl<'a> Dock<'a> {
             .collect()
     }
 
-    /// What the shipyard builds, cheapest first among those it can build. Empty
-    /// at a station without a shipyard.
+    /// What is on the shipyard's shelf, cheapest first among what the player
+    /// may buy. Empty at a station without a shipyard.
     #[must_use]
     pub fn items(&self) -> Vec<ItemRow> {
         let economy = &self.campaign.here.economy;
-        if !economy.station(self.station).shipyard {
-            return Vec::new();
-        }
         let mut rows: Vec<ItemRow> = economy
+            .station(self.station)
             .items
-            .keys()
-            .map(|item| ItemRow {
+            .iter()
+            .map(|(item, count)| ItemRow {
                 item: item.clone(),
-                quote: economy.item_quote(self.station, item),
+                count: *count,
+                price: economy.shelf_price(self.station, item),
             })
             .collect();
-        // Buildable first, by price; the rest keep their catalogue order.
-        rows.sort_by(|a, b| match (&a.quote, &b.quote) {
-            (Ok(x), Ok(y)) => x.price.total_cmp(&y.price),
+        // Buyable first, by price; the rest keep their catalogue order.
+        rows.sort_by(|a, b| match (&a.price, &b.price) {
+            (Ok(x), Ok(y)) => x.total_cmp(y),
             (Ok(_), Err(_)) => std::cmp::Ordering::Less,
             (Err(_), Ok(_)) => std::cmp::Ordering::Greater,
             (Err(_), Err(_)) => std::cmp::Ordering::Equal,
@@ -181,20 +191,19 @@ impl<'a> Dock<'a> {
         rows
     }
 
-    /// Buy an item from the shipyard, returning what it cost. A module goes
-    /// into the hold's spare modules; a hull joins the fleet, bare.
+    /// Buy an item off the shipyard's shelf, returning what it cost. A module
+    /// goes into the hold's spare modules; a hull joins the fleet, bare.
     ///
     /// # Errors
-    /// When the yard cannot or will not build it, or the player is short of
+    /// When the yard has none or will not sell it, or the player is short of
     /// credits. Nothing changes then.
     pub fn buy_item(&mut self, item: &Item) -> Result<i64, ItemError> {
         let campaign = &mut *self.campaign;
-        let quote = campaign.here.economy.item_quote(self.station, item)?;
-        let cost = to_credits(quote.price);
+        let cost = to_credits(campaign.here.economy.shelf_price(self.station, item)?);
         if cost > campaign.player.credits {
             return Err(ItemError::CannotAfford(cost));
         }
-        campaign.here.economy.take_goods(self.station, &quote.goods);
+        campaign.here.economy.take_item(self.station, item);
         campaign.player.credits -= cost;
         campaign.player.spent += cost;
         match item {
@@ -219,6 +228,85 @@ impl<'a> Dock<'a> {
             }
         }
         Ok(cost)
+    }
+
+    /// What the yard would pay for one `item`.
+    ///
+    /// # Errors
+    /// When the yard does not want it.
+    pub fn resale_offer(&self, item: &Item) -> Result<i64, ItemRefusal> {
+        self.campaign
+            .here
+            .economy
+            .resale_offer(self.station, item)
+            .map(to_credits)
+    }
+
+    /// Sell one spare module from the hold to the yard, returning what it paid.
+    ///
+    /// # Errors
+    /// When the player has no spare one or the yard does not want it. Nothing
+    /// changes then.
+    pub fn sell_module(&mut self, module: &ModuleId) -> Result<i64, ItemError> {
+        let item = Item::Module(module.clone());
+        let spares = self
+            .campaign
+            .player
+            .modules
+            .get(module)
+            .copied()
+            .unwrap_or(0);
+        if spares == 0 {
+            return Err(ItemError::NotOwned);
+        }
+        let pay = self.resale_offer(&item)?;
+        let campaign = &mut *self.campaign;
+        if spares == 1 {
+            campaign.player.modules.remove(module);
+        } else {
+            campaign.player.modules.insert(module.clone(), spares - 1);
+        }
+        campaign.here.economy.put_item(self.station, &item);
+        campaign.player.credits += pay;
+        campaign.player.earned += pay;
+        Ok(pay)
+    }
+
+    /// Sell the player's ship at `index` to the yard, returning what it paid.
+    /// Only the hull is sold: its fitted modules go into the hold's spares.
+    ///
+    /// # Errors
+    /// For the last ship, a damaged one, one whose hold the rest of the fleet
+    /// cannot take over, or a hull the yard does not want. Nothing changes
+    /// then.
+    pub fn sell_ship(&mut self, db: &ContentDb, index: usize) -> Result<i64, ItemError> {
+        let campaign = &*self.campaign;
+        let Some(ship) = campaign.ships.get(index) else {
+            return Err(ItemError::NotOwned);
+        };
+        if campaign.ships.len() == 1 {
+            return Err(ItemError::LastShip);
+        }
+        if ship.condition.is_some() {
+            return Err(ItemError::Damaged);
+        }
+        let item = Item::Hull(ship.ship.clone());
+        let pay = self.resale_offer(&item)?;
+        let mut after = self.campaign.clone();
+        let ship = after.ships.remove(index);
+        if after.refresh_capacity(db).is_err()
+            || after.cargo_volume() > after.player.capacity + 1e-9
+        {
+            return Err(ItemError::HoldTooSmall);
+        }
+        for fitting in ship.loadout {
+            *after.player.modules.entry(fitting.module).or_insert(0) += 1;
+        }
+        after.here.economy.put_item(self.station, &item);
+        after.player.credits += pay;
+        after.player.earned += pay;
+        *self.campaign = after;
+        Ok(pay)
     }
 
     /// What repairing the player's ship at `index` would cost here; `Ok(None)`
@@ -567,50 +655,132 @@ mod tests {
     }
 
     #[test]
-    fn buying_a_module_uses_up_the_yards_goods_and_raises_the_next_price() {
+    fn buying_takes_an_item_off_the_shelf_and_uses_no_goods() {
         let db = db();
         let mut campaign = campaign(&db, 4);
+        campaign.player.credits = 10_000_000;
         let mut dock = campaign.dock(StationId(0)).unwrap();
-        let hold: Item = Item::Module("base.module.cargo_hold_small".parse().unwrap());
-        let quote = dock
-            .campaign()
-            .here
-            .economy
-            .item_quote(StationId(0), &hold)
-            .unwrap();
-        let stock_of = |dock: &Dock<'_>, good: &GoodId| {
-            dock.rows()
-                .into_iter()
-                .find(|row| &row.good == good)
-                .unwrap()
-                .stock
+        let row = dock
+            .items()
+            .into_iter()
+            .find(|row| matches!(row.item, Item::Module(_)) && row.price.is_ok())
+            .expect("the yard has a module for sale");
+        let Item::Module(module) = row.item.clone() else {
+            unreachable!()
         };
-        let before: Vec<f64> = quote
-            .goods
-            .iter()
-            .map(|(g, _)| stock_of(&dock, g))
-            .collect();
-        let credits = dock.campaign().player.credits;
+        let total = |dock: &Dock<'_>| dock.rows().iter().map(|row| row.stock).sum::<f64>();
+        let (stock, credits) = (total(&dock), dock.campaign().player.credits);
+        let spares = dock
+            .campaign()
+            .player
+            .modules
+            .get(&module)
+            .copied()
+            .unwrap_or(0);
 
-        let cost = dock.buy_item(&hold).unwrap();
+        let cost = dock.buy_item(&row.item).unwrap();
         #[allow(clippy::cast_possible_truncation)]
-        let expected = quote.price.round() as i64;
+        let expected = row.price.unwrap().round() as i64;
         assert_eq!(cost, expected);
         assert_eq!(dock.campaign().player.credits, credits - cost);
-        assert_eq!(
-            dock.campaign().player.modules["base.module.cargo_hold_small"],
-            3
-        );
-        for ((good, units), was) in quote.goods.iter().zip(before) {
-            assert!((stock_of(&dock, good) - (was - f64::from(*units))).abs() < 1e-6);
+        assert_eq!(dock.campaign().player.modules[&module], spares + 1);
+        assert!((total(&dock) - stock).abs() < 1e-9, "no goods are used up");
+        let held = dock.campaign().here.economy.held(StationId(0), &row.item);
+        assert_eq!(held, row.count - 1);
+
+        // Empty the shelf of it: then it cannot be bought.
+        for _ in 0..held {
+            dock.buy_item(&row.item).unwrap();
         }
-        let again = dock
+        assert_eq!(
+            dock.buy_item(&row.item),
+            Err(ItemError::Refused(ItemRefusal::OutOfStock))
+        );
+    }
+
+    #[test]
+    fn selling_a_module_puts_it_on_the_shelf_for_a_share_of_its_price() {
+        let db = db();
+        let mut campaign = campaign(&db, 4);
+        let module: ModuleId = "base.module.cargo_hold_small".parse().unwrap();
+        let item = Item::Module(module.clone());
+        let mut dock = campaign.dock(StationId(0)).unwrap();
+        while dock.campaign().here.economy.held(StationId(0), &item) > 0 {
+            dock.campaign.here.economy.take_item(StationId(0), &item);
+        }
+        let offer = dock.resale_offer(&item).unwrap();
+        let credits = dock.campaign().player.credits;
+        assert_eq!(dock.sell_module(&module), Ok(offer));
+        assert_eq!(dock.campaign().player.credits, credits + offer);
+        assert_eq!(dock.campaign().player.modules[&module], 1);
+        assert_eq!(dock.campaign().here.economy.held(StationId(0), &item), 1);
+        #[allow(clippy::cast_possible_truncation)]
+        let price = dock
             .campaign()
             .here
             .economy
-            .item_quote(StationId(0), &hold)
-            .unwrap();
-        assert!(again.price > quote.price, "ingredients are scarcer now");
+            .shelf_price(StationId(0), &item)
+            .unwrap()
+            .round() as i64;
+        assert!(offer < price, "{offer} should be below {price}");
+
+        dock.sell_module(&module).unwrap();
+        assert_eq!(dock.sell_module(&module), Err(ItemError::NotOwned));
+    }
+
+    #[test]
+    fn selling_a_ship_sells_the_hull_and_keeps_its_modules() {
+        let db = db();
+        let mut campaign = campaign(&db, 4);
+        campaign.player.credits = 10_000_000;
+        let mut dock = campaign.dock(StationId(0)).unwrap();
+        assert_eq!(dock.sell_ship(&db, 0), Err(ItemError::LastShip));
+        let hull = Item::Hull("base.ship.hornet".parse().unwrap());
+        dock.campaign.here.economy.put_item(StationId(0), &hull);
+        dock.buy_item(&hull).unwrap();
+
+        // The first ship, with its fitted modules.
+        let first = dock.campaign().ships[0].clone();
+        let item = Item::Hull(first.ship.clone());
+        while dock.campaign().here.economy.held(StationId(0), &item) > 0 {
+            dock.campaign.here.economy.take_item(StationId(0), &item);
+        }
+        let spares: u32 = dock.campaign().player.modules.values().sum();
+        let credits = dock.campaign().player.credits;
+        let pay = dock.sell_ship(&db, 0).unwrap();
+        let after = dock.campaign();
+        assert_eq!(after.player.credits, credits + pay);
+        assert_eq!(after.ships.len(), 1);
+        assert_eq!(
+            after.player.modules.values().sum::<u32>(),
+            spares + u32::try_from(first.loadout.len()).unwrap()
+        );
+        assert!(
+            (after.player.capacity - 4.0).abs() < 1e-3,
+            "only the hornet is left"
+        );
+        assert_eq!(after.here.economy.held(StationId(0), &item), 1);
+    }
+
+    #[test]
+    fn a_damaged_ship_or_one_carrying_the_cargo_cannot_be_sold() {
+        let db = db();
+        let mut campaign = campaign(&db, 4);
+        campaign.player.credits = 10_000_000;
+        let hull = Item::Hull("base.ship.hornet".parse().unwrap());
+        let mut dock = campaign.dock(StationId(0)).unwrap();
+        dock.campaign.here.economy.put_item(StationId(0), &hull);
+        dock.buy_item(&hull).unwrap();
+        let good = cheap_good(&dock);
+        dock.buy(&good, 10).unwrap();
+        let before = dock.campaign().clone();
+        assert_eq!(dock.sell_ship(&db, 0), Err(ItemError::HoldTooSmall));
+        assert_eq!(*dock.campaign(), before);
+        dock.undock();
+
+        wrecked(&mut campaign);
+        let mut dock = campaign.dock(StationId(0)).unwrap();
+        assert_eq!(dock.sell_ship(&db, 0), Err(ItemError::Damaged));
     }
 
     #[test]
@@ -620,6 +790,7 @@ mod tests {
         campaign.player.credits = 10_000_000;
         let mut dock = campaign.dock(StationId(0)).unwrap();
         let hull = Item::Hull("base.ship.hornet".parse().unwrap());
+        dock.campaign.here.economy.put_item(StationId(0), &hull);
         let ships = dock.campaign().ships.len();
         let capacity = dock.campaign().player.capacity;
         dock.buy_item(&hull).unwrap();
@@ -639,6 +810,7 @@ mod tests {
         campaign.player.credits = 5;
         let mut dock = campaign.dock(StationId(0)).unwrap();
         let hold = Item::Module("base.module.cargo_hold_small".parse().unwrap());
+        dock.campaign.here.economy.put_item(StationId(0), &hold);
         let snapshot = dock.campaign().clone();
         assert!(matches!(
             dock.buy_item(&hold),
