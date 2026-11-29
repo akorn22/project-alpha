@@ -1,192 +1,246 @@
 # Code Audit
 
-Date: 2026-11-24. Basis: commit `fa25b6d` plus the uncommitted working tree at
-that time (energy, shields, refit layers and combat balance).
+Date: 2026-11-29. Basis: commit `85ebc5a`.
 
 At audit time all tests passed and `cargo clippy --workspace --all-targets`
-reported no warnings. Every finding of the previous audit (2026-11-23) had been
-fixed.
+reported no warnings. Every must-fix finding of the previous audit (2026-11-24)
+had been fixed, and its lean findings that were checked again (`comparison_rows`,
+the `Health` copy) had been done.
 
 ## What this repo does
 
-Project Alpha is a 2D top-down space combat game in Rust and Bevy. `alpha-sim`
-holds the pure physics, combat, energy and shield rules; `alpha-content` loads
-and checks the mods (RON data files on disk); `alpha-game` is the Bevy app that
-runs a fixed 60 Hz loop.
+Project Alpha is a 2D top-down space fleet game in Rust and Bevy. Real-time
+fights (`alpha-sim`, `alpha-game`) sit inside a generated galaxy of star
+systems with stations, trade, contracts and NPC fleets (`alpha-campaign`).
+Mods are RON data files (`alpha-content`); campaigns are saved as RON text
+files that hold only what changed since a fresh start (`alpha-save`).
 
-**Load assumed:** one player on one machine, about a dozen ships and a few
-hundred projectiles at once, mods written locally. "Safe" means bad mod data
-must not crash the game or silently give wrong results. The game still plays
-when content has validation errors, so anything that slips past (or fails)
-validation reaches the sim.
+**Load assumed:** one player on one Linux machine, a galaxy of about 20
+systems, a handful of saves of about 3.5 MB each.
+
+This audit went deepest on what was added since the last one: saves,
+snapshot and restore, trading and deals, contracts, the battle aftermath, the
+save menus and the map.
 
 ## Must fix
 
-### 1. A ship with only short-range weapons crashes the game at spawn
+### 1. Buying one unit and selling it back makes money
 
-`crates/alpha-game/src/ship.rs:709`
+`crates/alpha-campaign/src/economy.rs:529-558`
 
-- **What this is:** `ai_params_for_build` works out how close the AI likes to
-  fight (`standoff`) from its weapons' average range.
-- **Problem:** It calls `(engage_range * 0.45).clamp(80.0, engage_range * 0.8)`.
-  `f32::clamp` panics when the lower bound is above the upper one, which
-  happens whenever `engage_range < 100`. A hitscan weapon without
-  `damage_distance` (range 0, which validation allows) or a ballistic gun with
-  speed 200 and lifetime 0.4 (range 80) as the only weapon crashes on combat
-  start.
-- **Fix:** Order the bounds so the lower one never exceeds the upper one, and
-  add a test that builds a ship whose only weapon has range 50.
-- **If we skip it:** A modder's short-range weapon kills the game with a panic.
+- **What this is:** `run_price` prices goods by the station's stock level:
+  fewer units on hand means a higher price. The spread (the gap between the buy
+  and the sell price) should make every round trip lose money.
+- **Problem:** A unit you buy is priced at the stock level before it leaves.
+  Selling it back is priced at the lower level after it left, which is more
+  expensive. When a station's target stock is small, that difference is bigger
+  than the spread: `2^(1/target) > (1+h)/(1-h)`, with `h` half the spread. With
+  the shipped content (spread 0.10, friendly spread 0.7) this happens at a
+  size-0.5 agri dome buying fuel once its population is below about 70% (below
+  100% if the owner is friendly), and at any starving outpost. Each round trip
+  in two separate deals earns about 2 to 3 credits. No time passes while
+  docked, so it repeats without limit, and every trade also raises standing.
+  This was checked with a model of `run_price` against the shipped numbers, not
+  yet with a test in the crate.
+- **Fix:** In `run_price`, price a bought unit at the stock level it leaves
+  behind: `let amount = if buying { amount - 1.0 } else { amount };`. Buying
+  and selling back then hit the same stock levels, so selling always pays less.
+  Add one test: for several station sizes and populations, buying k units and
+  selling them back never earns money.
+- **If we skip it:** Players can farm unlimited credits and standing by clicking.
 
-### 2. Beams pay about 1/6 of their energy cost and never brown out
+### 2. Losing a cargo ship keeps its hold, and loot fills the lost space
 
-`crates/alpha-game/src/combat.rs:336-393`, `crates/alpha-game/src/flight.rs:485-492`
+`crates/alpha-campaign/src/encounter/mod.rs:302-379`,
+`crates/alpha-game/src/campaign/battle.rs:183`
 
-- **What this is:** `tick_power` bills each beam `energy_per_second` for every
-  tick its `beam_active` flag is set; `fire_weapons` sets the flag.
-- **Problem:** `fire_weapons` clears `beam_active` every tick and sets it only
-  on the tick that sends a damage pulse: 1 tick in 6 with the shipped
-  `beam_pulse_interval: 0.1`. The Beam Lance costs about 2 energy/s instead of
-  12. And because `tick_power` runs before firing, the tick that fires a pulse
-  always sees the flag off, so the beam grant is always 1.0 and `power` never
-  reduces beam damage during a brownout.
-- **Fix:** Set `beam_active = true` as soon as the beam is held on target
-  (after the `can_fire` check, before the `beam_timer > 0` early `continue`).
-  Add a test: a beam held with an empty battery and no reactor deals reduced
-  pulse damage.
-- **If we skip it:** Beams are far cheaper than designed.
+- **What this is:** After a fight, `resolve_battle` removes dead ships, then
+  `take_loot` loads the enemy's cargo into the player's hold.
+- **Problem:** Hold capacity is only recalculated later, in `battle.rs`. Say
+  you have a freighter with 200 cargo space and a fighter with 10. The freighter
+  dies, and loot is still loaded up to 210. Then capacity drops to 10 while you
+  carry 210. Selling a ship (`dock.rs:305`) and the refit screen
+  (`refit.rs:225`) both refuse to let the hold shrink below its cargo, but this
+  path skips that rule.
+- **Fix:** Pass `db` to `resolve_battle` and call `refresh_capacity` right
+  after removing the dead ships, before `take_loot`. Then delete the call in
+  `battle.rs`. Decide what happens to cargo beyond the new capacity; dropping
+  the overflow is the simplest.
+- **If we skip it:** Losing a cargo ship costs nothing, and players can carry
+  many times their hold.
 
-### 3. Hostile auto-fire looks for targets on its own team
+### 3. Entering a system from the galaxy map does not rebuild the screen
 
-`crates/alpha-game/src/combat.rs:222-231`, `279-288`
+`crates/alpha-campaign/src/campaign.rs:512-514`,
+`crates/alpha-game/src/campaign/mod.rs:466-482`
 
-- **What this is:** `fire_control` picks a target for each auto-fire weapon
-  group. Every AI ship has auto-fire on.
-- **Problem:** `nearest_hostile` and the selected-target lookup filter on
-  `candidate_team == Team::Hostile`, whatever the shooter's team. A corsair picks
-  its nearest fellow corsair, `line_is_clear` rejects it (a friendly is on the
-  line), and the group falls back to the pilot's aim. Hostile `Nearest` and
-  `Target` groups never choose their own target.
-- **Fix:** Compare against the shooter's team (`*candidate_team != *team`) in
-  both places, as the rocket lookup already does. Add a test that a hostile's
-  `Nearest` group aims at a `Team::Player` ship.
-- **If we skip it:** Group priorities only work for the player's side.
+- **What this is:** The map, HUD, sidebar, log panel and backdrop are built
+  only on `OnEnter(AppState::Campaign)` (`map.rs:182`, `hud.rs:83`,
+  `sidebar.rs:100`, `logview.rs:73`, `backdrop.rs:122`). After the place
+  changes, the state has to be entered again for them to rebuild.
+- **Problem:** Jumping out (the J key, `mod.rs:355-360`, and the HUD button,
+  `hud.rs:255-259`) calls `next.set(AppState::Campaign)`. Entering a system
+  happens inside the simulation: `Campaign::step` -> `touch_target` ->
+  `enter(id)`. The game's `step` system never checks whether the place changed,
+  so nothing enters the state again. The map is still built for interstellar
+  space, so `map_current` (`map.rs:80`) is false and every map system
+  (`sync_fleets`, `camera`, `place_markers`, `place_labels`, `draw_orbits`,
+  `draw_icons`, `dim_sky`) stops running. The old galaxy markers stay on screen,
+  frozen, and the camera stops following the fleet. Panels that read
+  `campaign.here` every frame already show the new system, so the screen is half
+  old place and half new. Saving and loading, or going to refit and back, hides
+  the bug.
+- **Fix:** In the game's `step` system, note `campaign.0.location()` before
+  the step loop and call `next.set(AppState::Campaign)` when it changed. Any
+  future change of place made by the simulation then gets the same rebuild.
+- **If we skip it:** Every arrival in a system shows a broken screen.
+
+### 4. The Save and Load menus re-read every save file every frame
+
+`crates/alpha-game/src/ui/menu/pause.rs:354`, `crates/alpha-game/src/ui/menu/load.rs:83`,
+`crates/alpha-game/src/ui/menu/main_menu.rs:76`
+
+- **What this is:** `alpha_save::slots()` lists the saves. It reads each file
+  in full and parses it as RON twice, once for the header and once for the slot
+  info.
+- **Problem:** Both menu `update` systems call it on every frame. Against a
+  real saves folder (6 saves of about 3.5 MB) one call takes **100 ms** in a
+  release build. The Save and Load pages therefore run at about 10 fps, and
+  they get slower with each save. Opening the main menu calls it twice in its
+  row loop, which adds a 0.2 s hitch.
+- **Fix:** List the slots once when a page opens and keep the list in the
+  menu's state. Refresh it after a save or delete. Also parse each file once,
+  by adding `version` to `Listing`.
+- **If we skip it:** The menus stutter now and get worse every time the player
+  saves.
+
+### 5. Delivery deadlines can be too short, or impossible from the start
+
+`crates/alpha-campaign/src/contracts.rs:140-160`, `contracts.rs:401-423`
+
+- **What this is:** A station short of a good posts a delivery with a fixed
+  end date: `posted day + delivery_days + delivery_slack × 2 × trip` (shipped:
+  `5 + 3 × trip`). `trip` is the flight time from the asking station to the
+  nearest other station holding enough of the good at posting
+  (`nearest_source`). It allows a round trip from the asking station.
+- **Problem:** Three things eat into that time.
+  - The clock starts when the job is posted, not when it is taken. The offer
+    stays on the board until that date passes (`refresh_contracts`,
+    `contracts.rs:79`), so a job found three days late has three days less.
+  - Boards are shared by faction: `take_contract` only checks that the docked
+    station has the issuer's owner. The time allowed still assumes the start is
+    the asking station, but the real route is taking station -> source ->
+    asking station. With the source half a day from the asking station the
+    window is 6.5 days; a player 8 days from the source cannot make it even on
+    the day the job is posted.
+  - The source is picked once. If its stock is gone by the time the player
+    gets there, the next source is further away and the deadline does not
+    move.
+- **Fix:** Store the time allowed on the offer, not an end date. When the job
+  is taken, set `deadline = now + delivery_days + delivery_slack × (trip from
+  the taking station to the source + trip from the source to the asking
+  station)`, and give board offers their own expiry date. The changing source
+  can stay as a known limit with a `shortcut:` comment.
+- **If we skip it:** Players take jobs they cannot finish and lose standing
+  for it.
+
+Boards are not refreshed on docking. `refresh_contracts` runs once per game
+day in `Campaign::step` (`campaign.rs:414-419`), and no time passes while
+docked; it also runs on a jump in or out (`jump.rs:169`) and at the start of a
+campaign. Only the system the fleet is in is refreshed. This matches the
+design; it is noted here because it explains why docking again shows the same
+jobs.
 
 ## Should fix
 
-### 4. DPS is computed three ways, all ignoring bursts
+### 6. Nothing catches a generator change that breaks old saves
 
-`crates/alpha-game/src/hangar/refit.rs:403`, `crates/alpha-game/src/hangar/ui.rs:2884`,
-`crates/alpha-game/src/ship.rs:692-694`
+`crates/alpha-campaign/src/snapshot.rs:265-333`
 
-- **What this is:** The refit stats, the module picker and the AI weapon
-  weighting each compute damage per second.
-- **Problem:** All use `damage / cooldown` and ignore `firing.burst`,
-  `interval` and `firing.cooldown`. The coilgun shows 40 DPS but does about 64
-  (3 × 12 / (0.4 + 2 × 0.08)). The ship stats also ignore `beam_dps`: the Beam
-  Lance shows 10 DPS there and 45 in the picker.
-- **Fix:** One `WeaponSpec::sustained_dps()` in `alpha-sim`: `beam_dps` if set,
-  else `burst × damage / ((burst − 1) × interval + cooldown)`. Call it through
-  `weapon_spec(def)` from all three places; add one test.
-- **If we skip it:** Players compare weapons on wrong numbers.
+- **What this is:** A save stores only what changed. Loading regenerates
+  every system from its seed using the current code.
+- **Problem:** The save fingerprint covers content but not code. If
+  `generate.rs` changes and nobody bumps `alpha_save::VERSION`, an old save can
+  still pass the checks for station count and goods. Its station stock, owners
+  and fleet positions are then laid over a different layout without any error.
+- **Fix:** One golden test (a test that compares output to a stored value):
+  hash `generate(fixture_db, 1)`, compare it to a constant, and fail with
+  "generation changed: bump the save VERSION and this hash". The frozen fixture
+  mods make that hash stable.
+- **If we skip it:** A tuning tweak quietly corrupts loaded campaigns.
 
-### 5. The refit auto-fire toggle disagrees with what launches
+### 7. Release builds link Bevy as a shared library
 
-`crates/alpha-game/src/hangar/refit.rs:214-235` vs `crates/alpha-game/src/ship.rs:612-621`
+`crates/alpha-game/Cargo.toml:26-28`
 
-- **What this is:** `FleetRefit::group_autofire` tells the UI whether a group
-  auto-fires; the toggle flips it.
-- **Problem:** The spawn code auto-fires a player group that is mostly point
-  defence; the refit copy lacks that rule and assumes unset fittings are in
-  group 1, while the registry puts point defence in group 2. On the player's
-  point-defence group the first click sets "on" (already on), so turning it off
-  takes two clicks. The point-defence-majority rule is written a third time in
-  `effective_priority` (`ui.rs:2931`).
-- **Fix:** One shared function that derives each group's default auto-fire and
-  priority from a `ShipBuild`, called from `build_systems`, `group_autofire` and
-  `effective_priority`.
-- **If we skip it:** The screen shows the wrong state, and the next rule change
-  misses a copy.
+- **What this is:** `dynamic_linking` speeds up dev builds. The comment says
+  "in dev".
+- **Problem:** It sits in normal dependencies, so it applies to every profile.
+  If `target/release/alpha` is copied anywhere else, it fails to start because
+  `libbevy_dylib` is missing. It also stops thin LTO (link-time optimisation
+  across crates) from reaching into Bevy.
+- **Fix:** Make it a feature (`fast-compile = ["bevy/dynamic_linking"]`),
+  enable it in a cargo alias or `.envrc` for dev, and delete the
+  target-specific block.
+- **If we skip it:** The first build handed to anyone else won't start.
 
-### 6. An empty shield collapses again on every hit after an overload
+### 8. The same recipe-pricing loop is written twice
 
-`crates/alpha-sim/src/shield.rs:103-130`
+`crates/alpha-campaign/src/economy/yard.rs:209-243`,
+`crates/alpha-campaign/src/encounter/mod.rs:254-294`
 
-- **What this is:** A collapsing shield enters overload (8 s) and disrupts two
-  random systems for 3 s.
-- **Problem:** After overload the shield is `Up` at 0. The next hit, however
-  small, collapses it again: another overload and two more disrupted systems.
-  Under steady fire a shielded ship is disrupted every ~8 s; an unshielded ship
-  never is.
-- **Fix:** In `absorb`, an `Up` shield with `current <= 0` passes the hit
-  through without collapsing. Add one test.
-- **If we skip it:** Fitting a shield can make a ship worse under fire.
+- **What this is:** `item_value` (the price on the shelf) and `hull_value`
+  (salvage) each add up a recipe, including the "cheapest good of this family at
+  this grade or better" rule.
+- **Problem:** The two differ only in the price they use for each good: the
+  local price or the base value. A new ingredient kind or a change to the
+  family rule has to be made in both.
+- **Fix:** One `Economy::recipe_value(item, price_of: impl Fn(&GoodId) -> f64)`
+  that both call. About -30 lines.
+- **If we skip it:** Salvage and shelf prices drift apart the next time recipes
+  change.
 
-### 7. `comparison_rows` is a 783-line function where every row is written twice
+### 9. Three `below` random helpers, two of which behave differently
 
-`crates/alpha-game/src/hangar/ui.rs:2014-2797`
+`crates/alpha-campaign/src/generate.rs:588`, `crates/alpha-campaign/src/fleets.rs:187`,
+`crates/alpha-campaign/src/economy/yard.rs:281`
 
-- **What this is:** It builds the candidate-vs-equipped comparison table.
-- **Problem:** Each of about 60 rows repeats its getter for `candidate` and
-  `equipped`, plus decimals, unit and "higher is better". Adding a stat means
-  copying 10–20 lines.
-- **Fix:** Describe rows as a table of `(label, getter, decimals, unit,
-  higher_better)` and loop over it, applying each getter to both sides. About
-  -350 lines.
-- **If we skip it:** The largest file keeps growing by copy and paste.
-
-### 8. `Health` copies `ShipHealth` and swaps it in and out on every hit
-
-`crates/alpha-game/src/ship.rs:104-164`
-
-- **What this is:** The game's `Health` component has the same three fields as
-  `alpha_sim::damage::ShipHealth`.
-- **Problem:** `resolve_hit_with_rules` builds a `ShipHealth` with `mem::take`,
-  resolves, and copies the fields back. A field added to one struct is silently
-  dropped by the swap.
-- **Fix:** Make `Health` a `Deref`/`DerefMut` newtype around `ShipHealth` and
-  delete the copy-back. About -25 lines.
-- **If we skip it:** The first new health field gets lost on every hit.
-
-### 9. Leftover duplicates in weapon and shield state
-
-`crates/alpha-sim/src/combat.rs:211`, `crates/alpha-sim/src/shield.rs:112`,
-`crates/alpha-game/src/combat.rs:890`, `crates/alpha-game/src/collisions.rs:128`
-
-- **What this is:** `WeaponSpec::cooldown` ("legacy, kept in sync") and
-  `ShieldState::overload_time`, set at spawn.
-- **Problem:** Nothing reads `WeaponSpec::cooldown`; firing uses
-  `firing.cooldown`. `overload_time` is written at spawn, again on every bullet
-  hit, again on every collision, and once more inside `absorb` from an argument
-  that is its own field.
-- **Fix:** Delete the field, the two per-hit assignments and the `absorb`
-  parameter. About -15 lines.
-- **If we skip it:** No bug today, more places to keep in step.
+- **What this is:** Each picks a random index under `len`.
+- **Problem:** Two scale an `f32` and panic on an empty list (`len - 1`). The
+  yard version uses a modulo and treats an empty list as 1. Same job, different
+  results.
+- **Fix:** One `Rng::below(len)` in `alpha-sim/src/rng.rs`, and delete the
+  three copies. This changes generated galaxies, so bump the save version (see
+  6). About -15 lines.
+- **If we skip it:** The next caller picks whichever copy it finds, with its
+  own edge cases.
 
 ## Nice to have
 
-### 10. A symlink loop in a mod folder overflows the stack
+### 10. Continue fails when the newest file can't be loaded
 
-`crates/alpha-content/src/mods.rs:316`. `collect_ron_files` follows symlinks via
-`path.is_dir()`; `mods/foo/self -> .` recurses until the stack overflows, on
-start and on every F5. Use `entry.file_type()?.is_dir()`.
+`crates/alpha-game/src/ui/menu/main_menu.rs:120`. It takes the newest `.ron`
+by modification time, even if `slot.info` is an error (old format or damaged),
+and older loadable saves are ignored. Pick the newest slot whose `info` is
+`Ok`, and show "(no save)" when there is none.
 
-### 11. Rockets can be despawned twice in one tick
+### 11. Saves are not flushed to disk before the rename
 
-`crates/alpha-game/src/combat.rs:557-560`, `836-843`. Two point-defence hits on
-the same rocket, or a rocket that hits a ship and is shot down in the same
-tick, call `despawn()` twice; Bevy 0.20 logs a warning each time. Use
-`try_despawn()`.
-
-Two smaller items were left out.
+`crates/alpha-save/src/lib.rs:146-157`. A power cut right after saving to a new
+slot can leave an empty file. Write through a `File` and call `sync_all()`
+before `rename`.
 
 ## Summary
 
-- **Verdict:** Fix 1 first (a crash reachable from valid content), then 2 and 3
-  (combat rules that silently do the wrong thing).
-- **Lean:** about -400 lines possible, no dependencies to remove.
-- **Not checked:** The game was not launched. `hud.rs`, `menu.rs`,
-  `visuals.rs`, `camera.rs`, `hangar/scene.rs` and `tools/alpha_bridge.py` were
-  not read; `bridge.rs` was only checked for its loopback bind. `sim/ai.rs`,
-  `sim/flight.rs` and `sim/collision.rs` were only re-checked against the
-  previous audit; `defs.rs` and `validate.rs` were read in part.
+- **Verdict:** Fix 1 and 2 first, since both break the money rules, then 3,
+  which shows on every arrival in a system. 4 is felt in every save menu, and
+  5 makes some delivery jobs impossible to finish.
+- **Lean:** about -45 lines possible, no dependencies to remove.
+- **Not checked:** The game was not launched, so the delivery deadlines in 5
+  were read from the code, not timed in play. The combat side (`alpha-sim`,
+  `combat/`, `render/`, `hangar/`) was only re-checked against the previous
+  audit. Not read in depth: `fleets.rs` NPC behaviour, `jump.rs` beyond
+  `cross`, `standing.rs`, `intel.rs`, `encounter/flow.rs` beyond
+  `finish_round`, `generate.rs` beyond station placement, the map, sidebar and
+  HUD code beyond their rebuild guards, `alpha-content` `validate.rs` and
+  `defs.rs`, and `tools/alpha_bridge.py`.
