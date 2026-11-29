@@ -158,6 +158,7 @@ fn end_round(
     transits: Query<&Transit>,
     campaign: Option<ResMut<ActiveCampaign>>,
     content: Res<GameContent>,
+    mut report: ResMut<super::report::Report>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     let in_arena = |fates: &[Fate]| fates.iter().any(|fate| matches!(fate, Fate::Survived(_)));
@@ -178,17 +179,12 @@ fn end_round(
         next.set(AppState::Campaign);
         return;
     };
-    if after.fleet_lost {
-        info!("the whole fleet was lost; the campaign is over");
-        commands.remove_resource::<ActiveCampaign>();
-        next.set(AppState::MainMenu);
-        return;
-    }
-    if let Err(error) = campaign.0.refresh_capacity(content.db()) {
+    if !after.fleet_lost
+        && let Err(error) = campaign.0.refresh_capacity(content.db())
+    {
         warn!(%error, "could not recompute the hold after the fight");
     }
-    let text = aftermath_text("You broke away.", &after);
-    campaign.0.log(alpha_campaign::LogKind::Combat, text, None);
+    report.open(&mut campaign.0, "You broke away.", after);
     next.set(AppState::Campaign);
 }
 

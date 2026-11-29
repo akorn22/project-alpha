@@ -12,6 +12,9 @@
 //!   drag in logical window coordinates.
 //! * `alpha/screenshot` — capture the game window natively after the queued
 //!   input, saving a PNG and returning its path.
+//! * `alpha/combat` — end a fight at once: `{"outcome": "win"}` wipes out the
+//!   hostile ships, `{"outcome": "lose"}` the player's and its allies. Only in
+//!   `Combat`; it sets hull structure to zero, so nothing blows up on screen.
 //! * `alpha/quit` — exit the game cleanly.
 //!
 //! Inputs are applied over the next few frames by a normal Bevy system, which
@@ -34,6 +37,7 @@ use bevy::window::{CursorMoved, PrimaryWindow, WindowEvent};
 use serde_json::{Value, json};
 
 use crate::ship::fleet::Tactical;
+use crate::ship::{Health, Team};
 use crate::state::{AppState, Paused};
 use crate::ui::menu::SelectedScenario;
 
@@ -57,6 +61,7 @@ impl Plugin for DevBridgePlugin {
                     .with_method_main("alpha/key", key_handler)
                     .with_method_main("alpha/mouse", mouse_handler)
                     .with_method_main("alpha/screenshot", screenshot_handler)
+                    .with_method_main("alpha/combat", combat_handler)
                     .with_method_main("alpha/quit", quit_handler),
                 RemoteHttpPlugin::default().with_port(port),
             ));
@@ -283,6 +288,38 @@ fn ui_handler(
         }));
     }
     Ok(Value::Array(nodes))
+}
+
+fn combat_handler(
+    In(params): In<Option<Value>>,
+    state: Res<State<AppState>>,
+    mut ships: Query<(&Team, &mut Health)>,
+) -> BrpResult {
+    if *state.get() != AppState::Combat {
+        return Err(invalid_params("not in a fight"));
+    }
+    let outcome = params
+        .as_ref()
+        .and_then(|params| params.get("outcome"))
+        .and_then(Value::as_str)
+        .ok_or_else(|| invalid_params("missing `outcome` (win or lose)"))?;
+    let doomed = match outcome {
+        "win" => Team::Hostile,
+        "lose" => Team::Player,
+        other => {
+            return Err(invalid_params(format!(
+                "unknown outcome `{other}` (use win or lose)"
+            )));
+        }
+    };
+    let mut count = 0;
+    for (team, mut health) in &mut ships {
+        if *team == doomed {
+            health.structure.current = 0.0;
+            count += 1;
+        }
+    }
+    Ok(json!({ "destroyed": count }))
 }
 
 #[allow(

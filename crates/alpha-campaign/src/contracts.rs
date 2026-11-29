@@ -285,7 +285,8 @@ impl Campaign {
 
     /// The fleet `fleet` was destroyed: bounties on it are paid, and offers of
     /// it go.
-    pub(crate) fn complete_bounties(&mut self, fleet: FleetId) {
+    /// Returns what each was for and what it paid.
+    pub(crate) fn complete_bounties(&mut self, fleet: FleetId) -> Vec<(String, i64)> {
         let on = |c: &Contract| matches!(&c.task, Task::Bounty { fleet: f, .. } if *f == fleet);
         self.here.offers.retain(|c| !on(c));
         let (done, kept): (Vec<Contract>, Vec<Contract>) =
@@ -293,9 +294,13 @@ impl Campaign {
                 .into_iter()
                 .partition(on);
         self.player.contracts = kept;
-        for contract in done {
-            self.complete(&contract);
-        }
+        done.into_iter()
+            .map(|contract| {
+                let what = self.describe(&contract);
+                self.complete(&contract);
+                (what, contract.reward)
+            })
+            .collect()
     }
 
     /// The issuing station's name, with its system's when that is elsewhere.
@@ -607,6 +612,8 @@ mod tests {
             campaign.player.credits,
             credits + after.salvage + offer.reward
         );
+        assert_eq!(after.bounties.len(), 1);
+        assert_eq!(after.bounties[0].1, offer.reward);
         assert_eq!(campaign.contracts().len(), 0);
         assert!(
             campaign

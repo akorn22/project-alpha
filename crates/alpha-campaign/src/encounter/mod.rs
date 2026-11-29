@@ -14,8 +14,8 @@ use crate::campaign::Campaign;
 use crate::economy::Item;
 use crate::fleets::{FleetId, NpcFleet};
 use alpha_content::prelude::{
-    AiOrder, ContentDb, Difficulty, GoodId, Ingredient, ModuleKind, ScenarioDef, ScenarioId,
-    ShipSpawn,
+    AiOrder, ContentDb, Difficulty, FactionId, GoodId, Ingredient, ModuleKind, ScenarioDef,
+    ScenarioId, ShipSpawn,
 };
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
@@ -67,6 +67,16 @@ pub struct Aftermath {
     pub salvage: i64,
     /// Goods taken from the enemy hold.
     pub loot: Vec<(GoodId, u32)>,
+    /// The player's ships that were lost, as they were.
+    pub lost: Vec<ShipSpawn>,
+    /// The enemy ships that were destroyed, as they were.
+    pub destroyed: Vec<ShipSpawn>,
+    /// The player's ships still afloat, with the damage they carry.
+    pub survivors: Vec<ShipSpawn>,
+    /// Bounties paid for the enemy fleet: what for, and the credits.
+    pub bounties: Vec<(String, i64)>,
+    /// How standing with each faction changed.
+    pub standing: Vec<(FactionId, f64)>,
 }
 
 /// The lane the ship at `index` starts in: alternating either side of the middle.
@@ -292,6 +302,13 @@ impl Campaign {
     pub fn resolve_battle(&mut self, fleet: FleetId, result: &BattleResult) -> Aftermath {
         assert_eq!(result.player_alive.len(), self.ships.len(), "player ships");
         let ships_lost = result.player_alive.iter().filter(|alive| !**alive).count();
+        let lost: Vec<ShipSpawn> = self
+            .ships
+            .iter()
+            .zip(&result.player_alive)
+            .filter(|(_, alive)| !**alive)
+            .map(|(ship, _)| ship.clone())
+            .collect();
         let mut alive = result.player_alive.iter();
         self.ships.retain(|_| *alive.next().unwrap_or(&true));
 
@@ -302,6 +319,11 @@ impl Campaign {
             enemy_destroyed: false,
             salvage: 0,
             loot: Vec::new(),
+            lost,
+            destroyed: Vec::new(),
+            survivors: self.ships.clone(),
+            bounties: Vec::new(),
+            standing: Vec::new(),
         };
         let Some(index) = self.here.fleets.iter().position(|f| f.id == fleet) else {
             return after;
@@ -320,6 +342,7 @@ impl Campaign {
             .map(|(ship, _)| ship.clone())
             .collect();
         after.enemy_ships_destroyed = dead.len();
+        after.destroyed.clone_from(&dead);
         #[allow(clippy::cast_possible_truncation)]
         let salvage = dead
             .iter()

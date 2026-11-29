@@ -49,6 +49,7 @@ fn input(
     content: Res<GameContent>,
     mut screen: ResMut<Screen>,
     mut words: ResMut<HailWords>,
+    mut report: ResMut<super::report::Report>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     let Some(hail) = campaign.0.hail() else {
@@ -81,7 +82,7 @@ fn input(
     };
     words.0 = campaign.0.hail_text(content.db());
     let start = campaign.0.answer_hail(content.db(), option);
-    begin(start, &mut commands, &mut campaign, &mut next);
+    begin(start, &mut commands, &mut campaign, &mut report, &mut next);
 }
 
 fn sync(

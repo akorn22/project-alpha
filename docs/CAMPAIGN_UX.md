@@ -1,6 +1,6 @@
 # Campaign UX pass
 
-Status: **accepted in DECISIONS 0040; U1 to U5 and U8 are built (see "As built" at the end).** The UI of the campaign is still the C2 prototype. This is the design for the pass over everything Stage 2 (C8 to C11) added, in nine milestones (U1 to U9), built and handed over one at a time.
+Status: **accepted in DECISIONS 0040; U1 to U5, U7 and U8 are built (see "As built" at the end).** The UI of the campaign is still the C2 prototype. This is the design for the pass over everything Stage 2 (C8 to C11) added, in nine milestones (U1 to U9), built and handed over one at a time.
 
 ## Why
 
@@ -166,4 +166,11 @@ An overlay menu on Esc that pauses time; options through the settings screen wit
 * **Pre-battle screen** (`campaign/prebattle.rs`) rebuilt on nodes: both fleets side by side as ship rows with a `hull_icon`, name, hull, damage text, damage bar (green, orange, red) and a tag (takes part, reserve, lost); the other fleet's words on the first round; Fight, Flee (with its chance) and Call off buttons next to Enter, F and Esc. Clicking a row, or Space on the highlighted one, takes a ship part or sits it out. The screen is rebuilt only when what it shows changes. Rows and buttons are shared with the hail screen (`ship_row`, `action_button`).
 * Checked in play (dev bridge, seed 3): a raider's hail, Fight into pre-battle, a row click toggling reserve, Fight by click into the arena. Tested in the model: both option sets, the standing cost on Attack only, Leave, Flee from the hail, and the words.
 * Not done: the player-initiated hail (clicking a fleet) is covered by tests but was not played; hail text for stations is not part of this.
+
+### U7 After-battle report
+
+* **Model** (`alpha-campaign`): `Aftermath` is the report. Besides the counts, salvage and loot it now carries `lost` (the player's ships that were lost), `destroyed` (the enemy ships), `survivors` (the player's ships still afloat, with the damage they carry), `bounties` (what each paid for, and the credits) and `standing` (the change with each faction, from the kills and the bounties). `close()` fills them, so every way an encounter ends (a round that leaves a side empty, calling off an attack, a successful flight, breaking away) produces the same report. `complete_bounties` returns what it paid.
+* **Report screen** (`campaign/report.rs`): a modal panel with three columns (your fleet, lost, enemy destroyed) as ship rows with icons and damage bars, then a line each for salvage, bounties, loot and standing (with the new value), and a button to go back to the map (Enter, Esc, Space or a click). The map ignores input while it is up. The one-line version still goes to the log. Losing the whole fleet keeps the campaign alive for one more screen ("Your fleet was lost"), and closing it ends the campaign and returns to the title screen; before, it dropped straight to the title.
+* Checked in play (dev bridge, seed 3): a successful flight, a won fight (salvage and standing lines), a fleet lost, and Continue after the loss. Loot and bounty lines are covered by the model tests only. The dev bridge got `alpha/combat` (`win` and `lose` in `tools/alpha_bridge.py`) to end a fight in the arena at once, since a tender against a Corsair takes minutes.
+* Not done: damage dealt and taken in numbers (the survivors' bars show the state, not the change), and a report for the moment a ship is lost during a round.
 

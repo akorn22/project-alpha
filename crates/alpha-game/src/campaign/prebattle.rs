@@ -3,13 +3,13 @@
 //! then the fight, a flight or, for an attack the player started, calling it
 //! off) and the widgets it shares with the hail screen.
 
-use alpha_campaign::{EncounterState, FightStart, HailOption, LogKind, Side, Status};
+use alpha_campaign::{EncounterState, FightStart, HailOption, Side, Status};
 use alpha_content::defs::{ShipCondition, ShipSpawn};
 use bevy::prelude::*;
 use std::fmt::Write as _;
 
 use super::ActiveCampaign;
-use super::battle::{CampaignBattle, aftermath_text};
+use super::battle::CampaignBattle;
 use crate::content::GameContent;
 use crate::render::hull_icon::hull_icon;
 use crate::render::style;
@@ -27,6 +27,7 @@ pub(super) enum Action {
     Fight,
     Flee,
     CallOff,
+    Continue,
     Hail(HailOption),
 }
 
@@ -98,7 +99,6 @@ fn on_button_leave(
 struct ShipRow(usize);
 
 /// One ship as a row: its icon, name, hull, damage bar and a tag.
-#[allow(clippy::too_many_lines)]
 pub(super) fn ship_row(
     parent: &mut ChildSpawnerCommands,
     images: &mut Assets<Image>,
@@ -107,6 +107,22 @@ pub(super) fn ship_row(
     status: Status,
     enemy: bool,
     selected: Option<(usize, bool)>,
+) {
+    ship_row_tagged(parent, images, content, ship, status, enemy, selected, true);
+}
+
+/// As [`ship_row`], with the tag on the right (takes part, reserve, lost) only
+/// when `tag` is set.
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
+pub(super) fn ship_row_tagged(
+    parent: &mut ChildSpawnerCommands,
+    images: &mut Assets<Image>,
+    content: &GameContent,
+    ship: &ShipSpawn,
+    status: Status,
+    enemy: bool,
+    selected: Option<(usize, bool)>,
+    tag: bool,
 ) {
     let def = content.db().ship(&ship.ship);
     let hull = def.map_or_else(|| ship.ship.to_string(), |def| def.name.clone());
@@ -117,7 +133,7 @@ pub(super) fn ship_row(
         (_, true) => style::WARNING,
         (_, false) => style::ACCENT,
     };
-    let (tag, tag_color) = match status {
+    let (tag_text, tag_color) = match status {
         Status::Deployed => ("takes part", if enemy { style::WARNING } else { GOOD }),
         Status::Reserve => ("reserve", DIM),
         Status::Destroyed => ("lost", BAD),
@@ -196,7 +212,9 @@ pub(super) fn ship_row(
                     VALUE
                 };
                 line.spawn(label(name, kit::size::BODY, name_color));
-                line.spawn(label(tag, kit::size::SMALL, tag_color));
+                if tag {
+                    line.spawn(label(tag_text, kit::size::SMALL, tag_color));
+                }
             });
             let state = if status == Status::Destroyed {
                 hull
@@ -334,6 +352,7 @@ fn screen_input(
     mut campaign: ResMut<ActiveCampaign>,
     content: Res<GameContent>,
     mut screen: ResMut<Screen>,
+    mut report: ResMut<super::report::Report>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     let Some(encounter) = campaign.0.pre_battle() else {
@@ -360,8 +379,7 @@ fn screen_input(
     let call_off = keys.just_pressed(KeyCode::Escape) || action == Some(Action::CallOff);
     if call_off && encounter.can_withdraw() {
         if let Some(after) = campaign.0.withdraw() {
-            let text = aftermath_text("You called off the attack.", &after);
-            campaign.0.log(LogKind::Combat, text, None);
+            report.open(&mut campaign.0, "You called off the attack.", after);
         }
         return;
     }
@@ -376,7 +394,7 @@ fn screen_input(
     } else {
         None
     };
-    begin(start, &mut commands, &mut campaign, &mut next);
+    begin(start, &mut commands, &mut campaign, &mut report, &mut next);
 }
 
 /// Act on how leaving a phase turned out: a round in the arena, or a flight.
@@ -384,6 +402,7 @@ pub(super) fn begin(
     start: Option<FightStart>,
     commands: &mut Commands,
     campaign: &mut ActiveCampaign,
+    report: &mut super::report::Report,
     next: &mut NextState<AppState>,
 ) {
     match start {
@@ -404,8 +423,7 @@ pub(super) fn begin(
                 Side::Player => "You got away.",
                 Side::Enemy => "They got away.",
             };
-            let text = aftermath_text(lead, &after);
-            campaign.0.log(LogKind::Combat, text, None);
+            report.open(&mut campaign.0, lead, after);
         }
         None => {}
     }

@@ -80,6 +80,7 @@ def usage() -> None:
   drag <x> <y> <to_x> <to_y> [steps] [button]
   detach                      # stop overriding the in-game cursor
   shot [path]                 # waits until the PNG exists, prints the path
+  win | lose                  # ends the fight in the arena at once
   quit                        # exits the game, waits until the bridge is gone
   rpc <method> [json-params]  # arbitrary BRP request
 """
@@ -181,6 +182,16 @@ def shot(args: list[str]) -> str:
     params = {"path": args[0]} if args else None
     result = rpc("alpha/screenshot", params)
     return poll_screenshot(result["path"])
+
+
+@command("win")
+def win_fight(_args: list[str]) -> object:
+    return rpc("alpha/combat", {"outcome": "win"})
+
+
+@command("lose")
+def lose_fight(_args: list[str]) -> object:
+    return rpc("alpha/combat", {"outcome": "lose"})
 
 
 @command("quit")

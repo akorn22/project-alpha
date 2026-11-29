@@ -11,6 +11,7 @@ mod logview;
 mod map;
 mod pick;
 mod prebattle;
+mod report;
 mod reserves;
 mod retreat;
 mod sidebar;
@@ -110,6 +111,7 @@ impl Plugin for CampaignPlugin {
                 cards::CardsPlugin,
                 logview::LogViewPlugin,
                 prebattle::PreBattlePlugin,
+                report::ReportPlugin,
                 reserves::ReservesPlugin,
                 retreat::RetreatPlugin,
                 sidebar::SidebarPlugin,
@@ -290,6 +292,7 @@ fn input(
     mut steering: ResMut<Steering>,
     mut view: ResMut<map::MapView>,
     mut pause: ResMut<PauseMenu>,
+    report: Res<report::Report>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     let Some(mut campaign) = campaign else {
@@ -297,7 +300,7 @@ fn input(
     };
     let campaign = &mut campaign.0;
     // The escape menu owns the keys and the mouse while it is up.
-    if pause.is_open() {
+    if pause.is_open() || report.is_open() {
         steering.0 = DVec2::ZERO;
         pointer.press = None;
         return;

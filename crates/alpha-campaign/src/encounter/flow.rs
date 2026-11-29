@@ -798,13 +798,14 @@ impl Campaign {
                 .collect()
         };
         self.encounter = None;
+        let standing_before = self.player.standing.clone();
         let faction = self
             .here
             .fleets
             .iter()
             .find(|f| f.id == core.fleet)
             .map(|f| f.faction.clone());
-        let after = self.resolve_battle(
+        let mut after = self.resolve_battle(
             core.fleet,
             &BattleResult {
                 player_alive: alive(&core.player),
@@ -815,8 +816,20 @@ impl Campaign {
             self.standing_from_kills(&faction, after.enemy_ships_destroyed);
         }
         if after.enemy_destroyed {
-            self.complete_bounties(core.fleet);
+            after.bounties = self.complete_bounties(core.fleet);
         }
+        after.standing = self
+            .player
+            .standing
+            .iter()
+            .map(|(faction, now)| {
+                (
+                    faction.clone(),
+                    now - standing_before.get(faction).copied().unwrap_or(0.0),
+                )
+            })
+            .filter(|(_, change)| change.abs() > 1e-9)
+            .collect();
         after
     }
 }
@@ -1056,6 +1069,44 @@ pub(crate) mod tests {
         assert!(campaign.player.credits > credits, "salvage");
         assert_eq!(campaign.ships.len(), 1);
         assert!(campaign.encounter().is_none());
+    }
+
+    #[test]
+    fn the_aftermath_reports_who_was_lost_and_destroyed_and_what_it_changed() {
+        let db = db();
+        let (mut campaign, pirate) = beside_pirate(&db);
+        campaign.attack_for_test(&db, pirate);
+        round_started(campaign.fight(&db));
+        let enemy_before = campaign
+            .here
+            .fleets
+            .iter()
+            .find(|f| f.id == pirate)
+            .unwrap()
+            .ships
+            .clone();
+        let ours = campaign.ships.clone();
+        let hurt = alpha_content::prelude::ShipCondition {
+            structure: 0.4,
+            armor: Vec::new(),
+            modules: Vec::new(),
+        };
+        let after = campaign
+            .finish_round(&RoundResult {
+                player: vec![Fate::Destroyed, Fate::Survived(Some(hurt.clone()))],
+                enemy: vec![Fate::Destroyed; enemy_before.len()],
+            })
+            .unwrap();
+        assert_eq!(after.lost, vec![ours[0].clone()]);
+        assert_eq!(after.destroyed, enemy_before);
+        assert_eq!(after.survivors.len(), 1);
+        assert_eq!(after.survivors[0].condition, Some(hurt));
+        assert!(
+            after.standing.iter().all(|(_, change)| *change != 0.0),
+            "{:?}",
+            after.standing
+        );
+        assert_eq!(after.bounties, []);
     }
 
     #[test]
