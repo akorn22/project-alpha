@@ -62,6 +62,10 @@ pub struct MapView {
     /// The place the map's markers were made for; after a jump the map waits
     /// for its rebuild instead of looking up the old place's bodies.
     pub built_for: Option<alpha_campaign::Location>,
+    /// The camera jumps to its target on the next frame instead of easing
+    /// there; set when the map is built, so a jump does not glide in from
+    /// where the camera was.
+    snap: bool,
 }
 
 impl Default for MapView {
@@ -73,6 +77,7 @@ impl Default for MapView {
             max_scale: 40.0,
             saved: None,
             built_for: None,
+            snap: false,
         }
     }
 }
@@ -252,6 +257,7 @@ fn spawn_map(
     };
     *view = MapView {
         built_for: Some(campaign.0.location()),
+        snap: true,
         ..MapView::default()
     };
     let system = &campaign.0.here.system;
@@ -536,11 +542,20 @@ fn camera(
     let target = view
         .focus
         .unwrap_or_else(|| campaign.0.fleet.position.as_vec2());
-    let center = damp_vec2(transform.translation.truncate(), target, 6.0, dt);
+    let snap = std::mem::take(&mut view.snap);
+    let center = if snap {
+        target
+    } else {
+        damp_vec2(transform.translation.truncate(), target, 6.0, dt)
+    };
     view.center = center;
     transform.translation = center.extend(transform.translation.z);
     if let Projection::Orthographic(ortho) = &mut *projection {
-        ortho.scale = damp(ortho.scale, view.scale, 6.0, dt);
+        ortho.scale = if snap {
+            view.scale
+        } else {
+            damp(ortho.scale, view.scale, 6.0, dt)
+        };
     }
 }
 
@@ -888,6 +903,51 @@ fn dim_sky(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+
+    #[test]
+    fn a_freshly_built_map_puts_the_camera_on_the_fleet_at_once_then_eases() {
+        let db = alpha_content::fixtures::load().db;
+        let mut campaign = alpha_campaign::Campaign::new_galaxy(&db, 11).unwrap();
+        campaign.fleet.position = DVec2::new(300.0, -120.0);
+        let mut world = World::new();
+        // No time passes, so easing alone would leave the camera where it is.
+        world.insert_resource(Time::<Real>::default());
+        world.insert_resource(ActiveCampaign(campaign));
+        world.insert_resource(MapView {
+            snap: true,
+            ..MapView::default()
+        });
+        let eye = world
+            .spawn((
+                Camera2d,
+                Transform::default(),
+                Projection::Orthographic(OrthographicProjection {
+                    scale: 0.72,
+                    ..OrthographicProjection::default_2d()
+                }),
+            ))
+            .id();
+        let looking = |world: &World| {
+            let scale = match world.get::<Projection>(eye).unwrap() {
+                Projection::Orthographic(ortho) => ortho.scale,
+                _ => unreachable!(),
+            };
+            (world.get::<Transform>(eye).unwrap().translation.truncate(), scale)
+        };
+
+        world.run_system_once(camera).unwrap();
+        let wanted = world.resource::<MapView>().scale;
+        assert_eq!(looking(&world), (Vec2::new(300.0, -120.0), wanted));
+
+        world.resource_mut::<ActiveCampaign>().0.fleet.position = DVec2::new(900.0, 0.0);
+        world.run_system_once(camera).unwrap();
+        assert_eq!(
+            looking(&world).0,
+            Vec2::new(300.0, -120.0),
+            "only the first frame jumps"
+        );
+    }
 
     fn view() -> MapView {
         MapView {

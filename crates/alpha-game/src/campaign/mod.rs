@@ -462,21 +462,79 @@ fn input(
     }
 }
 
-/// Turn real time into whole fixed campaign steps.
+/// Turn real time into whole fixed campaign steps. When a step moves the fleet
+/// to another place (flying into a star system's marker), the state is entered
+/// again so the map is rebuilt for it.
 fn step(
     time: Res<Time<Real>>,
     campaign: Option<ResMut<ActiveCampaign>>,
     steering: Res<Steering>,
     mut clock: ResMut<StepClock>,
+    mut next: ResMut<NextState<AppState>>,
 ) {
     let Some(mut campaign) = campaign else {
         return;
     };
+    let before = campaign.0.location();
     let tick = 1.0 / alpha_campaign::campaign::TICKS_PER_SECOND;
     // A long frame must not spiral: drop the backlog beyond a few steps.
     clock.0 = (clock.0 + f64::from(time.delta_secs())).min(tick * 8.0);
     while clock.0 >= tick {
         clock.0 -= tick;
         campaign.0.step(steering.0);
+    }
+    if campaign.0.location() != before {
+        next.set(AppState::Campaign);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alpha_campaign::{Location, SystemId};
+    use bevy::ecs::system::RunSystemOnce;
+
+    /// A world with `campaign` and one campaign step's worth of time banked.
+    fn stepping(campaign: Campaign) -> World {
+        let mut world = World::new();
+        world.insert_resource(Time::<Real>::default());
+        world.insert_resource(ActiveCampaign(campaign));
+        world.insert_resource(Steering::default());
+        world.insert_resource(StepClock(1.0 / alpha_campaign::campaign::TICKS_PER_SECOND));
+        world.init_resource::<NextState<AppState>>();
+        world
+    }
+
+    fn rebuild_asked(world: &World) -> bool {
+        matches!(
+            world.resource::<NextState<AppState>>(),
+            NextState::Pending(AppState::Campaign)
+        )
+    }
+
+    #[test]
+    fn flying_into_a_system_marker_rebuilds_the_map_and_a_plain_step_does_not() {
+        let db = alpha_content::fixtures::load().db;
+        let mut campaign = Campaign::new_galaxy(&db, 11).unwrap();
+        campaign.speed = TimeSpeed::X1;
+
+        let mut world = stepping(campaign.clone());
+        world.run_system_once(step).unwrap();
+        assert!(!rebuild_asked(&world), "nothing changed place");
+
+        campaign.fleet.position = DVec2::X * (campaign.here.system.edge_radius + 1.0);
+        campaign.jump().unwrap();
+        let system = SystemId(0);
+        let (marker, _) = campaign.system_marker(system).unwrap();
+        campaign.select(Target::System(system));
+        campaign.fleet.position = marker;
+
+        let mut world = stepping(campaign);
+        world.run_system_once(step).unwrap();
+        assert_eq!(
+            world.resource::<ActiveCampaign>().0.location(),
+            Location::System(system)
+        );
+        assert!(rebuild_asked(&world));
     }
 }

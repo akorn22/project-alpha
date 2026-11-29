@@ -94,6 +94,11 @@ save menus and the map.
   the step loop and call `next.set(AppState::Campaign)` when it changed. Any
   future change of place made by the simulation then gets the same rebuild.
 - **If we skip it:** Every arrival in a system shows a broken screen.
+- **Status:** Fixed. The game's `step` system notes the place before stepping
+  and enters `AppState::Campaign` again when a step changed it, so any change
+  of place made by the simulation rebuilds the map. A test in
+  `campaign/mod.rs` flies a fleet onto a system marker and checks the rebuild
+  is asked for, and that a plain step asks for none.
 
 ### 4. The Save and Load menus re-read every save file every frame
 
@@ -240,9 +245,8 @@ before `rename`.
 
 ## Summary
 
-- **Verdict:** Fix 1 and 2 first, since both break the money rules, then 3,
-  which shows on every arrival in a system. 5 makes some delivery jobs
-  impossible to finish. 4 is fixed.
+- **Verdict:** Fix 1 and 2 first, since both break the money rules. 5 makes
+  some delivery jobs impossible to finish. 3 and 4 are fixed.
 - **Lean:** about -45 lines possible, no dependencies to remove.
 - **Not checked:** The game was not launched, so the delivery deadlines in 5
   were read from the code, not timed in play. The combat side (`alpha-sim`,
