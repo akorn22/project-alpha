@@ -159,8 +159,7 @@ pub fn spawn(db: &ContentDb, system: &System, economy: &Economy) -> Vec<NpcFleet
             continue;
         }
         let span = high - low + 1;
-        let count =
-            low + u32::try_from(below(&mut rng, usize::try_from(span).unwrap_or(1))).unwrap_or(0);
+        let count = low + u32::try_from(rng.below(usize::try_from(span).unwrap_or(1))).unwrap_or(0);
         for _ in 0..count {
             let template = pick_template(&mut rng, &templates);
             let id = FleetId(u16::try_from(fleets.len()).expect("few fleets"));
@@ -182,16 +181,6 @@ fn pick_template<'a>(rng: &mut Rng, templates: &[&'a FleetTemplateDef]) -> &'a F
         }
     }
     templates[templates.len() - 1]
-}
-
-fn below(rng: &mut Rng, len: usize) -> usize {
-    #[allow(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        clippy::cast_precision_loss
-    )]
-    let index = (rng.f32() * len as f32) as usize;
-    index.min(len - 1)
 }
 
 fn place(
@@ -231,7 +220,7 @@ fn place(
             if pool.is_empty() {
                 return None;
             }
-            let station = pool[below(rng, pool.len())];
+            let station = pool[rng.below(pool.len())];
             let faction = faction.unwrap_or_else(|| economy.station(station).owner.clone());
             (
                 Plan::Docked {
@@ -252,7 +241,7 @@ fn place(
             if belts.is_empty() {
                 return None;
             }
-            let body = belts[below(rng, belts.len())];
+            let body = belts[rng.below(belts.len())];
             let faction = faction.expect("pirate templates name a faction");
             (
                 Plan::Lurk { body },
@@ -651,48 +640,51 @@ mod tests {
     #[test]
     fn moving_goods_never_creates_or_destroys_any() {
         let db = db();
-        let mut campaign = campaign(&db, 3);
-        // Markets start in balance, so empty one to give the traders a reason.
-        let ore: GoodId = "base.good.ore".parse().unwrap();
-        let dry = campaign
-            .here
-            .economy
-            .stations
-            .iter()
-            .position(|station| station.stock.contains_key(&ore))
-            .unwrap();
-        campaign.here.economy.stations[dry]
-            .stock
-            .get_mut(&ore)
-            .unwrap()
-            .amount = 0.0;
-        let before = total_goods(&campaign);
-        // Fleets alone: no production or consumption in between.
-        let dt = 0.05;
-        let mut day = 0.0;
-        for _ in 0..4000 {
-            day += dt;
-            advance(
-                &mut campaign.here.fleets,
-                &campaign.here.system,
-                &mut campaign.here.economy,
-                day,
-                dt,
-                Presence::absent(),
-                1.0,
+        let mut trips = 0;
+        for seed in 0..12 {
+            let mut campaign = campaign(&db, seed);
+            // Markets start in balance, so empty one to give the traders a reason.
+            let ore: GoodId = "base.good.ore".parse().unwrap();
+            let Some(dry) = campaign
+                .here
+                .economy
+                .stations
+                .iter()
+                .position(|station| station.stock.contains_key(&ore))
+            else {
+                continue;
+            };
+            campaign.here.economy.stations[dry]
+                .stock
+                .get_mut(&ore)
+                .unwrap()
+                .amount = 0.0;
+            let before = total_goods(&campaign);
+            // Fleets alone: no production or consumption in between.
+            let dt = 0.05;
+            let mut day = 0.0;
+            for _ in 0..4000 {
+                day += dt;
+                advance(
+                    &mut campaign.here.fleets,
+                    &campaign.here.system,
+                    &mut campaign.here.economy,
+                    day,
+                    dt,
+                    Presence::absent(),
+                    1.0,
+                );
+                campaign.day = day;
+                campaign.plan_traders();
+            }
+            let after = total_goods(&campaign);
+            assert!(
+                (after - before).abs() < 1e-6,
+                "seed {seed}: goods went from {before} to {after}"
             );
-            campaign.day = day;
-            campaign.plan_traders();
+            trips += campaign.here.fleets.iter().map(|f| f.trips).sum::<u32>();
         }
-        let after = total_goods(&campaign);
-        assert!(
-            (after - before).abs() < 1e-6,
-            "goods went from {before} to {after}"
-        );
-        assert!(
-            campaign.here.fleets.iter().map(|f| f.trips).sum::<u32>() > 0,
-            "nobody traded"
-        );
+        assert!(trips > 0, "nobody traded");
     }
 
     #[test]

@@ -74,7 +74,7 @@ impl Economy {
             let item = if rng.chance(yards.stray_share) {
                 // shortcut: a stray part is any catalogue item; once factions
                 // produce, it should come from what is made nearby.
-                let index = below(&mut rng, self.items.len());
+                let index = rng.below(self.items.len());
                 let Some(item) = self.items.keys().nth(index).cloned() else {
                     continue;
                 };
@@ -199,7 +199,7 @@ impl Economy {
     fn unit_value(&self, station: &StationState, good: &GoodId) -> f64 {
         match station.stock.get(good) {
             Some(stock) => self.unit_price(station, good, stock.amount, true),
-            None => self.goods.get(good).map_or(0.0, |info| info.base_value),
+            None => self.base_value(good),
         }
     }
 
@@ -208,32 +208,7 @@ impl Economy {
     /// it needs no stock, so an item on the shelf always has a price.
     fn item_value(&self, id: StationId, item: &Item) -> Option<f64> {
         let station = self.station(id);
-        let info = self.items.get(item)?;
-        let total: f64 = info
-            .recipe
-            .iter()
-            .map(|ingredient| {
-                let unit = match ingredient {
-                    Ingredient::Good { good, .. } => self.unit_value(station, good),
-                    Ingredient::Family {
-                        family, min_grade, ..
-                    } => self
-                        .goods
-                        .iter()
-                        .filter(|(_, info)| {
-                            info.family.as_deref() == Some(family.as_str())
-                                && info.grade >= *min_grade
-                        })
-                        .map(|(good, _)| self.unit_value(station, good))
-                        .fold(f64::INFINITY, f64::min),
-                };
-                if unit.is_finite() {
-                    unit * f64::from(ingredient.qty())
-                } else {
-                    0.0
-                }
-            })
-            .sum();
+        let total = self.recipe_value(item, |good| self.unit_value(station, good))?;
         Some(total * (1.0 + self.rules.build_fee))
     }
 
@@ -275,13 +250,6 @@ impl Economy {
         let value = self.item_value(id, item).ok_or(ItemRefusal::NotSold)?;
         Ok(value * f64::from(self.rules.yards.resale))
     }
-}
-
-/// A uniform index below `len` (0 when `len` is 0).
-fn below(rng: &mut Rng, len: usize) -> usize {
-    #[allow(clippy::cast_possible_truncation)]
-    let index = (rng.next_u64() % (len.max(1) as u64)) as usize;
-    index
 }
 
 #[cfg(test)]

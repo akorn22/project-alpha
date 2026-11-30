@@ -243,10 +243,10 @@ impl Campaign {
     pub(crate) fn hull_value(&self, ship: &ShipSpawn) -> f64 {
         let economy = &self.here.economy;
         economy
-            .recipe_goods(&Item::Hull(ship.ship.clone()))
-            .iter()
-            .map(|(good, qty)| economy.goods[good].base_value * f64::from(*qty))
-            .sum()
+            .recipe_value(&Item::Hull(ship.ship.clone()), |good| {
+                economy.base_value(good)
+            })
+            .unwrap_or(0.0)
     }
 
     /// Apply the result of the fight with `fleet`: remove the dead on both
@@ -752,8 +752,21 @@ mod tests {
     #[test]
     fn a_destroyed_fleet_is_rebuilt_from_its_factions_goods_or_not_at_all() {
         let db = db();
-        // A trader belongs to the player's own faction, which has a yard.
-        let mut campaign = Campaign::new(&db, generate(&db, 3).unwrap(), None).unwrap();
+        // A trader whose faction has a yard in the system.
+        let mut campaign = (0..60)
+            .map(|seed| Campaign::new(&db, generate(&db, seed).unwrap(), None).unwrap())
+            .find(|campaign| {
+                campaign.here.fleets.iter().any(|fleet| {
+                    fleet.role == FleetRole::Trader
+                        && campaign
+                            .here
+                            .economy
+                            .stations
+                            .iter()
+                            .any(|station| station.shipyard && station.owner == fleet.faction)
+                })
+            })
+            .expect("some seed has a trader with a yard");
         let trader = campaign
             .here
             .fleets

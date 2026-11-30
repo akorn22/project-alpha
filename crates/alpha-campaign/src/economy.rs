@@ -518,36 +518,69 @@ impl Economy {
         }
     }
 
-    /// The goods `item` is made of, a family ingredient as the cheapest good
-    /// of that family at its grade or better. An ingredient no good fills is
-    /// left out.
+    /// The goods `item` is made of, with what `price` says one unit of each
+    /// costs. A family ingredient is the good of that family, at its grade or
+    /// better, that `price` rates cheapest; one no good fills is left out.
+    /// `None` when there is no such item.
+    fn recipe_priced(
+        &self,
+        item: &Item,
+        price: impl Fn(&GoodId) -> f64,
+    ) -> Option<Vec<(GoodId, u32, f64)>> {
+        let info = self.items.get(item)?;
+        Some(
+            info.recipe
+                .iter()
+                .filter_map(|ingredient| {
+                    let good = match ingredient {
+                        Ingredient::Good { good, .. } => good.clone(),
+                        Ingredient::Family {
+                            family, min_grade, ..
+                        } => self
+                            .goods
+                            .iter()
+                            .filter(|(_, good)| {
+                                good.family.as_deref() == Some(family.as_str())
+                                    && good.grade >= *min_grade
+                            })
+                            .map(|(id, _)| (id, price(id)))
+                            .min_by(|a, b| a.1.total_cmp(&b.1))?
+                            .0
+                            .clone(),
+                    };
+                    let unit = price(&good);
+                    Some((good, ingredient.qty(), unit))
+                })
+                .collect(),
+        )
+    }
+
+    /// What `item`'s recipe costs with each good at `price`; `None` when there
+    /// is no such item.
+    pub(crate) fn recipe_value(&self, item: &Item, price: impl Fn(&GoodId) -> f64) -> Option<f64> {
+        self.recipe_priced(item, price).map(|goods| {
+            goods
+                .iter()
+                .map(|(_, qty, unit)| unit * f64::from(*qty))
+                .sum()
+        })
+    }
+
+    /// The goods `item` is made of, a family ingredient as the good of that
+    /// family at its grade or better with the lowest base value.
     #[must_use]
     pub fn recipe_goods(&self, item: &Item) -> Vec<(GoodId, u32)> {
-        let Some(info) = self.items.get(item) else {
-            return Vec::new();
-        };
-        info.recipe
-            .iter()
-            .filter_map(|ingredient| {
-                let good = match ingredient {
-                    Ingredient::Good { good, .. } => {
-                        self.goods.contains_key(good).then(|| good.clone())
-                    }
-                    Ingredient::Family {
-                        family, min_grade, ..
-                    } => self
-                        .goods
-                        .iter()
-                        .filter(|(_, good)| {
-                            good.family.as_deref() == Some(family.as_str())
-                                && good.grade >= *min_grade
-                        })
-                        .min_by(|a, b| a.1.base_value.total_cmp(&b.1.base_value))
-                        .map(|(id, _)| id.clone()),
-                };
-                good.map(|good| (good, ingredient.qty()))
-            })
+        self.recipe_priced(item, |good| self.base_value(good))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|(good, _, _)| self.goods.contains_key(good))
+            .map(|(good, qty, _)| (good, qty))
             .collect()
+    }
+
+    /// What one unit of `good` is worth by itself, 0 for an unknown good.
+    pub(crate) fn base_value(&self, good: &GoodId) -> f64 {
+        self.goods.get(good).map_or(0.0, |info| info.base_value)
     }
 
     /// Price of one unit when the station holds `amount` of `good`.

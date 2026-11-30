@@ -52,6 +52,13 @@ impl Rng {
         self.range(-magnitude, magnitude)
     }
 
+    /// Uniform index below `len`; 0 when `len` is 0.
+    pub fn below(&mut self, len: usize) -> usize {
+        // The modulo bias is below 2^-32 for any list that fits in memory.
+        let index = self.next_u64() % (len.max(1) as u64);
+        usize::try_from(index).unwrap_or(0)
+    }
+
     /// True with probability `chance` (clamped to `[0, 1]`).
     pub fn chance(&mut self, chance: f32) -> bool {
         self.f32() < chance.clamp(0.0, 1.0)

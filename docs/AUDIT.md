@@ -243,6 +243,10 @@ jobs.
   that both call. About -30 lines.
 - **If we skip it:** Salvage and shelf prices drift apart the next time recipes
   change.
+- **Status:** Fixed. `Economy::recipe_priced` resolves a recipe to goods and
+  unit prices with the cheapest-of-the-family rule once; `recipe_value` (shelf
+  price at local prices, hull value at base values) and `recipe_goods` (the
+  scrap) are built on it.
 
 ### 9. Three `below` random helpers, two of which behave differently
 
@@ -258,6 +262,11 @@ jobs.
   6). About -15 lines.
 - **If we skip it:** The next caller picks whichever copy it finds, with its
   own edge cases.
+
+**Status:** Fixed. `Rng::below(len)` (a modulo of `next_u64`, 0 for an empty
+list) replaces the three copies. Generated galaxies changed, so the save
+version is 8 and the golden hash was updated. Three tests that depended on a
+particular seed's layout now search for a suitable one.
 
 ## Nice to have
 
@@ -285,8 +294,8 @@ platform).
 
 ## Summary
 
-- **Verdict:** 1 to 7, 10 and 11 are fixed.
-- **Lean:** about -45 lines possible, no dependencies to remove.
+- **Verdict:** Every finding is fixed.
+- **Lean:** the two merges (8 and 9) are done; no dependencies to remove.
 - **Not checked:** The game was not launched, so the delivery deadlines in 5
   were read from the code, not timed in play. The combat side (`alpha-sim`,
   `combat/`, `render/`, `hangar/`) was only re-checked against the previous

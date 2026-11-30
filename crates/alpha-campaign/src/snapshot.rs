@@ -1,4 +1,4 @@
-//! Saving and restoring a campaign (save format 7, DECISIONS 0035, 0037, 0038 and 0040).
+//! Saving and restoring a campaign (save format 8, DECISIONS 0035, 0037, 0038 and 0040).
 //!
 //! Every star system and interstellar space are pure functions of their seeds
 //! and the content, so a snapshot holds only what has changed since a fresh
@@ -488,7 +488,7 @@ mod tests {
     /// galaxy.
     #[test]
     fn generation_has_not_changed_since_the_save_version() {
-        const HASH: u64 = 0x5D62_7567_D805_6D0F;
+        const HASH: u64 = 0xE71B_E8C8_2503_B18C;
         let db = db();
         let galaxy = crate::generate_galaxy(&db, 1).unwrap();
         let fresh = Campaign::new_galaxy(&db, 1).unwrap().snapshot();

@@ -251,7 +251,7 @@ fn place_stations(
         if placer.stations.len() >= target {
             break;
         }
-        let host = below(placer.rng, placer.bodies.len());
+        let host = placer.rng.below(placer.bodies.len());
         let crowded = placer
             .stations
             .iter()
@@ -428,7 +428,7 @@ impl Placer<'_> {
             if pool.is_empty() {
                 return Err(GenError::NoHost);
             }
-            let host = pool[below(self.rng, pool.len())];
+            let host = pool[self.rng.below(pool.len())];
             for tag in &archetype.site_tags {
                 if !self.bodies[host].tags.contains(tag) {
                     self.bodies[host].tags.push(tag.clone());
@@ -436,7 +436,7 @@ impl Placer<'_> {
             }
             host
         } else {
-            fitting[below(self.rng, fitting.len())]
+            fitting[self.rng.below(fitting.len())]
         };
         self.place_on(archetype, host);
         Ok(())
@@ -546,11 +546,11 @@ impl Owners {
             return self.main.clone();
         }
         if !self.hostile.is_empty() && rng.chance(self.hostile_chance) {
-            return self.hostile[below(rng, self.hostile.len())].clone();
+            return self.hostile[rng.below(self.hostile.len())].clone();
         }
         // Mostly the main faction, sometimes another civil one.
         if self.civil.len() > 1 && rng.chance(0.2) {
-            return self.civil[below(rng, self.civil.len())].clone();
+            return self.civil[rng.below(self.civil.len())].clone();
         }
         self.main.clone()
     }
@@ -580,18 +580,9 @@ fn range(rng: &mut Rng, [low, high]: [f32; 2]) -> f64 {
 }
 
 /// Uniform index below `len` (`len` > 0).
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
-)]
-fn below(rng: &mut Rng, len: usize) -> usize {
-    ((rng.f32() * len as f32) as usize).min(len - 1)
-}
-
 /// Uniform integer in the inclusive range.
 fn int(rng: &mut Rng, [low, high]: [u32; 2]) -> u32 {
-    low + u32::from(index_u16(below(rng, (high - low + 1) as usize)))
+    low + u32::from(index_u16(rng.below((high - low + 1) as usize)))
 }
 
 /// Index of an item drawn with probability proportional to its weight.

@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 /// The schema version this build writes.
-pub const VERSION: u32 = 7;
+pub const VERSION: u32 = 8;
 
 #[derive(Serialize, Deserialize)]
 struct SaveFile {
@@ -333,7 +333,7 @@ mod tests {
         let db = db();
         let campaign = played(&db);
         let text = to_text(&db, &campaign).unwrap();
-        assert!(text.starts_with("(\n    version: 7,"));
+        assert!(text.starts_with("(\n    version: 8,"));
         assert_eq!(from_text(&db, &text).unwrap(), campaign);
     }
 
@@ -378,12 +378,12 @@ mod tests {
         let campaign = played(&db);
         let text = to_text(&db, &campaign).unwrap();
 
-        let newer = text.replacen("version: 7,", "version: 99,", 1);
+        let newer = text.replacen("version: 8,", "version: 99,", 1);
         assert!(matches!(
             from_text(&db, &newer),
             Err(LoadError::TooNew { found: 99, .. })
         ));
-        let older = text.replacen("version: 7,", "version: 1,", 1);
+        let older = text.replacen("version: 8,", "version: 1,", 1);
         assert!(matches!(
             from_text(&db, &older),
             Err(LoadError::Unsupported(1))

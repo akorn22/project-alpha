@@ -79,7 +79,7 @@ mod tests {
 
     fn campaign() -> Campaign {
         let db = alpha_content::fixtures::load().db;
-        Campaign::new_galaxy(&db, 11).unwrap()
+        Campaign::new_galaxy(&db, 13).unwrap()
     }
 
     #[test]
