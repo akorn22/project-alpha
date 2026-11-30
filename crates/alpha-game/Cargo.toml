@@ -12,6 +12,9 @@ path = "src/main.rs"
 
 [features]
 default = []
+# Links Bevy as a shared library for fast dev rebuilds. A binary built with it
+# only starts where `libbevy_dylib` is found, so releases leave it off.
+fast-compile = ["bevy/dynamic_linking"]
 # Local automation bridge for AI-assisted playtesting. Not for distribution.
 dev-bridge = ["bevy/bevy_remote", "dep:serde_json"]
 
@@ -22,10 +25,6 @@ alpha-save.workspace = true
 alpha-sim.workspace = true
 bevy.workspace = true
 serde_json = { workspace = true, optional = true }
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-# Faster incremental builds: Bevy's crates are linked as a dylib in dev.
-bevy = { workspace = true, features = ["dynamic_linking"] }
 
 [lints]
 workspace = true

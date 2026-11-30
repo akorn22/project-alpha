@@ -1,0 +1,5 @@
+[alias]
+# Dev loop with Bevy linked as a shared library (the `fast-compile` feature).
+dev = "run -p alpha-game --features fast-compile"
+dev-bridge = "run -p alpha-game --features fast-compile,dev-bridge"
+dev-test = "test --workspace --features alpha-game/fast-compile"

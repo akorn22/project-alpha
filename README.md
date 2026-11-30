@@ -28,6 +28,11 @@ direnv allow          # or: nix develop
 cargo run -p alpha-game
 ```
 
+`cargo dev` does the same with Bevy linked as a shared library, which makes
+rebuilds much faster (a binary built that way only starts next to
+`libbevy_dylib`, so releases leave it out). `cargo dev-bridge` adds the dev
+bridge, and `cargo dev-test` runs the workspace tests the same way.
+
 Without Nix you need Rust 1.99.1 (see `rust-toolchain.toml`) and Bevy's
 [Linux dependencies](https://github.com/bevyengine/bevy/blob/main/docs/linux_dependencies.md).
 
@@ -99,7 +104,7 @@ For AI-assisted playtesting there is a loopback-only control bridge built on
 Bevy Remote Protocol. It is compiled out of normal builds:
 
 ```sh
-cargo run -p alpha-game --features dev-bridge
+cargo dev-bridge
 python3 tools/alpha_bridge.py state
 python3 tools/alpha_bridge.py shot /tmp/alpha.png
 ```

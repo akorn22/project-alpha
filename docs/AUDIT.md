@@ -222,6 +222,11 @@ jobs.
   enable it in a cargo alias or `.envrc` for dev, and delete the
   target-specific block.
 - **If we skip it:** The first build handed to anyone else won't start.
+- **Status:** Fixed. `fast-compile = ["bevy/dynamic_linking"]` is a feature of
+  `alpha-game`, off by default, and the target-specific dependency is gone.
+  `.cargo/config.toml` has the aliases `cargo dev`, `cargo dev-bridge` and
+  `cargo dev-test`. A release build no longer links `libbevy_dylib` (checked
+  with `ldd`).
 
 ### 8. The same recipe-pricing loop is written twice
 
@@ -271,7 +276,7 @@ before `rename`.
 
 ## Summary
 
-- **Verdict:** 1 to 6 are fixed.
+- **Verdict:** 1 to 7 are fixed.
 - **Lean:** about -45 lines possible, no dependencies to remove.
 - **Not checked:** The game was not launched, so the delivery deadlines in 5
   were read from the code, not timed in play. The combat side (`alpha-sim`,

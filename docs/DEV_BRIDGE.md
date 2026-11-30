@@ -12,7 +12,7 @@ not a shipping feature.
 ## Running
 
 ```sh
-cargo run -p alpha-game --features dev-bridge
+cargo dev-bridge     # cargo run -p alpha-game --features fast-compile,dev-bridge
 ```
 
 The server binds to loopback only and logs:
