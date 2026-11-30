@@ -21,6 +21,10 @@ pub struct Player {
     pub modules: BTreeMap<ModuleId, u32>,
     /// Cargo volume the fleet can carry, from its hulls and fitted holds.
     pub capacity: f64,
+    /// What the fleet's salvage rigs add up to, between 0 and 1 (see
+    /// `Campaign::salvage_factor`); recomputed with the capacity.
+    #[serde(default)]
+    pub salvage: f64,
     /// Credits the player's trades have created (sales) and destroyed
     /// (purchases) so far: the faucet and drain the balance work will tune.
     pub earned: i64,
@@ -56,6 +60,7 @@ impl Player {
             cargo: BTreeMap::new(),
             modules: BTreeMap::new(),
             capacity,
+            salvage: 0.0,
             earned: 0,
             spent: 0,
             fatigue: 0.0,

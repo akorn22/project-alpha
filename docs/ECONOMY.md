@@ -493,6 +493,12 @@ it needs a decision (see the notes in the C3 hand-over).
   fight the player breaks away from leaves nothing. The hold is recomputed for
   the lost ships before the wreckage is made, and taking more than fits is
   allowed.
+* **Salvage rigs** (`UtilityEffect::Salvage { bonus }`: the Salvage Gantry, +30%,
+  and Heavy-Duty Suits, +15%) raise the survival chances and the scrap amount.
+  Rigs across the whole fleet combine as `1 - product(1 - bonus)`, so each one
+  adds less than the last, and the result is multiplied by a cap of 1 (the
+  wreckage rates at most double). A rig goes down with its ship, and the bonus
+  is recomputed with the hold.
 * A destroyed fleet is **rebuilt from goods**: after 12 days a shipyard of its own
   faction builds every hull again, using up the stock its recipes name; with too
   little stock it retries every 4 days. A faction with no yard cannot replace its

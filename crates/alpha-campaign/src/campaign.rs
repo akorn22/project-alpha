@@ -11,7 +11,9 @@ use crate::fleets::{self, FleetId};
 use crate::galaxy::{Galaxy, generate_galaxy};
 use crate::state::SystemState;
 use crate::system::{Location, StationId, System, SystemId};
-use alpha_content::prelude::{ContentDb, EncounterRulesDef, GalaxyDef, ShipSpawn};
+use alpha_content::prelude::{
+    ContentDb, EncounterRulesDef, GalaxyDef, ModuleKind, ShipSpawn, UtilityEffect,
+};
 use glam::DVec2;
 use serde::{Deserialize, Serialize};
 use std::f64::consts::TAU;
@@ -316,20 +318,32 @@ impl Campaign {
             .find(|state| state.location == location)
     }
 
-    /// Recompute the hold's capacity from the fleet's hulls and fitted holds.
-    /// Call it after any refit.
+    /// Recompute the hold's capacity and the salvage rigs' combined bonus from
+    /// the fleet's hulls and fittings. Call it after any refit.
     ///
     /// # Errors
     /// When a ship no longer builds.
     pub fn refresh_capacity(&mut self, db: &ContentDb) -> Result<(), EconomyError> {
         let mut capacity = 0.0;
+        let mut missed = 1.0;
         for ship in &self.ships {
             let build = db
                 .build_ship(ship)
                 .map_err(|error| EconomyError::BadStart(error.to_string()))?;
             capacity += f64::from(build.cargo);
+            for fitting in &ship.loadout {
+                if let Some(module) = db.module(&fitting.module)
+                    && let ModuleKind::Utility {
+                        effect: UtilityEffect::Salvage { bonus },
+                    } = module.effect
+                {
+                    // Each rig only adds to what the others have not covered.
+                    missed *= 1.0 - f64::from(bonus);
+                }
+            }
         }
         self.player.capacity = capacity;
+        self.player.salvage = 1.0 - missed;
         Ok(())
     }
 

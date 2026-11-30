@@ -763,6 +763,7 @@ fn check_module(problems: &mut Vec<ContentError>, db: &ContentDb, module: &Sourc
                     non_negative(capacity) && non_negative(regen),
                 ),
                 UtilityEffect::Cargo { capacity } => ("capacity", capacity, positive(capacity)),
+                UtilityEffect::Salvage { bonus } => ("bonus", bonus, positive(bonus) && bonus < 1.0),
             };
             if !ok {
                 problems.push(invalid(

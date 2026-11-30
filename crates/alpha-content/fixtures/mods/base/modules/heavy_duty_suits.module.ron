@@ -1,0 +1,15 @@
+(
+    kind: "module",
+    id: "base.module.heavy_duty_suits",
+    name: "Heavy-Duty Suits",
+    short_name: "Suits",
+    description: "Armoured work suits and tethers for crews picking through wreckage: +15% salvage (several rigs add up with diminishing returns).",
+    size: small,
+    tags: ["support", "salvage"],
+    mass: 3.0,
+    health: 30.0,
+    grid_dependence: 0.0,
+    recipe: [Good(good: "base.good.components", qty: 3), Good(good: "base.good.metal", qty: 6)],
+    tier: 0,
+    effect: (type: "utility", effect: (type: "salvage", bonus: 0.15)),
+)

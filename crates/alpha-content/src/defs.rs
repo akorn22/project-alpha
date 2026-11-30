@@ -916,6 +916,10 @@ pub enum UtilityEffect {
     InertialDampers { angular_drag_add: f32 },
     /// Adds cargo volume to the ship.
     Cargo { capacity: f32 },
+    /// Improves what the fleet gets out of wreckage. `bonus` (between 0 and 1)
+    /// is one source's share; several sources combine with diminishing
+    /// returns, so stacking them never passes the campaign's cap.
+    Salvage { bonus: f32 },
 }
 
 impl UtilityEffect {
@@ -933,6 +937,7 @@ impl UtilityEffect {
             UtilityEffect::Afterburner { .. } => "afterburner",
             UtilityEffect::InertialDampers { .. } => "inertial dampers",
             UtilityEffect::Cargo { .. } => "cargo hold",
+            UtilityEffect::Salvage { .. } => "salvage rig",
         }
     }
 }
