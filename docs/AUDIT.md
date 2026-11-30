@@ -200,6 +200,13 @@ jobs.
   "generation changed: bump the save VERSION and this hash". The frozen fixture
   mods make that hash stable.
 - **If we skip it:** A tuning tweak quietly corrupts loaded campaigns.
+- **Status:** Fixed. `generation_has_not_changed_since_the_save_version` in
+  `snapshot.rs` hashes (FNV-1a, so it is the same everywhere) the Debug text of
+  `generate_galaxy(fixture_db, 1)` and of a fresh campaign's snapshot, and fails
+  with "bump alpha_save::VERSION and put this hash in HASH". It was checked to
+  be stable over runs and to fail when a generator constant changes. Floating
+  point maths (orbits) could differ on another platform's libm; if the test ever
+  fails there without a generator change, that is the cause.
 
 ### 7. Release builds link Bevy as a shared library
 
@@ -264,7 +271,7 @@ before `rename`.
 
 ## Summary
 
-- **Verdict:** 1 to 5 are fixed.
+- **Verdict:** 1 to 6 are fixed.
 - **Lean:** about -45 lines possible, no dependencies to remove.
 - **Not checked:** The game was not launched, so the delivery deadlines in 5
   were read from the code, not timed in play. The combat side (`alpha-sim`,

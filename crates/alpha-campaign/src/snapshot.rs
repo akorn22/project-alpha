@@ -474,4 +474,28 @@ mod tests {
             Err(RestoreError::Mismatch(_))
         ));
     }
+
+    /// FNV-1a: the same on every platform and Rust version, unlike the
+    /// standard library's hasher.
+    fn fnv(text: &str) -> u64 {
+        text.bytes().fold(0xCBF2_9CE4_8422_2325, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01B3)
+        })
+    }
+
+    /// A save keeps only what changed and generates the rest again, so any
+    /// change to the generators silently moves old saves onto a different
+    /// galaxy.
+    #[test]
+    fn generation_has_not_changed_since_the_save_version() {
+        const HASH: u64 = 0x5D62_7567_D805_6D0F;
+        let db = db();
+        let galaxy = crate::generate_galaxy(&db, 1).unwrap();
+        let fresh = Campaign::new_galaxy(&db, 1).unwrap().snapshot();
+        let hash = fnv(&format!("{galaxy:?}\n{fresh:?}"));
+        assert_eq!(
+            hash, HASH,
+            "generation changed ({hash:#018x}): bump alpha_save::VERSION and put this hash in HASH"
+        );
+    }
 }
