@@ -268,15 +268,24 @@ by modification time, even if `slot.info` is an error (old format or damaged),
 and older loadable saves are ignored. Pick the newest slot whose `info` is
 `Ok`, and show "(no save)" when there is none.
 
+**Status:** Fixed. `alpha_save::newest_loadable` picks the newest slot whose
+`info` is `Ok`; Continue loads it and its row says "(no save)" when none is
+readable (the Load row still shows the broken ones, so they can be deleted).
+
 ### 11. Saves are not flushed to disk before the rename
 
 `crates/alpha-save/src/lib.rs:146-157`. A power cut right after saving to a new
 slot can leave an empty file. Write through a `File` and call `sync_all()`
 before `rename`.
 
+**Status:** Fixed. `write` creates the temporary file, writes it, calls
+`sync_all()` and only then renames; the folder is synced afterwards as a best
+effort (`shortcut:` comment, since opening a folder is not possible on every
+platform).
+
 ## Summary
 
-- **Verdict:** 1 to 7 are fixed.
+- **Verdict:** 1 to 7, 10 and 11 are fixed.
 - **Lean:** about -45 lines possible, no dependencies to remove.
 - **Not checked:** The game was not launched, so the delivery deadlines in 5
   were read from the code, not timed in play. The combat side (`alpha-sim`,

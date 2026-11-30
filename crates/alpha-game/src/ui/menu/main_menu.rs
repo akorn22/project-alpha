@@ -60,7 +60,9 @@ fn setup(
             )
         },
     );
-    let no_save = alpha_save::slots(&save_dir()).is_empty();
+    let saves = alpha_save::slots(&save_dir());
+    let no_save = saves.is_empty();
+    let no_continue = alpha_save::newest_loadable(&saves).is_none();
     let root = spawn_root(&mut commands, AppState::MainMenu);
     commands.entity(root).with_children(|root| {
         spawn_heading(root, "PROJECT ALPHA", kit::size::WORDMARK);
@@ -73,7 +75,12 @@ fn setup(
         root.spawn((node, background, outline))
             .with_children(|panel| {
                 for (index, item) in ITEMS.iter().enumerate() {
-                    let text = if matches!(index, CONTINUE | 3) && no_save {
+                    let missing = if index == CONTINUE {
+                        no_continue
+                    } else {
+                        index == 3 && no_save
+                    };
+                    let text = if missing {
                         format!("{item} (no save)")
                     } else {
                         (*item).to_owned()
@@ -115,8 +122,9 @@ fn continue_campaign(
         "No content is loaded.".clone_into(&mut message.0);
         return;
     };
-    // The newest save, the autosave included.
-    let Some(slot) = alpha_save::slots(&save_dir()).into_iter().next() else {
+    // The newest save this build can read, the autosave included.
+    let slots = alpha_save::slots(&save_dir());
+    let Some(slot) = alpha_save::newest_loadable(&slots) else {
         "There is no save to continue.".clone_into(&mut message.0);
         return;
     };

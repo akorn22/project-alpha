@@ -17,7 +17,7 @@ use alpha_content::ContentDb;
 use ron::ser::PrettyConfig;
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -151,8 +151,18 @@ pub fn write(path: &Path, text: &str) -> Result<(), SaveError> {
         fs::create_dir_all(folder)?;
     }
     let temporary = path.with_extension("ron.tmp");
-    fs::write(&temporary, text)?;
+    let mut file = fs::File::create(&temporary)?;
+    file.write_all(text.as_bytes())?;
+    // On disk before the rename, so a power cut cannot leave an empty save.
+    file.sync_all()?;
+    drop(file);
     fs::rename(&temporary, path)?;
+    // shortcut: making the rename itself durable is best effort (opening a
+    // folder is not possible on every platform);
+    let folder = path.parent().filter(|f| !f.as_os_str().is_empty());
+    if let Ok(folder) = fs::File::open(folder.unwrap_or(Path::new("."))) {
+        let _ = folder.sync_all();
+    }
     Ok(())
 }
 
@@ -228,6 +238,13 @@ pub fn slots(dir: &Path) -> Vec<Slot> {
             .then_with(|| a.name.cmp(&b.name))
     });
     found
+}
+
+/// The newest slot of `slots` (as [`slots`] lists them, newest first) that
+/// this build can read.
+#[must_use]
+pub fn newest_loadable(slots: &[Slot]) -> Option<&Slot> {
+    slots.iter().find(|slot| slot.info.is_ok())
 }
 
 /// A save is several megabytes, so a save of this version is parsed once; only
@@ -426,14 +443,24 @@ mod tests {
                 .is_err()
         );
 
-        let old = to_text(&db, &campaign)
-            .unwrap()
-            .replacen(&format!("version: {VERSION},"), "version: 1,", 1);
+        let old = to_text(&db, &campaign).unwrap().replacen(
+            &format!("version: {VERSION},"),
+            "version: 1,",
+            1,
+        );
         fs::write(dir.join("old.ron"), old).unwrap();
         let listed = slots(&dir);
         let old = listed.iter().find(|s| s.name == "old").unwrap();
         assert_eq!(old.info, Err("old format (version 1)".to_owned()));
         fs::remove_file(dir.join("old.ron")).unwrap();
+        let listed = slots(&dir);
+        assert_eq!(listed[0].name, "broken", "the newest file is unreadable");
+        assert_eq!(
+            newest_loadable(&listed).map(|slot| slot.name.as_str()),
+            Some("second one"),
+            "Continue skips it"
+        );
+        assert!(newest_loadable(&listed[..1]).is_none());
 
         assert_eq!(load_slot(&db, &dir, "second one").unwrap(), campaign);
         delete_slot(&dir, "first").unwrap();
