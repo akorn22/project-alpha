@@ -1285,13 +1285,6 @@ fn task_text(db: &ContentDb, campaign: &Campaign, contract: &Contract) -> String
     }
 }
 
-/// The day a contract runs out.
-fn deadline_day(contract: &Contract) -> u64 {
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let by = contract.deadline.max(0.0).floor() as u64;
-    by
-}
-
 fn job_row(
     db: &ContentDb,
     campaign: &Campaign,
@@ -1308,8 +1301,8 @@ fn job_row(
         icon: Icon::None,
         title: task_text(db, campaign, contract),
         detail: format!(
-            "by day {}  |  +{:.0} standing",
-            deadline_day(contract),
+            "{}  |  +{:.0} standing",
+            campaign.time_limit(contract).trim_start(),
             contract.standing
         ),
         price: format!("{} cr", contract.reward),
@@ -2047,7 +2040,7 @@ fn ware_card(dock: &Dock<'_>, db: &ContentDb, thing: &Thing) -> Option<Card> {
                     "pays {} cr and {:.0} standing",
                     contract.reward, contract.standing
                 ))
-                .dim(format!("due by day {}", deadline_day(&contract)))
+                .dim(format!("due{}", campaign.time_limit(&contract)))
         }
     })
 }

@@ -167,6 +167,14 @@ save menus and the map.
   can stay as a known limit with a `shortcut:` comment.
 - **If we skip it:** Players take jobs they cannot finish and lose standing
   for it.
+- **Status:** Fixed. A `Contract` now has `expires` (when the offer leaves the
+  board), `allowed` (days once taken) and `deadline` (set when taken).
+  `take_contract` works the time out as `delivery_days + delivery_slack ×
+  (taking station -> nearest station with the goods + that station -> asking
+  station)`; it falls back to the posted figure if nothing holds the goods. The
+  source is still not tracked afterwards (stock that is gone by arrival does not
+  extend the time), which is the known limit. Offers show "within N days",
+  held jobs "by day N". Save version 7.
 
 Boards are not refreshed on docking. `refresh_contracts` runs once per game
 day in `Campaign::step` (`campaign.rs:414-419`), and no time passes while
@@ -256,8 +264,7 @@ before `rename`.
 
 ## Summary
 
-- **Verdict:** Fix 5 first: it makes some delivery jobs impossible to finish.
-  1, 2, 3 and 4 are fixed.
+- **Verdict:** 1 to 5 are fixed.
 - **Lean:** about -45 lines possible, no dependencies to remove.
 - **Not checked:** The game was not launched, so the delivery deadlines in 5
   were read from the code, not timed in play. The combat side (`alpha-sim`,

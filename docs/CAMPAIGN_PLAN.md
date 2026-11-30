@@ -636,9 +636,11 @@ Added after playing step 5.
 * A galaxy of 15 to 30 systems with traders crossing costs about ten times the
   simulation time of one without, still well under a frame at x100.
 * Deliveries (C9) take their source from the whole galaxy. The reward's
-  distance is the flight at cruise speed; the deadline is `delivery_days` (now
-  5) plus `delivery_slack` (1.5) times the flight there and back, so a delivery
-  can be fetched after accepting it. A station asks only if some open station
+  distance is the flight at cruise speed; the time allowed counts from taking
+  the job and is `delivery_days` (now 5) plus `delivery_slack` (1.5) times the
+  flight from where it was taken to the nearest station with the goods and on to
+  the asking station (the offer itself leaves the board after the posted time),
+  so a delivery can be fetched after accepting it. A station asks only if some open station
   has the goods.
 * Known gaps: traders know every market at once; a trader destroyed in transit
   is not rebuilt; the pirate beside the start yard stands.

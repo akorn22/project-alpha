@@ -1,4 +1,4 @@
-//! Saving and restoring a campaign (save format 6, DECISIONS 0035, 0037, 0038 and 0040).
+//! Saving and restoring a campaign (save format 7, DECISIONS 0035, 0037, 0038 and 0040).
 //!
 //! Every star system and interstellar space are pure functions of their seeds
 //! and the content, so a snapshot holds only what has changed since a fresh

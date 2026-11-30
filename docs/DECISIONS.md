@@ -919,7 +919,9 @@ distance, so the player had to hold the goods before accepting it.
   any open station in the galaxy has that much. The distance behind the premium
   is the flight at cruise speed. The time allowed is `delivery_days` plus
   `delivery_slack` times the flight there and back, so it can be done after
-  accepting.
+  accepting. (Since the second audit the clock starts when the job is taken
+  and the flight counted is from the taking station to the goods and on to
+  the asking station; the offer keeps its own expiry date.)
 * **Save format 3:** plans of traders in flight are saved; older saves are
   refused (0037).
 

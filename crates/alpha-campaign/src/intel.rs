@@ -145,7 +145,7 @@ impl Campaign {
         self.player
             .seen
             .iter()
-            .filter(|offer| offer.deadline > self.day)
+            .filter(|offer| offer.expires > self.day)
             .filter(|offer| !self.player.contracts.iter().any(|held| held.id == offer.id))
             .filter(|offer| {
                 offer.system != self.here.location
@@ -201,7 +201,7 @@ mod tests {
         campaign.docked().unwrap().take_contract(ids[0]).unwrap();
         assert_eq!(campaign.pinned_jobs()[0].id, ids[0], "pinned, now held");
 
-        campaign.day = campaign.contracts()[0].deadline + 1.0;
+        campaign.day = campaign.contracts()[0].deadline.unwrap() + 1.0;
         campaign.refresh_contracts();
         assert_eq!(campaign.pinned_jobs().len(), 0);
         assert!(!campaign.is_pinned(ids[0]), "the pin went with the job");
