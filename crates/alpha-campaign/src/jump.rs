@@ -71,13 +71,14 @@ pub(crate) fn crossing_days(
 }
 
 impl Campaign {
-    /// Cruise speed where the fleet is.
+    /// Cruise speed where the fleet is, slowed by an overloaded hold.
     #[must_use]
     pub fn cruise_speed(&self) -> f64 {
-        match self.here.location {
+        let base = match self.here.location {
             Location::Interstellar => CRUISE_SPEED * f64::from(self.galaxy.interstellar_speed),
             Location::System(_) => CRUISE_SPEED,
-        }
+        };
+        base * self.speed_factor()
     }
 
     /// Whether the fleet is beyond its system's shell, where it can jump out.
@@ -181,7 +182,7 @@ impl Campaign {
         };
         self.galactic(system, self.day)?;
         let space = &self.place(Location::Interstellar)?.system;
-        let speed = CRUISE_SPEED * f64::from(self.galaxy.interstellar_speed);
+        let speed = CRUISE_SPEED * f64::from(self.galaxy.interstellar_speed) * self.speed_factor();
         Some(transit_days(space, from, system, self.day, speed))
     }
 }

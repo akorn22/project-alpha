@@ -13,6 +13,7 @@ pub mod encounter;
 pub mod fleets;
 pub mod galaxy;
 pub mod generate;
+pub mod hold;
 pub mod intel;
 pub mod jump;
 pub mod log;
