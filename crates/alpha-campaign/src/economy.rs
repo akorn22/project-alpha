@@ -535,6 +535,9 @@ impl Economy {
         step: f64,
         units: u32,
     ) -> f64 {
+        // A bought unit is priced at the stock it leaves behind, so selling
+        // it back hits the same stock level and never pays more.
+        let amount = if buying { amount - 1.0 } else { amount };
         let target = station.stock[good].base_target * station.scale();
         let friendly = self.friendly.contains(&station.owner);
         let half_spread = self.rules.spread
@@ -982,6 +985,40 @@ mod tests {
             0.0,
             "an empty order is free"
         );
+    }
+
+    #[test]
+    fn buying_and_selling_back_never_earns_money() {
+        let db = db();
+        let metal = id("metal");
+        for size in [0.01, 0.05, 0.2, 0.5, 1.0, 2.0] {
+            for friendly in [false, true] {
+                let mut economy = lone(&db, "refinery", size);
+                if friendly {
+                    let owner = economy.stations[0].owner.clone();
+                    economy.friendly.insert(owner);
+                }
+                for fill in [0.3, 0.7, 1.0, 1.5] {
+                    let stock = economy.stations[0].stock.get_mut(&metal).unwrap();
+                    stock.amount = stock.base_target * size * fill;
+                    let available = economy.max_buy(StationId(0), &metal);
+                    for units in [1, 2, 5, 40] {
+                        if units > available {
+                            continue;
+                        }
+                        let paid = economy.buy_cost(StationId(0), &metal, units).unwrap();
+                        let mut after = economy.clone();
+                        after.stations[0].stock.get_mut(&metal).unwrap().amount -=
+                            f64::from(units);
+                        let got = after.sell_income(StationId(0), &metal, units).unwrap();
+                        assert!(
+                            got <= paid,
+                            "size {size} friendly {friendly} fill {fill}: bought {units} for {paid}, sold back for {got}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]
