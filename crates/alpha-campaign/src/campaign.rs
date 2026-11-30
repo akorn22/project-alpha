@@ -163,6 +163,9 @@ pub struct Campaign {
     pub ships: Vec<ShipSpawn>,
     /// The fight under way, if any; the clock stands still meanwhile.
     pub(crate) encounter: Option<crate::encounter::EncounterState>,
+    /// What the last won fight left, until the player takes or leaves it; the
+    /// clock stands still meanwhile.
+    pub(crate) wreckage: Option<crate::salvage::Wreckage>,
     /// Fleeing and fatigue rules, from the content.
     pub(crate) rules: EncounterRulesDef,
     /// Interstellar travel rules, from the content.
@@ -277,6 +280,7 @@ impl Campaign {
             player,
             ships: start.ships.clone(),
             encounter: None,
+            wreckage: None,
             rules: encounter_rules(db),
             galaxy: galaxy_rules(db),
             next_contract: 0,
@@ -394,7 +398,7 @@ impl Campaign {
     /// selected target. Nothing changes while paused or during an encounter.
     pub fn step(&mut self, steer: DVec2) {
         let dt = self.speed.step_days();
-        if dt == 0.0 || self.encounter.is_some() {
+        if dt == 0.0 || self.encounter.is_some() || self.wreckage.is_some() {
             return;
         }
         self.day += dt;

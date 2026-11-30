@@ -485,10 +485,14 @@ it needs a decision (see the notes in the C3 hand-over).
   game tallies which ships are alive at the end of every frame and applies the
   result: dead ships leave the fleet (their fitted modules go with them), spare
   modules stay, and the hold is recomputed.
-* A destroyed enemy fleet pays **salvage** (4% of its hulls' ingredient value, a
-  placeholder; 20% made one corvette worth three starting purses) and its cargo
-  goes into the player's hold as far as it fits. Salvage is a credit faucet, like
-  selling goods.
+* A destroyed enemy fleet leaves **wreckage** instead of paying credits: 60% of
+  its cargo units survive, 40% of the fitted modules of every ship that died on
+  either side survive (they become spare modules), and each dead hull and module
+  gives back 10% of its recipe goods as scrap (placeholders to tune). The clock
+  stands still until the player takes what they want and leaves the rest. A
+  fight the player breaks away from leaves nothing. The hold is recomputed for
+  the lost ships before the wreckage is made, and taking more than fits is
+  allowed.
 * A destroyed fleet is **rebuilt from goods**: after 12 days a shipyard of its own
   faction builds every hull again, using up the stock its recipes name; with too
   little stock it retries every 4 days. A faction with no yard cannot replace its

@@ -1,4 +1,4 @@
-//! Saving and restoring a campaign (save format 5, DECISIONS 0035, 0037, 0038 and 0040).
+//! Saving and restoring a campaign (save format 6, DECISIONS 0035, 0037, 0038 and 0040).
 //!
 //! Every star system and interstellar space are pure functions of their seeds
 //! and the content, so a snapshot holds only what has changed since a fresh
@@ -71,6 +71,9 @@ pub struct Snapshot {
     pub log: Vec<crate::log::LogEntry>,
     #[serde(default)]
     pub toasted: usize,
+    /// Wreckage the player has not picked through yet.
+    #[serde(default)]
+    pub wreckage: Option<crate::salvage::Wreckage>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -245,6 +248,7 @@ impl Campaign {
             contracts_day: self.contracts_day,
             log: self.log.clone(),
             toasted: self.toasted,
+            wreckage: self.wreckage.clone(),
         }
     }
 
@@ -305,6 +309,17 @@ impl Campaign {
         {
             return mismatch("the fleet is docked at a station that does not exist");
         }
+        if let Some(wreckage) = &snapshot.wreckage {
+            for lot in wreckage.lots.keys() {
+                let known = match lot {
+                    crate::salvage::Lot::Good(good) => here.economy.goods.contains_key(good),
+                    crate::salvage::Lot::Module(module) => db.module(module).is_some(),
+                };
+                if !known {
+                    return mismatch("the wreckage holds something the content does not have");
+                }
+            }
+        }
         let mut campaign = Self {
             galaxy_seed: snapshot.galaxy_seed,
             here,
@@ -316,6 +331,7 @@ impl Campaign {
             player: snapshot.player,
             ships: snapshot.ships,
             encounter: None,
+            wreckage: snapshot.wreckage,
             rules: crate::campaign::encounter_rules(db),
             galaxy: crate::campaign::galaxy_rules(db),
             next_contract: snapshot.next_contract,
@@ -383,6 +399,7 @@ mod tests {
         let victim = campaign.here.fleets[0].id;
         let ships = campaign.here.fleets[0].ships.len();
         campaign.resolve_battle(
+            db,
             victim,
             &BattleResult {
                 player_alive: vec![true; campaign.ships.len()],

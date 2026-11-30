@@ -174,16 +174,11 @@ fn end_round(
         next.set(AppState::MainMenu);
         return;
     };
-    let Some(after) = campaign.0.finish_round(&tally.0) else {
+    let Some(after) = campaign.0.finish_round(content.db(), &tally.0) else {
         // Both sides have ships left: back to the pre-battle screen.
         next.set(AppState::Campaign);
         return;
     };
-    if !after.fleet_lost
-        && let Err(error) = campaign.0.refresh_capacity(content.db())
-    {
-        warn!(%error, "could not recompute the hold after the fight");
-    }
     report.open(&mut campaign.0, "You broke away.", after);
     next.set(AppState::Campaign);
 }
@@ -192,12 +187,9 @@ fn end_round(
 /// was destroyed.
 pub(super) fn aftermath_text(lead: &str, after: &Aftermath) -> String {
     let mut text = if after.enemy_destroyed {
-        format!("Enemy fleet destroyed. Salvage {} credits.", after.salvage)
+        "Enemy fleet destroyed.".to_owned()
     } else if after.enemy_ships_destroyed > 0 {
-        format!(
-            "{lead} {} enemy ship(s) destroyed. Salvage {} credits.",
-            after.enemy_ships_destroyed, after.salvage
-        )
+        format!("{lead} {} enemy ship(s) destroyed.", after.enemy_ships_destroyed)
     } else {
         lead.to_owned()
     };

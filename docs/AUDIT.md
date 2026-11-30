@@ -68,6 +68,10 @@ save menus and the map.
   the overflow is the simplest.
 - **If we skip it:** Losing a cargo ship costs nothing, and players can carry
   many times their hold.
+- **Status:** Model side fixed. `resolve_battle` takes `db` and recomputes the
+  hold right after removing the dead ships; loot is no longer loaded, it is
+  left as wreckage (`salvage.rs`) the player picks from, and picking may exceed
+  the hold. The salvage screen and the overload speed penalty are not built yet.
 
 ### 3. Entering a system from the galaxy map does not rebuild the screen
 

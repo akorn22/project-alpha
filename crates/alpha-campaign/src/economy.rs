@@ -518,6 +518,38 @@ impl Economy {
         }
     }
 
+    /// The goods `item` is made of, a family ingredient as the cheapest good
+    /// of that family at its grade or better. An ingredient no good fills is
+    /// left out.
+    #[must_use]
+    pub fn recipe_goods(&self, item: &Item) -> Vec<(GoodId, u32)> {
+        let Some(info) = self.items.get(item) else {
+            return Vec::new();
+        };
+        info.recipe
+            .iter()
+            .filter_map(|ingredient| {
+                let good = match ingredient {
+                    Ingredient::Good { good, .. } => {
+                        self.goods.contains_key(good).then(|| good.clone())
+                    }
+                    Ingredient::Family {
+                        family, min_grade, ..
+                    } => self
+                        .goods
+                        .iter()
+                        .filter(|(_, good)| {
+                            good.family.as_deref() == Some(family.as_str())
+                                && good.grade >= *min_grade
+                        })
+                        .min_by(|a, b| a.1.base_value.total_cmp(&b.1.base_value))
+                        .map(|(id, _)| id.clone()),
+                };
+                good.map(|good| (good, ingredient.qty()))
+            })
+            .collect()
+    }
+
     /// Price of one unit when the station holds `amount` of `good`.
     fn unit_price(&self, station: &StationState, good: &GoodId, amount: f64, buying: bool) -> f64 {
         self.run_price(station, good, amount, buying, 1.0, 1)
@@ -1008,8 +1040,7 @@ mod tests {
                         }
                         let paid = economy.buy_cost(StationId(0), &metal, units).unwrap();
                         let mut after = economy.clone();
-                        after.stations[0].stock.get_mut(&metal).unwrap().amount -=
-                            f64::from(units);
+                        after.stations[0].stock.get_mut(&metal).unwrap().amount -= f64::from(units);
                         let got = after.sell_income(StationId(0), &metal, units).unwrap();
                         assert!(
                             got <= paid,

@@ -245,10 +245,13 @@ mod tests {
             .len();
         assert!(matches!(campaign.fight(&db), Some(FightStart::Round(_))));
         let fleeing = campaign.round().unwrap().player_slots().len();
-        campaign.finish_round(&RoundResult {
-            player: vec![Fate::Survived(None); fleeing],
-            enemy: vec![Fate::Destroyed; ships],
-        });
+        campaign.finish_round(
+            &db,
+            &RoundResult {
+                player: vec![Fate::Survived(None); fleeing],
+                enemy: vec![Fate::Destroyed; ships],
+            },
+        );
         assert_eq!(campaign.band(&faction), Band::Hostile);
         assert!(campaign.here.economy.is_hostile(&faction));
         // Hostile stations of that faction now refuse the player.

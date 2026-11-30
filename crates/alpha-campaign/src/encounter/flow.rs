@@ -691,7 +691,7 @@ impl Campaign {
                 ^ u64::from(encounter.rounds()),
         );
         if rng.chance(chance) {
-            let after = self.close(&encounter.core);
+            let after = self.close(db, &encounter.core);
             let stun = self.day + f64::from(self.rules.stun_days);
             match fleer {
                 Side::Player => {
@@ -740,12 +740,11 @@ impl Campaign {
     /// Apply a round's result: damage stays on the survivors, and the encounter
     /// goes back to its pre-battle phase while both sides have ships left.
     /// When one side has none, the encounter ends and its aftermath (losses,
-    /// salvage, loot) is returned. The caller recomputes the hold with
-    /// [`Campaign::refresh_capacity`] afterwards.
+    /// wreckage) is returned.
     ///
     /// # Panics
     /// If the result does not match the round's slots.
-    pub fn finish_round(&mut self, result: &RoundResult) -> Option<Aftermath> {
+    pub fn finish_round(&mut self, db: &ContentDb, result: &RoundResult) -> Option<Aftermath> {
         let Some(EncounterState::Round(round)) = self.encounter.take() else {
             return None;
         };
@@ -771,13 +770,13 @@ impl Campaign {
                 self.encounter = Some(EncounterState::PreBattle(encounter));
                 None
             }
-            AfterRound::Over(core) => Some(self.close(&core)),
+            AfterRound::Over(core) => Some(self.close(db, &core)),
         }
     }
 
     /// Call off a fight the player started before any round. The other fleet
     /// keeps its distance for a while, as after any fight.
-    pub fn withdraw(&mut self) -> Option<Aftermath> {
+    pub fn withdraw(&mut self, db: &ContentDb) -> Option<Aftermath> {
         let Some(EncounterState::PreBattle(encounter)) = &self.encounter else {
             return None;
         };
@@ -786,11 +785,11 @@ impl Campaign {
         }
         let core = encounter.core.clone();
         self.encounter = None;
-        Some(self.close(&core))
+        Some(self.close(db, &core))
     }
 
-    /// End the encounter: remove the destroyed, pay salvage, take loot.
-    fn close(&mut self, core: &Core) -> Aftermath {
+    /// End the encounter: remove the destroyed, leave the wreckage of a win.
+    fn close(&mut self, db: &ContentDb, core: &Core) -> Aftermath {
         let alive = |statuses: &[Status]| -> Vec<bool> {
             statuses
                 .iter()
@@ -806,6 +805,7 @@ impl Campaign {
             .find(|f| f.id == core.fleet)
             .map(|f| f.faction.clone());
         let mut after = self.resolve_battle(
+            db,
             core.fleet,
             &BattleResult {
                 player_alive: alive(&core.player),
@@ -1037,10 +1037,13 @@ pub(crate) mod tests {
         let enemies = enemy_ships(&campaign, pirate);
         let mut enemy = survived(enemies);
         enemy[0] = Fate::Destroyed;
-        let after = campaign.finish_round(&RoundResult {
-            player: vec![Fate::Survived(Some(hurt.clone()))],
-            enemy,
-        });
+        let after = campaign.finish_round(
+            &db,
+            &RoundResult {
+                player: vec![Fate::Survived(Some(hurt.clone()))],
+                enemy,
+            },
+        );
         assert_eq!(campaign.ships[0].condition, None);
         assert_eq!(campaign.ships[1].condition, Some(hurt));
         if enemies > 1 {
@@ -1060,13 +1063,20 @@ pub(crate) mod tests {
         let enemies = enemy_ships(&campaign, pirate);
         let credits = campaign.player.credits;
         let after = campaign
-            .finish_round(&RoundResult {
-                player: vec![Fate::Destroyed, Fate::Survived(None)],
-                enemy: vec![Fate::Destroyed; enemies],
-            })
+            .finish_round(
+                &db,
+                &RoundResult {
+                    player: vec![Fate::Destroyed, Fate::Survived(None)],
+                    enemy: vec![Fate::Destroyed; enemies],
+                },
+            )
             .expect("the pirates are gone");
         assert!(after.enemy_destroyed && after.ships_lost == 1 && !after.fleet_lost);
-        assert!(campaign.player.credits > credits, "salvage");
+        assert_eq!(
+            campaign.player.credits, credits,
+            "salvage is picked, not paid"
+        );
+        assert!(after.wreckage && campaign.wreckage().is_some());
         assert_eq!(campaign.ships.len(), 1);
         assert!(campaign.encounter().is_none());
     }
@@ -1092,10 +1102,13 @@ pub(crate) mod tests {
             modules: Vec::new(),
         };
         let after = campaign
-            .finish_round(&RoundResult {
-                player: vec![Fate::Destroyed, Fate::Survived(Some(hurt.clone()))],
-                enemy: vec![Fate::Destroyed; enemy_before.len()],
-            })
+            .finish_round(
+                &db,
+                &RoundResult {
+                    player: vec![Fate::Destroyed, Fate::Survived(Some(hurt.clone()))],
+                    enemy: vec![Fate::Destroyed; enemy_before.len()],
+                },
+            )
             .unwrap();
         assert_eq!(after.lost, vec![ours[0].clone()]);
         assert_eq!(after.destroyed, enemy_before);
@@ -1117,10 +1130,13 @@ pub(crate) mod tests {
         campaign.pre_battle().unwrap().set_deployed(1, false);
         round_started(campaign.fight(&db));
         let enemies = enemy_ships(&campaign, pirate);
-        let after = campaign.finish_round(&RoundResult {
-            player: vec![Fate::Destroyed],
-            enemy: survived(enemies),
-        });
+        let after = campaign.finish_round(
+            &db,
+            &RoundResult {
+                player: vec![Fate::Destroyed],
+                enemy: survived(enemies),
+            },
+        );
         assert!(after.is_none());
         let encounter = campaign.pre_battle().unwrap();
         assert_eq!(encounter.player(), &[Status::Destroyed, Status::Reserve]);
@@ -1128,7 +1144,7 @@ pub(crate) mod tests {
         assert!(!encounter.set_deployed(0, true), "the destroyed stay down");
         assert!(encounter.set_deployed(1, true) && encounter.can_fight());
         assert!(!encounter.can_withdraw(), "a round was fought");
-        assert_eq!(campaign.withdraw(), None);
+        assert_eq!(campaign.withdraw(&db), None);
     }
 
     #[test]
@@ -1136,7 +1152,7 @@ pub(crate) mod tests {
         let db = db();
         let (mut campaign, pirate) = beside_pirate(&db);
         campaign.attack_for_test(&db, pirate);
-        let after = campaign.withdraw().unwrap();
+        let after = campaign.withdraw(&db).unwrap();
         assert!(!after.enemy_destroyed && after.ships_lost == 0);
         assert!(campaign.encounter().is_none());
         let fleet = campaign
@@ -1189,10 +1205,13 @@ pub(crate) mod tests {
 
         // The result covers the reinforcement's slot too.
         let enemies = enemy_ships(&campaign, pirate);
-        let after = campaign.finish_round(&RoundResult {
-            player: vec![Fate::Survived(None), Fate::Destroyed],
-            enemy: vec![Fate::Destroyed; enemies],
-        });
+        let after = campaign.finish_round(
+            &db,
+            &RoundResult {
+                player: vec![Fate::Survived(None), Fate::Destroyed],
+                enemy: vec![Fate::Destroyed; enemies],
+            },
+        );
         assert_eq!(after.unwrap().ships_lost, 1);
     }
 
@@ -1208,10 +1227,13 @@ pub(crate) mod tests {
             armor: Vec::new(),
             modules: Vec::new(),
         };
-        let after = campaign.finish_round(&RoundResult {
-            player: vec![Fate::Retreated(Some(hurt.clone())), Fate::Destroyed],
-            enemy: survived(enemies),
-        });
+        let after = campaign.finish_round(
+            &db,
+            &RoundResult {
+                player: vec![Fate::Retreated(Some(hurt.clone())), Fate::Destroyed],
+                enemy: survived(enemies),
+            },
+        );
         assert!(after.is_none(), "the retreated ship can fight again");
         assert_eq!(campaign.ships[0].condition, Some(hurt));
         let encounter = campaign.pre_battle().unwrap();
@@ -1325,10 +1347,13 @@ pub(crate) mod tests {
             "the first round is free"
         );
         let enemies = enemy_ships(&campaign, pirate);
-        campaign.finish_round(&RoundResult {
-            player: vec![Fate::Retreated(None), Fate::Retreated(None)],
-            enemy: survived(enemies),
-        });
+        campaign.finish_round(
+            &db,
+            &RoundResult {
+                player: vec![Fate::Retreated(None), Fate::Retreated(None)],
+                enemy: survived(enemies),
+            },
+        );
         round_started(campaign.fight(&db));
         assert!((campaign.player.fatigue - 1.0).abs() < 1e-9);
         assert!((fleet(&campaign, pirate).fatigue - 1.0).abs() < 1e-9);

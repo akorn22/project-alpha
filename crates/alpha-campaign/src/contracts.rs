@@ -635,15 +635,15 @@ mod tests {
         let players = campaign.round().unwrap().player_slots().len();
         let credits = campaign.player.credits;
         let after = campaign
-            .finish_round(&RoundResult {
-                player: vec![Fate::Survived(None); players],
-                enemy: vec![Fate::Destroyed; enemies],
-            })
+            .finish_round(
+                &db,
+                &RoundResult {
+                    player: vec![Fate::Survived(None); players],
+                    enemy: vec![Fate::Destroyed; enemies],
+                },
+            )
             .unwrap();
-        assert_eq!(
-            campaign.player.credits,
-            credits + after.salvage + offer.reward
-        );
+        assert_eq!(campaign.player.credits, credits + offer.reward);
         assert_eq!(after.bounties.len(), 1);
         assert_eq!(after.bounties[0].1, offer.reward);
         assert_eq!(campaign.contracts().len(), 0);

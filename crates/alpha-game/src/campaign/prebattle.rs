@@ -379,7 +379,7 @@ fn screen_input(
     }
     let call_off = keys.just_pressed(KeyCode::Escape) || action == Some(Action::CallOff);
     if call_off && encounter.can_withdraw() {
-        if let Some(after) = campaign.0.withdraw() {
+        if let Some(after) = campaign.0.withdraw(content.db()) {
             report.open(&mut campaign.0, "You called off the attack.", after);
         }
         return;

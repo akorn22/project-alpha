@@ -79,6 +79,7 @@ fn input(
     keys: Res<ButtonInput<KeyCode>>,
     mut requested: ResMut<Requested>,
     mut report: ResMut<Report>,
+    mut campaign: ResMut<ActiveCampaign>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     let Some(shown) = &report.0 else {
@@ -102,6 +103,11 @@ fn input(
         // Entering the title screen drops the campaign.
         info!("the whole fleet was lost; the campaign is over");
         next.set(AppState::MainMenu);
+    }
+    // Until the salvage screen exists, closing the report takes all of it.
+    if let Some(wreckage) = campaign.0.wreckage() {
+        let all = wreckage.lots.clone();
+        campaign.0.take_wreckage(&all);
     }
     report.0 = None;
 }
@@ -217,17 +223,11 @@ fn gains(
     after: &Aftermath,
 ) -> Vec<(String, Color)> {
     let mut lines = Vec::new();
-    if after.salvage > 0 {
-        lines.push((format!("Salvage    +{} cr", after.salvage), GOOD));
+    if after.wreckage {
+        lines.push(("Wreckage   left to pick through".to_owned(), GOOD));
     }
     for (what, reward) in &after.bounties {
         lines.push((format!("Bounty     +{reward} cr   {what}"), GOOD));
-    }
-    for (good, units) in &after.loot {
-        let name = db
-            .good(good)
-            .map_or_else(|| good.to_string(), |good| good.name.clone());
-        lines.push((format!("Loot       {units} x {name}"), GOOD));
     }
     for (faction, change) in &after.standing {
         let name = db

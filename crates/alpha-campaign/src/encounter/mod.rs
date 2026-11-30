@@ -14,17 +14,13 @@ use crate::campaign::Campaign;
 use crate::economy::Item;
 use crate::fleets::{FleetId, NpcFleet};
 use alpha_content::prelude::{
-    AiOrder, ContentDb, Difficulty, FactionId, GoodId, Ingredient, ModuleKind, ScenarioDef,
-    ScenarioId, ShipSpawn,
+    AiOrder, ContentDb, Difficulty, FactionId, ModuleKind, ScenarioDef, ScenarioId, ShipSpawn,
 };
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
 /// Days the survivors of a fight leave the player alone.
 const RESPITE_DAYS: f64 = 3.0;
-/// Share of a destroyed ship's ingredient value the player salvages. A
-/// placeholder: a corvette's wreck comes to about one good trade trip.
-const SALVAGE_SHARE: f64 = 0.04;
 /// Days a faction takes to rebuild a destroyed fleet, and between attempts when
 /// its yard lacks the goods.
 const REBUILD_DAYS: f64 = 12.0;
@@ -63,10 +59,8 @@ pub struct Aftermath {
     pub enemy_ships_destroyed: usize,
     /// The whole enemy fleet is gone.
     pub enemy_destroyed: bool,
-    /// Credits the wrecks were worth.
-    pub salvage: i64,
-    /// Goods taken from the enemy hold.
-    pub loot: Vec<(GoodId, u32)>,
+    /// A won fight left wreckage to pick through (`Campaign::wreckage`).
+    pub wreckage: bool,
     /// The player's ships that were lost, as they were.
     pub lost: Vec<ShipSpawn>,
     /// The enemy ships that were destroyed, as they were.
@@ -245,61 +239,28 @@ impl Campaign {
         }
     }
 
-    /// Credits the wreck of `ship` is worth: a share of its hull value.
-    fn salvage_value(&self, ship: &ShipSpawn) -> f64 {
-        self.hull_value(ship) * SALVAGE_SHARE
-    }
-
     /// What the ingredients of `ship`'s hull are worth at their base value.
     pub(crate) fn hull_value(&self, ship: &ShipSpawn) -> f64 {
-        let Some(info) = self.here.economy.items.get(&Item::Hull(ship.ship.clone())) else {
-            return 0.0;
-        };
-        let cheapest = |family: &str, min_grade: u8| {
-            self.here
-                .economy
-                .goods
-                .values()
-                .filter(|good| good.family.as_deref() == Some(family) && good.grade >= min_grade)
-                .map(|good| good.base_value)
-                .fold(f64::INFINITY, f64::min)
-        };
-        let total: f64 = info
-            .recipe
+        let economy = &self.here.economy;
+        economy
+            .recipe_goods(&Item::Hull(ship.ship.clone()))
             .iter()
-            .map(|ingredient| match ingredient {
-                Ingredient::Good { good, qty } => {
-                    self.here
-                        .economy
-                        .goods
-                        .get(good)
-                        .map_or(0.0, |g| g.base_value)
-                        * f64::from(*qty)
-                }
-                Ingredient::Family {
-                    family,
-                    min_grade,
-                    qty,
-                } => {
-                    let value = cheapest(family, *min_grade);
-                    if value.is_finite() {
-                        value * f64::from(*qty)
-                    } else {
-                        0.0
-                    }
-                }
-            })
-            .sum();
-        total
+            .map(|(good, qty)| economy.goods[good].base_value * f64::from(*qty))
+            .sum()
     }
 
     /// Apply the result of the fight with `fleet`: remove the dead on both
-    /// sides, pay salvage, take loot, and give the survivors a breather. The
-    /// caller recomputes the hold with [`Campaign::refresh_capacity`] afterwards.
+    /// sides, recompute the hold, and give the survivors a breather. Winning
+    /// leaves wreckage to pick through ([`Campaign::wreckage`]).
     ///
     /// # Panics
     /// If `result` does not match the ships on either side.
-    pub fn resolve_battle(&mut self, fleet: FleetId, result: &BattleResult) -> Aftermath {
+    pub fn resolve_battle(
+        &mut self,
+        db: &ContentDb,
+        fleet: FleetId,
+        result: &BattleResult,
+    ) -> Aftermath {
         assert_eq!(result.player_alive.len(), self.ships.len(), "player ships");
         let ships_lost = result.player_alive.iter().filter(|alive| !**alive).count();
         let lost: Vec<ShipSpawn> = self
@@ -311,14 +272,22 @@ impl Campaign {
             .collect();
         let mut alive = result.player_alive.iter();
         self.ships.retain(|_| *alive.next().unwrap_or(&true));
+        if !self.ships.is_empty()
+            && let Err(error) = self.refresh_capacity(db)
+        {
+            self.log(
+                crate::log::LogKind::Combat,
+                format!("The hold could not be recomputed after the fight: {error}"),
+                None,
+            );
+        }
 
         let mut after = Aftermath {
             fleet_lost: self.ships.is_empty(),
             ships_lost,
             enemy_ships_destroyed: 0,
             enemy_destroyed: false,
-            salvage: 0,
-            loot: Vec::new(),
+            wreckage: false,
             lost,
             destroyed: Vec::new(),
             survivors: self.ships.clone(),
@@ -343,15 +312,6 @@ impl Campaign {
             .collect();
         after.enemy_ships_destroyed = dead.len();
         after.destroyed.clone_from(&dead);
-        #[allow(clippy::cast_possible_truncation)]
-        let salvage = dead
-            .iter()
-            .map(|ship| self.salvage_value(ship))
-            .sum::<f64>()
-            .round() as i64;
-        after.salvage = salvage;
-        self.player.credits += salvage;
-        self.player.earned += salvage;
 
         let mut alive = result.enemy_alive.iter();
         self.here.fleets[index]
@@ -360,7 +320,12 @@ impl Campaign {
         if self.here.fleets[index].ships.is_empty() {
             let mut gone = self.here.fleets.remove(index);
             after.enemy_destroyed = true;
-            after.loot = self.take_loot(&mut gone);
+            if !after.fleet_lost {
+                let wrecks = after.destroyed.iter().chain(&after.lost);
+                let wreckage = self.make_wreckage(fleet, std::mem::take(&mut gone.cargo), wrecks);
+                after.wreckage = !wreckage.is_empty();
+                self.wreckage = Some(wreckage).filter(|wreckage| !wreckage.is_empty());
+            }
             let mut again = gone.clone();
             again.ships.clone_from(&again.original);
             again.cargo.clear();
@@ -377,22 +342,6 @@ impl Campaign {
         }
         after
     }
-
-    /// Move what fits of a wrecked fleet's cargo into the player's hold.
-    fn take_loot(&mut self, wreck: &mut NpcFleet) -> Vec<(GoodId, u32)> {
-        let mut taken = Vec::new();
-        for (good, units) in std::mem::take(&mut wreck.cargo) {
-            let volume = self.here.economy.goods[&good].volume;
-            let free = (self.player.capacity - self.cargo_volume()).max(0.0);
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let fits = ((free / volume).floor().max(0.0) as u32).min(units);
-            if fits > 0 {
-                *self.player.cargo.entry(good.clone()).or_insert(0) += fits;
-                taken.push((good, fits));
-            }
-        }
-        taken
-    }
 }
 
 #[cfg(test)]
@@ -404,8 +353,10 @@ mod tests {
     use crate::fleets::Presence;
     use crate::generate;
 
-    use alpha_content::prelude::{ContentDb, FleetRole};
+    use crate::salvage::Lot;
+    use alpha_content::prelude::{ContentDb, FleetRole, GoodId};
     use glam::DVec2;
+    use std::collections::BTreeMap;
 
     fn db() -> ContentDb {
         alpha_content::fixtures::db()
@@ -625,6 +576,7 @@ mod tests {
         campaign.ships.push(extra);
         let enemy_ships = fleet_mut(&mut campaign, pirate).ships.len();
         let after = campaign.resolve_battle(
+            &db,
             pirate,
             &BattleResult {
                 player_alive: vec![true, false],
@@ -639,6 +591,7 @@ mod tests {
         assert!(fleet_mut(&mut campaign, pirate).engaged_until > campaign.day);
 
         let after = campaign.resolve_battle(
+            &db,
             pirate,
             &BattleResult {
                 player_alive: vec![false],
@@ -648,51 +601,152 @@ mod tests {
         assert!(after.fleet_lost && campaign.ships.is_empty());
     }
 
-    #[test]
-    fn destroying_a_fleet_pays_salvage_and_loot_and_removes_it() {
-        let db = db();
-        let (mut campaign, pirate) = with_pirate(&db);
-        let ore: GoodId = "base.good.ore".parse().unwrap();
-        fleet_mut(&mut campaign, pirate)
-            .cargo
-            .insert(ore.clone(), 7);
-        let credits = campaign.player.credits;
-        let enemy_ships = fleet_mut(&mut campaign, pirate).ships.len();
-        let after = campaign.resolve_battle(
+    /// A won fight against `pirate` carrying `ore` units of ore.
+    fn win(campaign: &mut Campaign, db: &ContentDb, pirate: FleetId, ore: u32) -> Aftermath {
+        let ore_id: GoodId = "base.good.ore".parse().unwrap();
+        fleet_mut(campaign, pirate).cargo.insert(ore_id, ore);
+        let enemy_ships = fleet_mut(campaign, pirate).ships.len();
+        campaign.resolve_battle(
+            db,
             pirate,
             &BattleResult {
                 player_alive: vec![true; campaign.ships.len()],
                 enemy_alive: vec![false; enemy_ships],
             },
+        )
+    }
+
+    #[test]
+    fn destroying_a_fleet_leaves_wreckage_instead_of_credits_and_removes_it() {
+        let db = db();
+        let (mut campaign, pirate) = with_pirate(&db);
+        let credits = campaign.player.credits;
+        let ore: GoodId = "base.good.ore".parse().unwrap();
+        let after = win(&mut campaign, &db, pirate, 200);
+        assert!(after.enemy_destroyed && after.wreckage);
+        assert_eq!(campaign.player.credits, credits);
+        assert!(
+            campaign.player.cargo.is_empty(),
+            "nothing is loaded for free"
         );
-        assert!(after.enemy_destroyed && after.enemy_ships_destroyed == enemy_ships);
-        assert!(after.salvage > 0, "a corsair hull is worth something");
-        assert_eq!(campaign.player.credits, credits + after.salvage);
-        assert_eq!(campaign.player.earned, after.salvage);
-        assert_eq!(campaign.player.cargo.get(&ore), Some(&7));
-        assert_eq!(after.loot, vec![(ore, 7)]);
+        let wreckage = campaign.wreckage().expect("wreckage is waiting");
+        let kept = wreckage.lots.get(&Lot::Good(ore)).copied().unwrap_or(0);
+        assert!(
+            (80..=160).contains(&kept),
+            "about 60% of 200 ore survives, got {kept}"
+        );
+        assert!(
+            wreckage.lots.keys().any(|lot| matches!(lot, Lot::Good(_))
+                && *lot != Lot::Good("base.good.ore".parse().unwrap())),
+            "hulls give scrap goods"
+        );
         assert!(campaign.here.fleets.iter().all(|f| f.id != pirate));
         assert_eq!(campaign.here.rebuilds.len(), 1);
     }
 
     #[test]
-    fn loot_is_limited_by_the_hold() {
+    fn the_clock_stands_still_until_the_wreckage_is_dealt_with() {
         let db = db();
         let (mut campaign, pirate) = with_pirate(&db);
+        win(&mut campaign, &db, pirate, 10);
+        campaign.speed = TimeSpeed::X1;
+        let day = campaign.day;
+        campaign.step(DVec2::ZERO);
+        assert_eq!(campaign.day, day);
+        campaign.leave_wreckage();
+        campaign.step(DVec2::ZERO);
+        assert!(campaign.day > day);
+    }
+
+    #[test]
+    fn taking_wreckage_may_overfill_the_hold_and_leaves_the_rest() {
+        let db = db();
+        let (mut campaign, pirate) = with_pirate(&db);
+        win(&mut campaign, &db, pirate, 200);
         let ore: GoodId = "base.good.ore".parse().unwrap();
-        campaign.player.capacity = 10.0; // ore takes 2 volume a unit
-        fleet_mut(&mut campaign, pirate)
-            .cargo
-            .insert(ore.clone(), 50);
+        let available = campaign.wreckage().unwrap().lots[&Lot::Good(ore.clone())];
+        campaign.player.capacity = 10.0;
+        let picks = BTreeMap::from([(Lot::Good(ore.clone()), available + 50)]);
+        campaign.take_wreckage(&picks);
+        assert_eq!(
+            campaign.player.cargo.get(&ore),
+            Some(&available),
+            "clamped to what is there"
+        );
+        assert!(campaign.cargo_volume() > campaign.player.capacity);
+        assert!(campaign.wreckage().is_none());
+        assert_eq!(
+            campaign.player.cargo.len(),
+            1,
+            "unpicked lots are left behind"
+        );
+    }
+
+    #[test]
+    fn dead_ships_of_both_sides_give_modules_and_the_hold_shrinks_first() {
+        let db = db();
+        let (mut campaign, pirate) = with_pirate(&db);
+        // Many ships so some fitted modules survive the roll.
+        for _ in 0..30 {
+            let extra = campaign.ships[0].clone();
+            campaign.ships.push(extra);
+        }
+        campaign.refresh_capacity(&db).unwrap();
+        let before = campaign.player.capacity;
         let enemy_ships = fleet_mut(&mut campaign, pirate).ships.len();
-        campaign.resolve_battle(
+        let mut player_alive = vec![true; campaign.ships.len()];
+        for alive in player_alive.iter_mut().skip(1) {
+            *alive = false;
+        }
+        let after = campaign.resolve_battle(
+            &db,
             pirate,
             &BattleResult {
-                player_alive: vec![true; campaign.ships.len()],
+                player_alive,
                 enemy_alive: vec![false; enemy_ships],
             },
         );
-        assert_eq!(campaign.player.cargo.get(&ore), Some(&5));
+        assert_eq!(after.ships_lost, 30);
+        assert!(
+            campaign.player.capacity < before,
+            "capacity follows the losses"
+        );
+        let modules: u32 = campaign
+            .wreckage()
+            .unwrap()
+            .lots
+            .iter()
+            .filter(|(lot, _)| matches!(lot, Lot::Module(_)))
+            .map(|(_, units)| units)
+            .sum();
+        assert!(modules > 0, "some modules of the dead survive");
+        let picks = campaign.wreckage().unwrap().lots.clone();
+        campaign.take_wreckage(&picks);
+        assert!(campaign.player.modules.values().sum::<u32>() >= modules);
+    }
+
+    #[test]
+    fn running_leaves_no_wreckage_and_the_roll_is_the_same_after_a_reload() {
+        let db = db();
+        let (mut campaign, pirate) = with_pirate(&db);
+        let enemy_ships = fleet_mut(&mut campaign, pirate).ships.len();
+        let mut survivors = vec![false; enemy_ships];
+        survivors[0] = true;
+        let after = campaign.resolve_battle(
+            &db,
+            pirate,
+            &BattleResult {
+                player_alive: vec![true; campaign.ships.len()],
+                enemy_alive: survivors,
+            },
+        );
+        assert!(after.enemy_ships_destroyed > 0 || enemy_ships == 1);
+        assert!(!after.wreckage && campaign.wreckage().is_none());
+
+        let (mut campaign, pirate) = with_pirate(&db);
+        win(&mut campaign, &db, pirate, 200);
+        let restored = Campaign::restore(&db, campaign.snapshot()).unwrap();
+        assert_eq!(restored.wreckage(), campaign.wreckage());
     }
 
     #[test]
@@ -709,6 +763,7 @@ mod tests {
             .id;
         let ships = fleet_mut(&mut campaign, trader).ships.len();
         campaign.resolve_battle(
+            &db,
             trader,
             &BattleResult {
                 player_alive: vec![true; campaign.ships.len()],
@@ -770,6 +825,7 @@ mod tests {
         }
         let ships = fleet_mut(&mut campaign, pirate).ships.len();
         campaign.resolve_battle(
+            &db,
             pirate,
             &BattleResult {
                 player_alive: vec![true; campaign.ships.len()],
