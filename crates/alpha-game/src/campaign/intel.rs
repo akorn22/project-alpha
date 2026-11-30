@@ -1,65 +1,28 @@
-//! The intel screen: what the player knows, which for now is the jobs held and
-//! the offers seen on station boards. A job reads as a sentence whose stations
-//! and fleets are links (hover for a card, click to select, which closes the
-//! screen), and a job can be pinned to the HUD's tracked list. The clock stops
-//! while the screen is open.
+//! The intel tab of the overworld window: what the player knows, which for now
+//! is the jobs held and the offers seen on station boards. A job reads as a
+//! sentence whose stations and fleets are links (hover for a card, click to
+//! select, which closes the window), and a job can be pinned to the HUD's
+//! tracked list.
 
 use alpha_campaign::contracts::{Contract, ContractId};
-use alpha_campaign::{Campaign, Location, TimeSpeed};
+use alpha_campaign::{Campaign, Location};
 use bevy::prelude::*;
 
 use super::ActiveCampaign;
 use super::links::spawn_job_text;
-use super::prebattle::{screen_panel, screen_root};
-use crate::state::AppState;
-use crate::ui::kit::{self, BAD, DIM, GOOD, VALUE, label};
+use super::overworld::{Overworld, Tab};
+use crate::ui::kit::{self, BAD, DIM, GOOD, label};
 
 /// Offers shown at most; the rest are counted.
 const MAX_OFFERS: usize = 10;
-
-/// Whether the screen is open, and the clock speed it stopped.
-#[derive(Resource, Default)]
-pub(super) struct Intel {
-    open: bool,
-    resume: Option<TimeSpeed>,
-}
-
-impl Intel {
-    #[must_use]
-    pub(super) fn is_open(&self) -> bool {
-        self.open
-    }
-
-    /// Open the screen and stop the clock, or close it and give the clock back.
-    /// It does not open while docked or in an encounter.
-    pub(super) fn toggle(&mut self, campaign: &mut Campaign) {
-        if self.open {
-            self.close(campaign);
-        } else if !campaign.is_docked() && campaign.encounter().is_none() {
-            self.open = true;
-            self.resume = (campaign.speed != TimeSpeed::Paused).then_some(campaign.speed);
-            campaign.speed = TimeSpeed::Paused;
-        }
-    }
-
-    fn close(&mut self, campaign: &mut Campaign) {
-        self.open = false;
-        if let Some(speed) = self.resume.take() {
-            campaign.speed = speed;
-        }
-    }
-}
 
 /// The pin toggle of a job.
 #[derive(Component)]
 struct PinButton(ContractId);
 
-#[derive(Component)]
-struct Root;
-
 /// What the screen shows, to build it again only when that changes.
 #[derive(Debug, Clone, PartialEq)]
-struct View {
+pub(super) struct View {
     /// The jobs, each with whether it is pinned.
     held: Vec<(ContractId, bool)>,
     offers: Vec<(ContractId, bool)>,
@@ -72,36 +35,11 @@ pub(super) struct IntelPlugin;
 
 impl Plugin for IntelPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Intel>()
-            .add_observer(on_click)
-            .add_systems(
-                Update,
-                (input, sync)
-                    .chain()
-                    .after(super::input)
-                    .run_if(in_state(AppState::Campaign))
-                    .run_if(resource_exists::<ActiveCampaign>),
-            );
+        app.add_observer(on_click);
     }
 }
 
-fn input(
-    keys: Res<ButtonInput<KeyCode>>,
-    mut intel: ResMut<Intel>,
-    mut campaign: ResMut<ActiveCampaign>,
-    pause: Res<crate::ui::menu::PauseMenu>,
-    report: Res<super::report::Report>,
-) {
-    if intel.open {
-        if keys.any_just_pressed([KeyCode::Escape, KeyCode::KeyI]) {
-            intel.close(&mut campaign.0);
-        }
-    } else if keys.just_pressed(KeyCode::KeyI) && !pause.is_open() && !report.is_open() {
-        intel.toggle(&mut campaign.0);
-    }
-}
-
-fn view_of(campaign: &Campaign) -> View {
+pub(super) fn view_of(campaign: &Campaign) -> View {
     let pinned = |job: &Contract| (job.id, campaign.is_pinned(job.id));
     let offers = campaign.offers_seen();
     View {
@@ -116,61 +54,29 @@ fn view_of(campaign: &Campaign) -> View {
     }
 }
 
-fn sync(
-    mut commands: Commands,
-    intel: Res<Intel>,
-    campaign: Res<ActiveCampaign>,
-    existing: Query<Entity, With<Root>>,
-    mut shown: Local<Option<View>>,
-) {
-    if !intel.open {
-        for root in &existing {
-            commands.entity(root).despawn();
-        }
-        *shown = None;
-        return;
+/// The tab's content, below the window's tab strip.
+pub(super) fn content(panel: &mut ChildSpawnerCommands, campaign: &Campaign, view: &View) {
+    panel.spawn(label(
+        "Jobs you hold and the offers you have seen. Click a place to select it, pin a job to track it.",
+        kit::size::SMALL,
+        DIM,
+    ));
+    section(panel, campaign, "Jobs held", &view.held, "No jobs held.");
+    panel.spawn(kit::divider());
+    section(
+        panel,
+        campaign,
+        "Offers seen",
+        &view.offers,
+        "No offers seen yet. Dock at a station to read its board.",
+    );
+    if view.more > 0 {
+        panel.spawn(label(
+            format!("...and {} more", view.more),
+            kit::size::SMALL,
+            DIM,
+        ));
     }
-    let campaign = &campaign.0;
-    let view = view_of(campaign);
-    if shown.as_ref() == Some(&view) && !existing.is_empty() {
-        return;
-    }
-    for root in &existing {
-        commands.entity(root).despawn();
-    }
-    let root = screen_root(&mut commands, "intel screen");
-    commands.entity(root).insert((Root, GlobalZIndex(80)));
-    commands.entity(root).with_children(|root| {
-        let (mut node, background, outline) = screen_panel();
-        node.min_width = px(640.0);
-        root.spawn((node, background, outline, super::hud::BlocksMap))
-            .with_children(|panel| {
-                panel.spawn(label("Intel", kit::size::TITLE, VALUE));
-                panel.spawn(label(
-                    "Jobs you hold and the offers you have seen. Click a place to select it, pin a job to track it. Esc or I closes.",
-                    kit::size::SMALL,
-                    DIM,
-                ));
-                panel.spawn(kit::divider());
-                section(panel, campaign, "Jobs held", &view.held, "No jobs held.");
-                panel.spawn(kit::divider());
-                section(
-                    panel,
-                    campaign,
-                    "Offers seen",
-                    &view.offers,
-                    "No offers seen yet. Dock at a station to read its board.",
-                );
-                if view.more > 0 {
-                    panel.spawn(label(
-                        format!("...and {} more", view.more),
-                        kit::size::SMALL,
-                        DIM,
-                    ));
-                }
-            });
-    });
-    *shown = Some(view);
 }
 
 fn section(
@@ -225,7 +131,7 @@ fn section(
 fn on_click(
     click: On<PointerClick>,
     buttons: Query<&PinButton>,
-    intel: Res<Intel>,
+    overworld: Res<Overworld>,
     campaign: Option<ResMut<ActiveCampaign>>,
 ) {
     // Clicks happen on every screen, not only with a campaign running.
@@ -233,7 +139,7 @@ fn on_click(
     else {
         return;
     };
-    if intel.open {
+    if overworld.showing(Tab::Intel) {
         campaign.0.toggle_pin(*job);
     }
 }

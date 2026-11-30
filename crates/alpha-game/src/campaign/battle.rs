@@ -189,7 +189,10 @@ pub(super) fn aftermath_text(lead: &str, after: &Aftermath) -> String {
     let mut text = if after.enemy_destroyed {
         "Enemy fleet destroyed.".to_owned()
     } else if after.enemy_ships_destroyed > 0 {
-        format!("{lead} {} enemy ship(s) destroyed.", after.enemy_ships_destroyed)
+        format!(
+            "{lead} {} enemy ship(s) destroyed.",
+            after.enemy_ships_destroyed
+        )
     } else {
         lead.to_owned()
     };

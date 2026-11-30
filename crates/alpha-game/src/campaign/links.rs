@@ -1,6 +1,6 @@
 //! Jobs as text with links, like a web page: the stations and fleets a job
 //! names are words inside its sentence. Hovering one shows its card, clicking it
-//! selects it as the target (when it is in this place), and the intel screen
+//! selects it as the target (when it is in this place), and the overworld window
 //! closes. Used by the intel screen and the tracked list.
 
 use alpha_campaign::contracts::{Contract, Part};
@@ -114,7 +114,7 @@ fn on_click(
     click: On<PointerClick>,
     links: Query<&Link>,
     campaign: Option<ResMut<ActiveCampaign>>,
-    intel: Option<ResMut<super::intel::Intel>>,
+    overworld: Option<ResMut<super::overworld::Overworld>>,
 ) {
     let (Ok(Link(subject)), Some(mut campaign)) = (links.get(click.event_target()), campaign)
     else {
@@ -124,11 +124,11 @@ fn on_click(
         return;
     };
     campaign.0.select(target);
-    // Selecting from the intel screen takes the player back to the map.
-    if let Some(mut intel) = intel
-        && intel.is_open()
+    // Selecting from the overworld window takes the player back to the map.
+    if let Some(mut overworld) = overworld
+        && overworld.is_open()
     {
-        intel.toggle(&mut campaign.0);
+        overworld.close(&mut campaign.0);
     }
 }
 

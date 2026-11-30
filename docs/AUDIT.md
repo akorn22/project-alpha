@@ -48,6 +48,9 @@ save menus and the map.
   Add one test: for several station sizes and populations, buying k units and
   selling them back never earns money.
 - **If we skip it:** Players can farm unlimited credits and standing by clicking.
+- **Status:** Fixed. `run_price` prices a bought unit at the stock it leaves
+  behind, and `buying_and_selling_back_never_earns_money` checks round trips
+  over several station sizes, fills and owners.
 
 ### 2. Losing a cargo ship keeps its hold, and loot fills the lost space
 
@@ -68,10 +71,14 @@ save menus and the map.
   the overflow is the simplest.
 - **If we skip it:** Losing a cargo ship costs nothing, and players can carry
   many times their hold.
-- **Status:** Model side fixed. `resolve_battle` takes `db` and recomputes the
-  hold right after removing the dead ships; loot is no longer loaded, it is
-  left as wreckage (`salvage.rs`) the player picks from, and picking may exceed
-  the hold. The salvage screen and the overload speed penalty are not built yet.
+- **Status:** Fixed. `resolve_battle` takes `db` and recomputes the hold right
+  after removing the dead ships. Loot is no longer loaded for free: a won
+  fight leaves wreckage (`salvage.rs`) that the player picks through on a
+  salvage screen, against the capacity after the losses. Taking more than fits
+  is allowed and is penalised by speed (`hold.rs`: cruise speed and trip
+  estimates scale down with the overload, to 5%), and cargo can be dropped in
+  flight from the overworld window's inventory tab. Tests cover the capacity
+  order, the wreckage rules, the rig stacking, the overload speed and jettison.
 
 ### 3. Entering a system from the galaxy map does not rebuild the screen
 
@@ -249,8 +256,8 @@ before `rename`.
 
 ## Summary
 
-- **Verdict:** Fix 1 and 2 first, since both break the money rules. 5 makes
-  some delivery jobs impossible to finish. 3 and 4 are fixed.
+- **Verdict:** Fix 5 first: it makes some delivery jobs impossible to finish.
+  1, 2, 3 and 4 are fixed.
 - **Lean:** about -45 lines possible, no dependencies to remove.
 - **Not checked:** The game was not launched, so the delivery deadlines in 5
   were read from the code, not timed in play. The combat side (`alpha-sim`,

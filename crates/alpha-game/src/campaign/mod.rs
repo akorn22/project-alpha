@@ -8,14 +8,17 @@ mod cards;
 mod hail;
 mod hud;
 mod intel;
+mod inventory;
 mod links;
 mod logview;
 mod map;
+mod overworld;
 mod pick;
 mod prebattle;
 mod report;
 mod reserves;
 mod retreat;
+mod salvage;
 mod sidebar;
 mod station;
 mod tracked;
@@ -117,13 +120,17 @@ impl Plugin for CampaignPlugin {
                 report::ReportPlugin,
                 reserves::ReservesPlugin,
                 retreat::RetreatPlugin,
+                salvage::SalvagePlugin,
                 sidebar::SidebarPlugin,
                 station::StationPlugin,
                 transit::TransitPlugin,
             ))
-            // Jobs: the intel screen, the links inside them, the tracked list.
+            // The key-opened window and its tabs, the links inside jobs, the
+            // tracked list.
             .add_plugins((
+                overworld::OverworldPlugin,
                 intel::IntelPlugin,
+                inventory::InventoryPlugin,
                 links::LinksPlugin,
                 tracked::TrackedPlugin,
             ))
@@ -287,12 +294,12 @@ fn autosave(
 struct Modals<'w> {
     pause: ResMut<'w, PauseMenu>,
     report: Res<'w, report::Report>,
-    intel: Res<'w, intel::Intel>,
+    overworld: Res<'w, overworld::Overworld>,
 }
 
 impl Modals<'_> {
     fn any_open(&self) -> bool {
-        self.pause.is_open() || self.report.is_open() || self.intel.is_open()
+        self.pause.is_open() || self.report.is_open() || self.overworld.is_open()
     }
 }
 
@@ -323,7 +330,8 @@ fn input(
     };
     let campaign = &mut campaign.0;
     // The escape menu owns the keys and the mouse while it is up.
-    if modal.any_open() {
+    // Wreckage waiting has its own screen.
+    if modal.any_open() || campaign.wreckage().is_some() {
         steering.0 = DVec2::ZERO;
         pointer.press = None;
         return;

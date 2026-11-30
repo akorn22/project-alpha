@@ -17,15 +17,27 @@ impl Campaign {
     /// fits).
     #[must_use]
     pub fn overload(&self) -> f64 {
+        self.overload_at(self.cargo_volume())
+    }
+
+    /// [`Campaign::overload`] if the hold held `volume`.
+    #[must_use]
+    pub fn overload_at(&self, volume: f64) -> f64 {
         let capacity = self.player.capacity;
-        ((self.cargo_volume() - capacity) / capacity.max(1.0)).max(0.0)
+        ((volume - capacity) / capacity.max(1.0)).max(0.0)
     }
 
     /// Share of its cruise speed the fleet can fly at: 1 with a hold that
     /// fits, less the more it is over. Fuel use can follow the same factor.
     #[must_use]
     pub fn speed_factor(&self) -> f64 {
-        (1.0 / (1.0 + OVERLOAD_SLOWDOWN * self.overload())).max(MIN_SPEED_FACTOR)
+        self.speed_factor_at(self.cargo_volume())
+    }
+
+    /// [`Campaign::speed_factor`] if the hold held `volume`.
+    #[must_use]
+    pub fn speed_factor_at(&self, volume: f64) -> f64 {
+        (1.0 / (1.0 + OVERLOAD_SLOWDOWN * self.overload_at(volume))).max(MIN_SPEED_FACTOR)
     }
 
     /// Units of `good` the contracts the player holds still need delivered.
