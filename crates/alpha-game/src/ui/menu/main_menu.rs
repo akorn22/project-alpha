@@ -27,7 +27,7 @@ impl Plugin for MainMenuPlugin {
 }
 
 const ITEMS: [&str; 7] = [
-    "New game",
+    "Scenarios",
     "Campaign (prototype)",
     "Continue campaign",
     "Load game",
