@@ -104,8 +104,11 @@ Shipped:
 Deferred deliberately (see
 [DECISIONS.md](DECISIONS.md#0023--fleet-refit-screen-first-module-effects-later)):
 
-* Named, per-hull refit presets. Those belong to the meta/overworld layer and
-  will need a saved schema (M7).
+* ~~Named, per-hull refit presets.~~ Built: the FITS panel of the refit screen
+  keeps named loadouts and fire groups per hull in `saves/fits/fits.ron`
+  (`alpha_save::fits`), shared by scenarios and campaigns. Applying one fits
+  what the player owns and reports what it left out. Mods ship premade fits as
+  `kind: "prefit"` files, listed in the panel beside the player's own.
 * Utility effects and scenario win/loss balance playtesting. Shields, energy,
   point defence, the full weapon family roster, the refit layer/arc UI and the
   extended comparison are now implemented as part of the combat plan.
@@ -221,6 +224,10 @@ In rough order of value:
 * **Scripting** — only when a concrete mechanic cannot be expressed in data.
   Prefer WASM with a narrow, versioned host API; keep it out of the deterministic
   core until determinism is proven. See [DECISIONS.md](DECISIONS.md).
+
+## What comes next
+
+The plan after the 2026-11-30 audit is in [NEXT.md](NEXT.md).
 
 ## Continuous work (every milestone)
 
