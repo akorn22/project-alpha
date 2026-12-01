@@ -31,6 +31,8 @@ fn shipped_mods_load_without_errors() {
             .ship(&"base.ship.kestrel".parse().unwrap())
             .is_some()
     );
+    // The example mod's premade fit loads and validates with the rest.
+    assert!(report.db.prefits().count() >= 1);
     // The base content must stay playable without the example mod.
     assert!(report.db.stats().ships >= 3);
     assert!(report.db.stats().weapons >= 2);

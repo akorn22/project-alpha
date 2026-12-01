@@ -933,7 +933,10 @@ mod tests {
                 Projection::Orthographic(ortho) => ortho.scale,
                 _ => unreachable!(),
             };
-            (world.get::<Transform>(eye).unwrap().translation.truncate(), scale)
+            (
+                world.get::<Transform>(eye).unwrap().translation.truncate(),
+                scale,
+            )
         };
 
         world.run_system_once(camera).unwrap();

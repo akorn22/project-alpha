@@ -12,12 +12,12 @@
 use crate::defs::{
     ArmorRegionDef, CampaignStartDef, CombatDef, Definition, DefinitionKey, EconomyDef, FactionDef,
     FleetTemplateDef, GoodDef, GroupSettingDef, HandlingDef, ModManifest, ModuleDef, ModuleKind,
-    MountDef, MountFitting, MountKind, MountSize, ScenarioDef, ShipClass, ShipDef, ShipSpawn,
-    StationArchetypeDef, SystemGenDef, UtilityEffect, WeaponClass, WeaponDef,
+    MountDef, MountFitting, MountKind, MountSize, PrefitDef, ScenarioDef, ShipClass, ShipDef,
+    ShipSpawn, StationArchetypeDef, SystemGenDef, UtilityEffect, WeaponClass, WeaponDef,
 };
 use crate::id::{
     CampaignStartId, CombatId, EconomyId, FactionId, FleetTemplateId, GoodId, ModId, ModuleId,
-    ScenarioId, ShipId, StationArchetypeId, SystemGenId, WeaponId,
+    PrefitId, ScenarioId, ShipId, StationArchetypeId, SystemGenId, WeaponId,
 };
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -70,6 +70,7 @@ pub struct ContentDb {
     economies: BTreeMap<EconomyId, Sourced<EconomyDef>>,
     campaign_starts: BTreeMap<CampaignStartId, Sourced<CampaignStartDef>>,
     fleet_templates: BTreeMap<FleetTemplateId, Sourced<FleetTemplateDef>>,
+    prefits: BTreeMap<PrefitId, Sourced<PrefitDef>>,
     mods: Vec<ModInfo>,
     /// FNV-1a over every loaded content file, in load order.
     fingerprint: u64,
@@ -209,6 +210,11 @@ impl ContentDb {
 
     pub fn fleet_templates(&self) -> impl Iterator<Item = &Sourced<FleetTemplateDef>> {
         self.fleet_templates.values()
+    }
+
+    /// Every premade fit, by ID.
+    pub fn prefits(&self) -> impl Iterator<Item = &Sourced<PrefitDef>> {
+        self.prefits.values()
     }
 
     pub fn campaign_starts(&self) -> impl Iterator<Item = &Sourced<CampaignStartDef>> {
@@ -500,6 +506,7 @@ impl ContentDb {
             Definition::Economy(def) => store!(self.economies, def),
             Definition::CampaignStart(def) => store!(self.campaign_starts, def),
             Definition::FleetTemplate(def) => store!(self.fleet_templates, def),
+            Definition::Prefit(def) => store!(self.prefits, def),
         }
     }
 }

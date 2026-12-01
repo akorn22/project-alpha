@@ -17,8 +17,8 @@
 //! bump [`crate::CONTENT_API_VERSION`] only for breaking changes.
 
 use crate::id::{
-    CampaignStartId, CombatId, EconomyId, FactionId, FleetTemplateId, GoodId, ModuleId, ScenarioId,
-    ShipId, StationArchetypeId, SystemGenId, WeaponId,
+    CampaignStartId, CombatId, EconomyId, FactionId, FleetTemplateId, GoodId, ModuleId, PrefitId,
+    ScenarioId, ShipId, StationArchetypeId, SystemGenId, WeaponId,
 };
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
@@ -67,6 +67,7 @@ pub enum Definition {
     Economy(EconomyDef),
     CampaignStart(CampaignStartDef),
     FleetTemplate(FleetTemplateDef),
+    Prefit(PrefitDef),
 }
 
 impl Definition {
@@ -86,6 +87,7 @@ impl Definition {
             Definition::Economy(def) => DefinitionKey::Economy(def.id.clone()),
             Definition::CampaignStart(def) => DefinitionKey::CampaignStart(def.id.clone()),
             Definition::FleetTemplate(def) => DefinitionKey::FleetTemplate(def.id.clone()),
+            Definition::Prefit(def) => DefinitionKey::Prefit(def.id.clone()),
         }
     }
 
@@ -104,6 +106,7 @@ impl Definition {
             Definition::Economy(_) => "economy",
             Definition::CampaignStart(_) => "campaign_start",
             Definition::FleetTemplate(_) => "fleet_template",
+            Definition::Prefit(_) => "prefit",
         }
     }
 }
@@ -122,6 +125,7 @@ pub enum DefinitionKey {
     Economy(EconomyId),
     CampaignStart(CampaignStartId),
     FleetTemplate(FleetTemplateId),
+    Prefit(PrefitId),
 }
 
 impl std::fmt::Display for DefinitionKey {
@@ -139,6 +143,7 @@ impl std::fmt::Display for DefinitionKey {
             DefinitionKey::Economy(id) => write!(f, "economy `{id}`"),
             DefinitionKey::CampaignStart(id) => write!(f, "campaign start `{id}`"),
             DefinitionKey::FleetTemplate(id) => write!(f, "fleet template `{id}`"),
+            DefinitionKey::Prefit(id) => write!(f, "prefit `{id}`"),
         }
     }
 }
@@ -1238,6 +1243,19 @@ pub struct FleetTemplateDef {
     /// system they are placed in, so every system keeps its own traders.
     #[serde(default)]
     pub interstellar: bool,
+}
+
+/// A premade fit for a hull, offered in the refit screen's FITS panel beside
+/// the player's own.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrefitDef {
+    pub id: PrefitId,
+    pub name: String,
+    pub ship: ShipId,
+    pub loadout: Vec<MountFitting>,
+    #[serde(default)]
+    pub group_settings: Vec<GroupSettingDef>,
 }
 
 /// What a faction's fleets say when they hail the player: by how their fleet

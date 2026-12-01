@@ -10,7 +10,7 @@
 
 use crate::defs::{
     CampaignStartDef, CombatDef, DefinitionKey, EconomyDef, FactionDef, FleetRole,
-    FleetTemplateDef, GoodDef, Ingredient, ModuleDef, ModuleKind, ScenarioDef, ShipDef,
+    FleetTemplateDef, GoodDef, Ingredient, ModuleDef, ModuleKind, PrefitDef, ScenarioDef, ShipDef,
     StationArchetypeDef, SystemGenDef, UtilityEffect, WeaponDef,
 };
 use crate::error::ContentError;
@@ -187,6 +187,9 @@ pub(crate) fn validate(db: &ContentDb) -> Vec<ContentError> {
     }
     for template in db.fleet_templates() {
         check_fleet_template(&mut problems, db, template);
+    }
+    for prefit in db.prefits() {
+        check_prefit(&mut problems, db, prefit);
     }
     for start in db.campaign_starts() {
         check_campaign_start(&mut problems, db, start);
@@ -763,7 +766,9 @@ fn check_module(problems: &mut Vec<ContentError>, db: &ContentDb, module: &Sourc
                     non_negative(capacity) && non_negative(regen),
                 ),
                 UtilityEffect::Cargo { capacity } => ("capacity", capacity, positive(capacity)),
-                UtilityEffect::Salvage { bonus } => ("bonus", bonus, positive(bonus) && bonus < 1.0),
+                UtilityEffect::Salvage { bonus } => {
+                    ("bonus", bonus, positive(bonus) && bonus < 1.0)
+                }
             };
             if !ok {
                 problems.push(invalid(
@@ -878,6 +883,42 @@ fn check_fleet_template(
         bad("a trader needs cargo space".into());
     }
     if let Some(problem) = prefix_problem(template, key.clone(), template.id.as_str()) {
+        problems.push(problem);
+    }
+}
+
+fn check_prefit(problems: &mut Vec<ContentError>, db: &ContentDb, prefit: &Sourced<PrefitDef>) {
+    let key = DefinitionKey::Prefit(prefit.id.clone());
+    let mut bad = |message: String| problems.push(invalid(prefit, key.clone(), message));
+    if prefit.name.trim().is_empty() {
+        bad("name is empty".into());
+    }
+    let spawn = crate::defs::ShipSpawn {
+        ship: prefit.ship.clone(),
+        name: None,
+        loadout: prefit.loadout.clone(),
+        position: glam::Vec2::ZERO,
+        heading: 0.0,
+        faction: None,
+        ai: None,
+        group_settings: prefit.group_settings.clone(),
+        condition: None,
+    };
+    if let Err(error) = db.build_ship(&spawn) {
+        bad(format!("does not build: {error}"));
+    }
+    if prefit
+        .loadout
+        .iter()
+        .any(|f| f.group.is_some_and(|g| !(1..=5).contains(&g)))
+        || prefit
+            .group_settings
+            .iter()
+            .any(|s| !(1..=5).contains(&s.group))
+    {
+        bad("groups must be in 1..=5".into());
+    }
+    if let Some(problem) = prefix_problem(prefit, key.clone(), prefit.id.as_str()) {
         problems.push(problem);
     }
 }

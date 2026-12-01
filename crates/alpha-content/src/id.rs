@@ -177,6 +177,10 @@ define_id!(
     FleetTemplateId
 );
 define_id!(
+    /// A premade ship fit offered by a mod.
+    PrefitId
+);
+define_id!(
     /// A mod package identifier.
     ModId
 );

@@ -15,6 +15,8 @@ use crate::campaign::save_dir;
 use crate::content::GameContent;
 use crate::hangar::refit::FleetRefit;
 use crate::state::AppState;
+use alpha_content::ContentDb;
+use alpha_content::id::ShipId;
 
 /// The panel's state: whether it is open, the name being typed, the fits of
 /// the selected hull and what the last action said.
@@ -66,7 +68,46 @@ pub(super) enum FitsAction {
     Toggle,
     Save,
     Apply(usize),
+    /// A mod's premade fit, by index in [`premade`].
+    ApplyPremade(usize),
     Delete(usize),
+}
+
+/// The premade fits mods ship for `hull`, by ID.
+fn premade(db: &ContentDb, hull: &ShipId) -> Vec<Fit> {
+    db.prefits()
+        .filter(|prefit| prefit.ship == *hull)
+        .map(|prefit| Fit {
+            name: prefit.name.clone(),
+            ship: prefit.ship.clone(),
+            loadout: prefit.loadout.clone(),
+            group_settings: prefit.group_settings.clone(),
+        })
+        .collect()
+}
+
+/// Fit the selected ship as `fit` says and word the outcome.
+fn apply(db: &ContentDb, refit: &mut FleetRefit, fit: &Fit) -> (String, Color) {
+    match refit.apply_fit(db, fit) {
+        Ok(report) if report.skipped.is_empty() => (format!("Fitted {}.", fit.name), GOOD),
+        Ok(report) => {
+            let names: Vec<String> = report
+                .skipped
+                .iter()
+                .map(|(mount, module, why)| format!("{mount}: {module} ({why})"))
+                .collect();
+            (
+                format!(
+                    "Fitted {} without {} module(s): {}",
+                    fit.name,
+                    report.skipped.len(),
+                    names.join("; ")
+                ),
+                crate::render::style::WARNING,
+            )
+        }
+        Err(error) => (error.to_string(), BAD),
+    }
 }
 
 pub(super) fn spawn_fits_button(bar: &mut ChildSpawnerCommands) {
@@ -177,30 +218,23 @@ pub(super) fn on_click(
             }
         }
         FitsAction::Save => save(&mut fits_ui, &refit),
-        FitsAction::Apply(index) => {
-            let (Some(content), Some(fit)) = (content, fits_ui.fits.get(index).cloned()) else {
+        FitsAction::Apply(index) | FitsAction::ApplyPremade(index) => {
+            let Some(content) = content else {
                 return;
             };
-            fits_ui.message = Some(match refit.apply_fit(content.db(), &fit) {
-                Ok(report) if report.skipped.is_empty() => (format!("Fitted {}.", fit.name), GOOD),
-                Ok(report) => {
-                    let names: Vec<String> = report
-                        .skipped
-                        .iter()
-                        .map(|(mount, module, why)| format!("{mount}: {module} ({why})"))
-                        .collect();
-                    (
-                        format!(
-                            "Fitted {} without {} module(s): {}",
-                            fit.name,
-                            report.skipped.len(),
-                            names.join("; ")
-                        ),
-                        crate::render::style::WARNING,
-                    )
-                }
-                Err(error) => (error.to_string(), BAD),
-            });
+            let fit = if let FitsAction::Apply(_) = *action {
+                fits_ui.fits.get(index).cloned()
+            } else {
+                refit.selected_ship().and_then(|ship| {
+                    premade(content.db(), &ship.spawn.ship)
+                        .into_iter()
+                        .nth(index)
+                })
+            };
+            let Some(fit) = fit else {
+                return;
+            };
+            fits_ui.message = Some(apply(content.db(), &mut refit, &fit));
             ui.groups_dirty = true;
             fits_ui.dirty = true;
         }
@@ -252,11 +286,12 @@ pub(super) fn sync_overlay(
         .db()
         .ship(&ship.spawn.ship)
         .map_or_else(String::new, |hull| hull.name.clone());
-    spawn_overlay(&mut commands, &fits_ui, &ship.name, &hull);
+    let premade = premade(content.db(), &ship.spawn.ship);
+    spawn_overlay(&mut commands, &fits_ui, &premade, &ship.name, &hull);
 }
 
 #[allow(clippy::too_many_lines)]
-fn spawn_overlay(commands: &mut Commands, state: &FitsUi, ship: &str, hull: &str) {
+fn spawn_overlay(commands: &mut Commands, state: &FitsUi, premade: &[Fit], ship: &str, hull: &str) {
     commands
         .spawn((
             Name::new("fits"),
@@ -343,10 +378,17 @@ fn spawn_overlay(commands: &mut Commands, state: &FitsUi, ship: &str, hull: &str
                     ScrollPosition::default(),
                 ))
                 .with_children(|list| {
-                    if state.fits.is_empty() {
+                    if state.fits.is_empty() && premade.is_empty() {
                         list.spawn(label("No saved fits for this hull.", 11.0, DIM));
                     }
-                    for (index, fit) in state.fits.iter().enumerate() {
+                    let rows = premade
+                        .iter()
+                        .enumerate()
+                        .map(|(index, fit)| (fit, FitsAction::ApplyPremade(index), None))
+                        .chain(state.fits.iter().enumerate().map(|(index, fit)| {
+                            (fit, FitsAction::Apply(index), Some(FitsAction::Delete(index)))
+                        }));
+                    for (fit, apply, delete) in rows {
                         list.spawn((
                             Node {
                                 width: percent(100.0),
@@ -360,7 +402,15 @@ fn spawn_overlay(commands: &mut Commands, state: &FitsUi, ship: &str, hull: &str
                         ))
                         .with_children(|row| {
                             row.spawn((
-                                label(fit.name.clone(), 12.0, VALUE),
+                                label(
+                                    if delete.is_some() {
+                                        fit.name.clone()
+                                    } else {
+                                        format!("{} (premade)", fit.name)
+                                    },
+                                    12.0,
+                                    VALUE,
+                                ),
                                 Node {
                                     flex_grow: 1.0,
                                     ..default()
@@ -371,8 +421,10 @@ fn spawn_overlay(commands: &mut Commands, state: &FitsUi, ship: &str, hull: &str
                                 10.0,
                                 DIM,
                             ));
-                            spawn_action(row, "FIT", FitsAction::Apply(index), true);
-                            spawn_action(row, "DELETE", FitsAction::Delete(index), false);
+                            spawn_action(row, "FIT", apply, true);
+                            if let Some(delete) = delete {
+                                spawn_action(row, "DELETE", delete, false);
+                            }
                         });
                     }
                 });

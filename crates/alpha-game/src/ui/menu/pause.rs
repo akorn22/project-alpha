@@ -10,8 +10,8 @@ use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
 
 use super::{
-    DeleteButton, MenuClick, MenuCursor, confirmed, navigate, spawn_delete_button,
-    spawn_heading, spawn_hint, spawn_root, spawn_row_with,
+    DeleteButton, MenuClick, MenuCursor, confirmed, navigate, spawn_delete_button, spawn_heading,
+    spawn_hint, spawn_root, spawn_row_with,
 };
 use crate::campaign::{ActiveCampaign, save_dir};
 use crate::content::GameContent;
