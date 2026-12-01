@@ -44,6 +44,7 @@ use crate::ui::menu::SelectedScenario;
 mod compare;
 mod confirmation;
 mod drawer;
+mod fits;
 mod fleet;
 mod groups;
 mod input;
@@ -72,11 +73,14 @@ pub(super) struct HangarUiPlugin;
 impl Plugin for HangarUiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<HangarUi>()
+            .init_resource::<fits::FitsUi>()
             .add_systems(OnEnter(AppState::Hangar), setup_hangar)
             .add_systems(
                 Update,
                 (
                     hangar_keys,
+                    fits::update,
+                    fits::sync_overlay,
                     sync_overlay,
                     sync_groups_overlay,
                     sync_confirmation,
@@ -92,6 +96,7 @@ impl Plugin for HangarUiPlugin {
                     .run_if(in_state(AppState::Hangar)),
             )
             .add_observer(on_hangar_click)
+            .add_observer(fits::on_click)
             .add_observer(on_hangar_over)
             .add_observer(on_hangar_out);
     }
@@ -366,6 +371,7 @@ fn setup_hangar(
         refit.ensure_for(db, scenario);
     }
     *ui = HangarUi::default();
+    commands.insert_resource(fits::FitsUi::default());
     // One small hull icon per ship of the fleet.
     let icons: Vec<Handle<Image>> = refit
         .ships
@@ -503,6 +509,7 @@ fn spawn_action_bar(parent: &mut ChildSpawnerCommands, finish_label: &str) {
             spawn_action(bar, "RESET SHIP", HangarAction::ResetShip, false);
             spawn_action(bar, "RESET ALL", HangarAction::ResetAll, false);
             spawn_action(bar, "LEGEND", HangarAction::Legend, false);
+            fits::spawn_fits_button(bar);
             spawn_action(bar, "FIRE GROUPS", HangarAction::OpenGroups, false);
             spawn_action(bar, finish_label, HangarAction::Finish, true);
         });
@@ -518,7 +525,12 @@ fn hangar_keys(
     mut refit: ResMut<FleetRefit>,
     mut ui: ResMut<HangarUi>,
     mut exit: HangarExit,
+    fits: Res<fits::FitsUi>,
 ) {
+    // The fits panel is typed into; it handles its own keys.
+    if fits.is_open() {
+        return;
+    }
     if keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]) && ui.selection.is_some() {
         apply_selection_action(
             &SelectionAction::Equip,

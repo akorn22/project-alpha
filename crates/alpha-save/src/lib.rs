@@ -21,6 +21,8 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+pub mod fits;
+
 /// The schema version this build writes.
 pub const VERSION: u32 = 8;
 

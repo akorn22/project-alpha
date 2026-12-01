@@ -344,6 +344,7 @@ pub(super) fn update_panels(
     content: Res<GameContent>,
     refit: Res<FleetRefit>,
     ui: Res<HangarUi>,
+    fits: Res<super::fits::FitsUi>,
     mut side: Query<&mut Node, With<SidePanel>>,
     mut panels: Query<(&PanelText, &mut Text)>,
 ) {
@@ -352,7 +353,7 @@ pub(super) fn update_panels(
     let hull = ship.and_then(|ship| db.ship(&ship.spawn.ship));
 
     if let Ok(mut node) = side.single_mut() {
-        let display = if ui.selection.is_some() || ui.groups_open {
+        let display = if ui.selection.is_some() || ui.groups_open || fits.is_open() {
             Display::None
         } else {
             Display::Flex

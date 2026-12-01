@@ -15,6 +15,7 @@ use alpha_content::defs::{
 };
 use alpha_content::id::{ModuleId, ScenarioId, ShipId};
 use alpha_content::registry::{BuildError, ShipBuild};
+use alpha_save::fits::Fit;
 use alpha_sim::flight::ThrusterControl;
 use bevy::prelude::*;
 
@@ -61,6 +62,12 @@ impl RefitShip {
     }
 }
 
+/// What applying a saved fit could not do: the mount, the module and why.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FitReport {
+    pub skipped: Vec<(String, ModuleId, String)>,
+}
+
 /// The working loadout for every player-side ship in the selected scenario.
 ///
 /// This is the single source of truth for the hangar UI *and* for the spawn
@@ -90,6 +97,8 @@ pub enum RefitError {
     HoldTooSmall,
     /// The module in that mount is damaged; it has to be repaired first.
     Damaged,
+    /// A saved fit is for another hull.
+    WrongHull,
 }
 
 impl std::fmt::Display for RefitError {
@@ -99,6 +108,7 @@ impl std::fmt::Display for RefitError {
             RefitError::NotOwned(module) => write!(f, "no spare {module}"),
             RefitError::HoldTooSmall => write!(f, "the hold would be too small for the cargo"),
             RefitError::Damaged => write!(f, "repair the damaged module first"),
+            RefitError::WrongHull => write!(f, "that fit is for another hull"),
         }
     }
 }
@@ -353,6 +363,79 @@ impl FleetRefit {
             ship.spawn = candidate;
         }
         Ok(())
+    }
+
+    /// The selected ship's loadout and fire groups as a fit called `name`.
+    #[must_use]
+    pub fn to_fit(&self, name: &str) -> Option<Fit> {
+        let ship = self.selected_ship()?;
+        Some(Fit {
+            name: name.to_owned(),
+            ship: ship.spawn.ship.clone(),
+            loadout: ship.spawn.loadout.clone(),
+            group_settings: ship.spawn.group_settings.clone(),
+        })
+    }
+
+    /// Fit the selected ship as `fit` says. What cannot be fitted (a module
+    /// the player does not own, one that no longer exists or fits, a mount
+    /// holding a damaged module) is left out and reported, and the rest is
+    /// applied. Modules the ship carried come back to the spares first.
+    ///
+    /// # Errors
+    /// When the fit is for another hull, or the result would leave the hold
+    /// too small; nothing changes then.
+    pub fn apply_fit(&mut self, db: &ContentDb, fit: &Fit) -> Result<FitReport, RefitError> {
+        let Some(ship) = self.ships.get(self.selected) else {
+            return Ok(FitReport::default());
+        };
+        if ship.spawn.ship != fit.ship {
+            return Err(RefitError::WrongHull);
+        }
+        let original = ship.spawn.clone();
+        let selected = self.selected;
+        // Damaged modules stay: taking one off would repair it for free.
+        let kept: Vec<MountFitting> = original
+            .loadout
+            .iter()
+            .filter(|fitting| damaged(&original, &fitting.mount))
+            .cloned()
+            .collect();
+        let mut spawn = original.clone();
+        spawn.loadout = kept;
+        spawn.group_settings.clone_from(&fit.group_settings);
+        self.ships[selected].spawn = spawn.clone();
+        let mut report = FitReport::default();
+        for fitting in &fit.loadout {
+            let refusal = if spawn.loadout.iter().any(|kept| kept.mount == fitting.mount) {
+                Some("the module there is damaged".to_owned())
+            } else if !self.available(&fitting.module, None) {
+                Some("none left".to_owned())
+            } else {
+                let mut candidate = spawn.clone();
+                candidate.loadout.push(fitting.clone());
+                match db.build_ship(&candidate) {
+                    Ok(_) => {
+                        spawn = candidate;
+                        self.ships[selected].spawn = spawn.clone();
+                        None
+                    }
+                    Err(error) => Some(error.to_string()),
+                }
+            };
+            if let Some(reason) = refusal {
+                report
+                    .skipped
+                    .push((fitting.mount.clone(), fitting.module.clone(), reason));
+            }
+        }
+        sort_loadout(db, &mut spawn);
+        if !self.hold_fits(db, &spawn) {
+            self.ships[selected].spawn = original;
+            return Err(RefitError::HoldTooSmall);
+        }
+        self.ships[selected].spawn = spawn;
+        Ok(report)
     }
 
     pub fn set_group(&mut self, mount: &str, group: u8) {
@@ -803,6 +886,68 @@ mod tests {
             assert_eq!(ship.role, RefitRole::Ally(index));
             assert_eq!(ship.spawn.ship, scenario.allies[index].ship);
         }
+    }
+
+    #[test]
+    fn a_saved_fit_comes_back_and_skips_what_the_player_does_not_own() {
+        let report = content();
+        let db = &report.db;
+        let scenario = default_scenario(&report);
+        let mut refit = FleetRefit::from_scenario(db, scenario);
+        // A fit that differs from the default: no nose weapon.
+        refit.clear(db, "nose").unwrap();
+        let fit = refit.to_fit("Mine").unwrap();
+        assert_eq!(fit.ship, refit.ships[0].spawn.ship);
+        assert!(fit.loadout.iter().all(|fitting| fitting.mount != "nose"));
+
+        // Anything on offer: it comes back whole, after a reset.
+        refit.reset_all();
+        assert_ne!(refit.ships[0].spawn.loadout, fit.loadout);
+        let applied = refit.apply_fit(db, &fit).unwrap();
+        assert!(applied.skipped.is_empty(), "{applied:?}");
+        let by_mount = |loadout: &[MountFitting]| {
+            let mut sorted = loadout.to_vec();
+            sorted.sort_by(|a, b| a.mount.cmp(&b.mount));
+            sorted
+        };
+        assert_eq!(
+            by_mount(&refit.ships[0].spawn.loadout),
+            by_mount(&fit.loadout)
+        );
+
+        // Owning no reactor: the rest is applied, and the reactor is reported.
+        let reactor = loadout_module(&refit.ships[0].spawn, "reactor")
+            .unwrap()
+            .clone();
+        refit.reset_all();
+        let mut inventory = BTreeMap::new();
+        for fitting in fit.loadout.iter().filter(|f| f.module != reactor) {
+            *inventory.entry(fitting.module.clone()).or_insert(0) += 1;
+        }
+        refit.inventory = Some(inventory);
+        let applied = refit.apply_fit(db, &fit).unwrap();
+        assert!(
+            applied
+                .skipped
+                .iter()
+                .any(|(mount, module, _)| mount == "reactor" && *module == reactor),
+            "{applied:?}"
+        );
+        assert_eq!(loadout_module(&refit.ships[0].spawn, "reactor"), None);
+        assert_eq!(
+            refit.ships[0].spawn.loadout.len(),
+            fit.loadout.len() - applied.skipped.len()
+        );
+
+        // Another hull's fit is refused and changes nothing.
+        let before = refit.ships[0].spawn.clone();
+        let mut other = fit.clone();
+        other.ship = "base.ship.tender".parse().unwrap();
+        assert!(matches!(
+            refit.apply_fit(db, &other),
+            Err(RefitError::WrongHull)
+        ));
+        assert_eq!(refit.ships[0].spawn, before);
     }
 
     #[test]

@@ -20,8 +20,8 @@
 //!
 //! A refit is kept for retries and for re-entering the screen with the same
 //! scenario. Choosing another scenario builds a fresh refit from that
-//! scenario's defaults. There is no preset save/load yet: named refits are a
-//! meta-layer feature (see docs/ROADMAP.md, M7).
+//! scenario's defaults. Saved fits (named loadouts per hull, kept by the player
+//! across campaigns, see `alpha_save::fits`) are applied from the FITS panel.
 
 mod autogroup;
 mod refit;

@@ -6,14 +6,14 @@ pub(super) use crate::ui::kit::{
 };
 
 use super::{
-    AlignItems, BackgroundColor, ButtonVisual, ChildSpawnerCommands, Color, HangarAction,
-    JustifyContent, Node, Outline, UiRect, default, px,
+    AlignItems, BackgroundColor, Bundle, ButtonVisual, ChildSpawnerCommands, Color, JustifyContent,
+    Node, Outline, UiRect, default, px,
 };
 
 pub(super) fn spawn_action(
     parent: &mut ChildSpawnerCommands,
     text: &str,
-    action: HangarAction,
+    action: impl Bundle,
     primary: bool,
 ) {
     parent
