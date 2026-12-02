@@ -56,7 +56,7 @@ impl Campaign {
     /// Throw up to `units` of `good` out of the hold; they are gone. Returns how
     /// many left. Nothing is dropped while docked (sell instead) or in a fight.
     pub fn jettison(&mut self, good: &GoodId, units: u32) -> u32 {
-        if self.docked.is_some() || self.encounter.is_some() {
+        if self.docked.is_some() || self.encounter.is_some() || self.mining.is_some() {
             return 0;
         }
         let Some(held) = self.player.cargo.get_mut(good) else {

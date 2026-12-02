@@ -60,7 +60,7 @@ struct Listing {
 
 #[derive(Debug, thiserror::Error)]
 pub enum SaveError {
-    #[error("you cannot save during a fight")]
+    #[error("you cannot save during a fight or a mining run")]
     InEncounter,
     #[error("a save name is 1 to {MAX_NAME} letters, digits, spaces, '-' or '_'")]
     BadName,
@@ -96,7 +96,7 @@ pub enum LoadError {
 /// During an encounter, which a save does not hold, or when the campaign cannot
 /// be written (not expected for real campaigns).
 pub fn to_text(db: &ContentDb, campaign: &Campaign) -> Result<String, SaveError> {
-    if campaign.encounter().is_some() {
+    if campaign.encounter().is_some() || campaign.mining().is_some() {
         return Err(SaveError::InEncounter);
     }
     let file = SaveFile {

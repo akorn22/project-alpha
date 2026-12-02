@@ -1,6 +1,6 @@
 # Galaxy: belts, hazards and richer systems
 
-Status: **plan; G1 (belt ore and richness) and G2a (rocks, ore and weapon efficiency in the arena) are built, the rest is not.** Step 2 of [NEXT.md](NEXT.md). Every number is a
+Status: **plan; G1 (belt ore and richness), G2a (rocks, ore and weapon efficiency in the arena) and G2b (the `MiningRun` flow in `alpha-campaign`) are built, the rest is not.** Step 2 of [NEXT.md](NEXT.md). Every number is a
 placeholder until the economy rework gives ore a value.
 
 ## Decisions taken (2026-12-01)

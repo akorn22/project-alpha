@@ -17,6 +17,7 @@ pub mod hold;
 pub mod intel;
 pub mod jump;
 pub mod log;
+pub mod mining;
 pub mod orbit;
 pub mod region;
 pub mod salvage;
@@ -42,6 +43,9 @@ pub use generate::{GenError, generate};
 pub use intel::MAX_PINS;
 pub use jump::JumpError;
 pub use log::{LogEntry, LogKind, Subject};
+pub use mining::{
+    MiningAftermath, MiningError, MiningOutcome, MiningRun, MiningState, Ready, Running,
+};
 pub use orbit::Orbit;
 pub use region::Region;
 pub use salvage::{Lot, Wreckage};

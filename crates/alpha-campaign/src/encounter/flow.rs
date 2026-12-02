@@ -523,7 +523,7 @@ impl Campaign {
         if self.is_docked() {
             return Err(EngageError::Docked);
         }
-        if self.encounter.is_some() {
+        if self.encounter.is_some() || self.mining.is_some() {
             return Err(EngageError::Busy);
         }
         if self.day < self.fleet.stunned_until {

@@ -6,12 +6,13 @@
 //! rock that breaks becomes smaller rocks or an ore chunk. A player-side ship
 //! that flies over a chunk collects it into the [`OreHaul`].
 
-use alpha_content::defs::AsteroidFieldDef;
+use alpha_content::defs::{AsteroidFieldDef, MiningRulesDef};
 use alpha_sim::asteroid::{Asteroid, AsteroidRules, Broken, Chunk};
 use alpha_sim::rng::Rng;
 use bevy::prelude::*;
 
 use super::SimRng;
+use crate::content::CombatRules;
 use crate::ship::arena::Arena;
 use crate::ship::{ShipBody, ShipSystems, Team};
 
@@ -27,11 +28,23 @@ const STREAM_MARGIN: f32 = 200.0;
 /// sideways.
 const SPEED_SPREAD: f32 = 0.15;
 const SIDEWAYS_SPREAD: f32 = 3.0;
-/// Speed a pulled chunk heads for the ship at its range's edge; it is faster
-/// closer in.
-const PULL_SPEED: f32 = 140.0;
-/// How quickly a pulled chunk's velocity turns to the pull, per second.
-const PULL_EASE: f32 = 4.0;
+
+/// The rock rules the simulation core takes, from the content's.
+#[must_use]
+pub fn asteroid_rules(rules: &MiningRulesDef) -> AsteroidRules {
+    AsteroidRules {
+        health_per_area: rules.health_per_area,
+        ore_per_area: rules.ore_per_area,
+        chunk_area: rules.chunk_area,
+        big_area: rules.big_area,
+        break_share: rules.break_share,
+        scatter_speed: rules.scatter_speed,
+    }
+}
+
+fn mining_rules(rules: Option<&CombatRules>) -> MiningRulesDef {
+    rules.map_or_else(MiningRulesDef::default, |rules| rules.mining)
+}
 
 #[derive(Component, Debug)]
 pub struct Rock(pub Asteroid);
@@ -51,6 +64,7 @@ pub struct OreHaul {
 pub struct RockStream {
     field: AsteroidFieldDef,
     arena: Vec2,
+    rules: AsteroidRules,
 }
 
 /// A weapon hit on a rock.
@@ -134,13 +148,18 @@ fn spawn_chunk(
 }
 
 /// A rock drifting with the stream at `pos`.
-fn stream_rock(rng: &mut Rng, field: &AsteroidFieldDef, pos: Vec2) -> Asteroid {
+fn stream_rock(
+    rng: &mut Rng,
+    field: &AsteroidFieldDef,
+    rules: &AsteroidRules,
+    pos: Vec2,
+) -> Asteroid {
     let flow = Vec2::from(field.flow);
     let sideways = flow.perp().normalize_or_zero();
     let vel = flow * rng.range(1.0 - SPEED_SPREAD, 1.0 + SPEED_SPREAD)
         + sideways * rng.symmetric(SIDEWAYS_SPREAD);
     let radius = rng.range(field.radius[0], field.radius[1]);
-    Asteroid::random(pos, vel, radius, &AsteroidRules::default(), rng)
+    Asteroid::random(pos, vel, radius, rules, rng)
 }
 
 /// Fill the arena with a scenario's asteroid field, away from the start, and
@@ -152,10 +171,12 @@ pub fn spawn_field(
     rng: &mut Rng,
     arena: Vec2,
     field: &AsteroidFieldDef,
+    rules: &AsteroidRules,
 ) {
     commands.insert_resource(RockStream {
         field: *field,
         arena,
+        rules: *rules,
     });
     let half = arena * 0.5;
     for _ in 0..field.count {
@@ -165,7 +186,7 @@ pub fn spawn_field(
                 break pos;
             }
         };
-        let rock = stream_rock(rng, field, pos);
+        let rock = stream_rock(rng, field, rules, pos);
         let shade = rng.range(0.8, 1.2);
         spawn_rock(commands, meshes, materials, rock, shade);
     }
@@ -203,7 +224,7 @@ pub(super) fn feed_stream(
     } else {
         Vec2::new(rng.0.symmetric(half.x), -flow.y.signum() * (half.y + edge))
     };
-    let rock = stream_rock(&mut rng.0, field, pos);
+    let rock = stream_rock(&mut rng.0, field, &stream.rules, pos);
     let shade = rng.0.range(0.8, 1.2);
     spawn_rock(&mut commands, &mut meshes, &mut materials, rock, shade);
 }
@@ -218,8 +239,9 @@ pub(super) fn apply_rock_impacts(
     mut rng: ResMut<SimRng>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
+    rules: Option<Res<CombatRules>>,
 ) {
-    let rules = AsteroidRules::default();
+    let rules = asteroid_rules(&mining_rules(rules.as_deref()));
     let mut ordered: Vec<RockImpact> = impacts.read().cloned().collect();
     ordered.sort_by_key(|impact| (impact.order, impact.target.to_bits()));
     for impact in ordered {
@@ -292,7 +314,9 @@ pub(super) fn drift(
 pub(super) fn pull_chunks(
     mut chunks: Query<&mut OreChunk>,
     ships: Query<(&ShipBody, &Team, &ShipSystems)>,
+    rules: Option<Res<CombatRules>>,
 ) {
+    let rules = mining_rules(rules.as_deref());
     let pullers: Vec<(Vec2, f32)> = ships
         .iter()
         .filter(|(_, team, _)| **team == Team::Player)
@@ -311,9 +335,9 @@ pub(super) fn pull_chunks(
         let Some((distance, pos, reach)) = nearest else {
             continue;
         };
-        let speed = PULL_SPEED * (1.0 - 0.5 * distance / reach);
+        let speed = rules.pull_speed * (1.0 - 0.5 * distance / reach);
         let wanted = (pos - chunk.0.pos).normalize_or_zero() * speed;
-        let blend = (PULL_EASE * alpha_sim::FIXED_DT).min(1.0);
+        let blend = (rules.pull_ease * alpha_sim::FIXED_DT).min(1.0);
         let vel = chunk.0.vel;
         chunk.0.vel = vel + (wanted - vel) * blend;
     }
@@ -583,6 +607,7 @@ mod tests {
         app.insert_resource(RockStream {
             field,
             arena: Vec2::new(3600.0, 2400.0),
+            rules: AsteroidRules::default(),
         });
         let mut entered_upstream = false;
         let mut crossed = false;

@@ -215,8 +215,46 @@ pub(crate) fn validate(db: &ContentDb) -> Vec<ContentError> {
     problems
 }
 
+fn check_mining_rules(
+    problems: &mut Vec<ContentError>,
+    combat: &Sourced<CombatDef>,
+    key: &DefinitionKey,
+) {
+    let rules = &combat.mining;
+    let mut bad = |message: String| problems.push(invalid(combat, key.clone(), message));
+    for (field, value) in [
+        ("mining.days_per_second", rules.days_per_second),
+        ("mining.health_per_area", rules.health_per_area),
+        ("mining.ore_per_area", rules.ore_per_area),
+        ("mining.chunk_area", rules.chunk_area),
+        ("mining.scatter_speed", rules.scatter_speed),
+        ("mining.pull_speed", rules.pull_speed),
+        ("mining.pull_ease", rules.pull_ease),
+        ("mining.arena x", rules.arena[0]),
+        ("mining.arena y", rules.arena[1]),
+    ] {
+        if !positive(value) {
+            bad(format!("{field} must be > 0, got {value}"));
+        }
+    }
+    let [radius_low, radius_high] = rules.rock_radius;
+    if rules.rocks == 0 || !(positive(radius_low) && radius_high >= radius_low) {
+        bad("mining needs rocks above 0 and an ordered rock_radius above 0".into());
+    }
+    if rules.flow == [0.0, 0.0] || !rules.flow.iter().all(|speed| speed.is_finite()) {
+        bad("mining.flow must be a velocity that is not zero".into());
+    }
+    let [biggest, smallest] = rules.break_share;
+    if !(0.0 < biggest && biggest <= smallest && smallest < 1.0)
+        || rules.big_area <= rules.chunk_area
+    {
+        bad("mining.break_share must satisfy 0 < biggest <= smallest < 1, and big_area must exceed chunk_area".into());
+    }
+}
+
 fn check_combat(problems: &mut Vec<ContentError>, combat: &Sourced<CombatDef>) {
     let key = DefinitionKey::Combat(combat.id.clone());
+    check_mining_rules(problems, combat, &key);
     if combat.name.trim().is_empty() {
         problems.push(invalid(combat, key.clone(), "name is empty"));
     }

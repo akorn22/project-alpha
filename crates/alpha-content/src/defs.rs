@@ -1709,6 +1709,62 @@ pub struct CombatDef {
     /// fatigue (DECISIONS 0036). Placeholders.
     #[serde(default)]
     pub encounter: EncounterRulesDef,
+    /// Rules of mining runs: the arena, the rocks and how run time maps to
+    /// game time. Placeholders.
+    #[serde(default)]
+    pub mining: MiningRulesDef,
+}
+
+/// How a mining run is set up and how its rocks behave.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct MiningRulesDef {
+    /// Game days that pass per second of a run.
+    pub days_per_second: f32,
+    /// Size of the run's arena.
+    pub arena: [f32; 2],
+    /// Rocks in the arena at a belt of richness 1.
+    pub rocks: u32,
+    /// Range of the rocks' radius.
+    pub rock_radius: [f32; 2],
+    /// Velocity of the stream the rocks drift in, in units per second.
+    pub flow: [f32; 2],
+    /// Hit points per unit of a rock's area.
+    pub health_per_area: f32,
+    /// Ore units per unit of a rock's area.
+    pub ore_per_area: f32,
+    /// A rock this small drops its ore instead of breaking.
+    pub chunk_area: f32,
+    /// From this area up, rocks only lose small splinters.
+    pub big_area: f32,
+    /// Share of its area a breaking rock loses: `[biggest, smallest]` rocks.
+    pub break_share: [f32; 2],
+    /// Speed pieces fly apart at.
+    pub scatter_speed: f32,
+    /// Speed a pulled ore chunk heads for the ship at the edge of the pull
+    /// range, and how quickly its velocity turns to the pull, per second.
+    pub pull_speed: f32,
+    pub pull_ease: f32,
+}
+
+impl Default for MiningRulesDef {
+    fn default() -> Self {
+        Self {
+            days_per_second: 1.0 / 24.0,
+            arena: [3600.0, 2400.0],
+            rocks: 40,
+            rock_radius: [22.0, 60.0],
+            flow: [-20.0, 0.0],
+            health_per_area: 0.05,
+            ore_per_area: 0.01,
+            chunk_area: 450.0,
+            big_area: 6000.0,
+            break_share: [0.12, 0.5],
+            scatter_speed: 25.0,
+            pull_speed: 140.0,
+            pull_ease: 4.0,
+        }
+    }
 }
 
 /// How fleeing and fatigue work in campaign encounters.

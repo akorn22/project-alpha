@@ -184,6 +184,8 @@ pub struct Campaign {
     pub(crate) docked: Option<StationId>,
     /// The speed to go back to when undocking.
     pub(crate) resume: TimeSpeed,
+    /// The mining run under way, if any; the clock stands still meanwhile.
+    pub(crate) mining: Option<crate::mining::MiningState>,
 }
 
 impl Campaign {
@@ -291,6 +293,7 @@ impl Campaign {
             toasted: 0,
             docked: None,
             resume: TimeSpeed::Paused,
+            mining: None,
         };
         campaign.seed_standing(db);
         campaign.refresh_contracts();
@@ -412,9 +415,21 @@ impl Campaign {
     /// selected target. Nothing changes while paused or during an encounter.
     pub fn step(&mut self, steer: DVec2) {
         let dt = self.speed.step_days();
-        if dt == 0.0 || self.encounter.is_some() || self.wreckage.is_some() {
+        if dt == 0.0 || self.encounter.is_some() || self.wreckage.is_some() || self.mining.is_some()
+        {
             return;
         }
+        self.advance_world(dt);
+        if self.encounter.is_some() {
+            return;
+        }
+        self.move_fleet(steer);
+    }
+
+    /// Let `dt` game days pass in the world: every fleet and economy moves on,
+    /// the boards refresh and fatigue wears off. The player's own fleet stays
+    /// where it is. A hostile fleet catching it opens an encounter.
+    pub(crate) fn advance_world(&mut self, dt: f64) {
         self.day += dt;
         let presence = fleets::Presence {
             position: self.fleet.position,
@@ -443,9 +458,11 @@ impl Campaign {
                 fleet.fatigue = (fleet.fatigue - decay).max(0.0);
             }
         }
-        if self.encounter.is_some() {
-            return;
-        }
+    }
+
+    /// Fly the player's fleet for one step, by hand or to its target.
+    fn move_fleet(&mut self, steer: DVec2) {
+        let dt = self.speed.step_days();
         let cruise = self.cruise_speed();
         if self.day < self.fleet.stunned_until {
             self.fleet.velocity = DVec2::ZERO;

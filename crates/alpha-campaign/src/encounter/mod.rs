@@ -224,7 +224,7 @@ impl Campaign {
     /// touches the fleet attacks, and the encounter opens. Fleets that merely
     /// drift past do nothing.
     pub(crate) fn detect_contact(&mut self) {
-        if self.encounter.is_some() || self.is_docked() {
+        if self.encounter.is_some() || self.is_docked() || self.mining.is_some() {
             return;
         }
         let caught = self.here.fleets.iter().find(|fleet| {

@@ -277,7 +277,7 @@ fn autosave(
     let (Some(campaign), Some(content)) = (campaign, content) else {
         return;
     };
-    if *since < AUTOSAVE_SECS || campaign.0.encounter().is_some() {
+    if *since < AUTOSAVE_SECS || campaign.0.encounter().is_some() || campaign.0.mining().is_some() {
         return;
     }
     *since = 0.0;

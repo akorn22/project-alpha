@@ -46,6 +46,7 @@ pub struct CombatRules {
     pub module_spread_radius: f32,
     pub module_repair_rate: f32,
     pub module_online_fraction: f32,
+    pub mining: alpha_content::defs::MiningRulesDef,
 }
 
 impl Default for CombatRules {
@@ -63,6 +64,7 @@ impl Default for CombatRules {
             module_spread_radius: 0.4,
             module_repair_rate: 0.05,
             module_online_fraction: 0.5,
+            mining: alpha_content::defs::MiningRulesDef::default(),
         }
     }
 }
@@ -125,6 +127,7 @@ fn combat_rules(db: &ContentDb) -> CombatRules {
             module_spread_radius: combat.module_spread_radius,
             module_repair_rate: combat.module_repair_rate,
             module_online_fraction: combat.module_online_fraction,
+            mining: combat.mining,
         }
     })
 }

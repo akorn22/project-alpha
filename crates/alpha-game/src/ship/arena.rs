@@ -104,6 +104,7 @@ pub(crate) fn spawn_arena(
     selected: Res<SelectedScenario>,
     refit: Option<Res<FleetRefit>>,
     battle: Option<Res<CampaignBattle>>,
+    combat: Res<crate::content::CombatRules>,
 ) {
     paused.0 = false;
     virtual_time.unpause();
@@ -168,6 +169,7 @@ pub(crate) fn spawn_arena(
             &mut rng.0,
             size,
             field,
+            &crate::combat::mining::asteroid_rules(&combat.mining),
         );
     }
 }

@@ -340,6 +340,7 @@ impl Campaign {
             toasted: snapshot.toasted,
             docked: snapshot.docked,
             resume: snapshot.resume,
+            mining: None,
         };
         // Standing is saved; this only applies its bands to the economies.
         campaign.seed_standing(db);
