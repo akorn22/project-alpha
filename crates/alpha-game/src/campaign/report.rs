@@ -22,6 +22,8 @@ use alpha_campaign::Status;
 struct Shown {
     title: String,
     after: Aftermath,
+    /// Lines to show in place of what a fight paid; empty for a fight.
+    extra: Vec<(String, Color)>,
 }
 
 /// The report on screen, if any.
@@ -51,7 +53,26 @@ impl Report {
         } else {
             lead.trim_end_matches('.').to_owned()
         };
-        self.0 = Some(Shown { title, after });
+        self.0 = Some(Shown {
+            title,
+            after,
+            extra: Vec::new(),
+        });
+    }
+
+    /// Put the report of a mining run on screen: `lines` say what it brought.
+    /// The log already has its line.
+    pub(super) fn open_mining(
+        &mut self,
+        title: &str,
+        after: Aftermath,
+        lines: Vec<(String, Color)>,
+    ) {
+        self.0 = Some(Shown {
+            title: title.to_owned(),
+            after,
+            extra: lines,
+        });
     }
 }
 
@@ -186,10 +207,17 @@ fn sync(
                             };
                         section("Your fleet", style::ACCENT, &after.survivors, false);
                         section("Lost", BAD, &after.lost, true);
-                        section("Enemy destroyed", style::WARNING, &after.destroyed, true);
+                        if shown.extra.is_empty() {
+                            section("Enemy destroyed", style::WARNING, &after.destroyed, true);
+                        }
                     });
                 panel.spawn(kit::divider());
-                for line in gains(&campaign.0, db, after) {
+                let lines = if shown.extra.is_empty() {
+                    gains(&campaign.0, db, after)
+                } else {
+                    shown.extra.clone()
+                };
+                for line in lines {
                     panel.spawn(label(line.0, kit::size::BODY, line.1));
                 }
                 panel.spawn(kit::divider());

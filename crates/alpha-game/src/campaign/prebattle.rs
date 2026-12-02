@@ -29,6 +29,10 @@ pub(super) enum Action {
     CallOff,
     Continue,
     Hail(HailOption),
+    /// Start the mining run that is ready.
+    StartRun,
+    /// Call off the mining run that is ready.
+    CancelRun,
 }
 
 /// The button the player clicked, for the screen's input system to act on.
@@ -96,7 +100,7 @@ fn on_button_leave(
 
 /// A ship of a fleet that can be clicked to take part or sit out.
 #[derive(Component)]
-struct ShipRow(usize);
+pub(super) struct ShipRow(pub usize);
 
 /// One ship as a row: its icon, name, hull, damage bar and a tag.
 pub(super) fn ship_row(

@@ -280,13 +280,8 @@ impl Campaign {
         units
     }
 
-    /// Open a mining run in the belt the fleet is in. The clock stops and the
-    /// fleet halts; nothing starts until the player starts the run.
-    ///
-    /// # Errors
-    /// When docked, busy with something else, not in a belt, in a belt with no
-    /// ore, or with no room in the hold.
-    pub fn begin_mining(&mut self) -> Result<(), MiningError> {
+    /// What a run would start from, if the fleet could mine here.
+    fn mining_core(&self) -> Result<Core, MiningError> {
         if self.is_docked() {
             return Err(MiningError::Docked);
         }
@@ -308,14 +303,30 @@ impl Campaign {
         if room == 0 {
             return Err(MiningError::HoldFull);
         }
-        let core = Core {
+        Ok(Core {
             belt: belt.id,
             belt_name: belt.name.clone(),
             ore: ore.good.clone(),
             richness: ore.richness,
             room,
             status: vec![Status::Deployed; self.ships.len()],
-        };
+        })
+    }
+
+    /// Whether [`Campaign::begin_mining`] would open a run here.
+    #[must_use]
+    pub fn can_mine(&self) -> bool {
+        self.mining_core().is_ok()
+    }
+
+    /// Open a mining run in the belt the fleet is in. The clock stops and the
+    /// fleet halts; nothing starts until the player starts the run.
+    ///
+    /// # Errors
+    /// When docked, busy with something else, not in a belt, in a belt with no
+    /// ore, or with no room in the hold.
+    pub fn begin_mining(&mut self) -> Result<(), MiningError> {
+        let core = self.mining_core()?;
         self.mining = Some(MiningState::Ready(MiningRun { core, phase: Ready }));
         self.speed = TimeSpeed::Paused;
         self.fleet.velocity = DVec2::ZERO;

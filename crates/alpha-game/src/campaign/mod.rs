@@ -13,6 +13,9 @@ mod links;
 mod logview;
 mod map;
 mod mining;
+mod mining_screen;
+#[cfg(test)]
+use mining::test_support as mining_test_support;
 mod overworld;
 mod pick;
 mod prebattle;
@@ -118,7 +121,6 @@ impl Plugin for CampaignPlugin {
                 battle::BattlePlugin,
                 cards::CardsPlugin,
                 logview::LogViewPlugin,
-                mining::MiningPlugin,
                 prebattle::PreBattlePlugin,
                 report::ReportPlugin,
                 reserves::ReservesPlugin,
@@ -135,6 +137,8 @@ impl Plugin for CampaignPlugin {
                 intel::IntelPlugin,
                 inventory::InventoryPlugin,
                 links::LinksPlugin,
+                mining::MiningPlugin,
+                mining_screen::MiningScreenPlugin,
                 tracked::TrackedPlugin,
             ))
             .add_systems(OnEnter(AppState::Campaign), start)

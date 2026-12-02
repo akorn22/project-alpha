@@ -43,6 +43,8 @@ pub(super) enum HudButton {
     AutoFlight,
     /// Jump out of the system; shown beyond its shell.
     JumpOut,
+    /// Mine the belt the fleet is in; shown inside one.
+    Mine,
     /// Look away from the fleet (pan with the middle mouse button).
     FreeCamera,
     /// Open or close the system list.
@@ -164,6 +166,7 @@ fn spawn(mut commands: Commands) {
                             spawn_button(row, HudButton::FreeCamera);
                             spawn_button(row, HudButton::AutoFlight);
                             spawn_button(row, HudButton::JumpOut);
+                            spawn_button(row, HudButton::Mine);
                         });
                         spawn_row(panel, 3.0).with_children(|row| {
                             spawn_button(row, HudButton::Intel);
@@ -258,6 +261,7 @@ fn on_button_click(
             }
             campaign.speed = *speed;
         }
+        HudButton::Mine => super::mining::open(campaign),
         HudButton::JumpOut => {
             if campaign.jump().is_ok() {
                 // Entering the state again rebuilds the map for the new place.
@@ -276,7 +280,7 @@ fn is_lit(
 ) -> bool {
     match button {
         HudButton::AutoFlight => campaign.fleet.auto_flight,
-        HudButton::JumpOut | HudButton::Intel | HudButton::Inventory => false,
+        HudButton::JumpOut | HudButton::Mine | HudButton::Intel | HudButton::Inventory => false,
         HudButton::FreeCamera => view.free(),
         HudButton::List => sidebar.open,
         HudButton::Speed(speed) => campaign.speed == speed,
@@ -445,6 +449,7 @@ fn update(
                     HudButton::AutoFlight if campaign.fleet.auto_flight => "Auto-flight: on",
                     HudButton::AutoFlight => "Auto-flight: off",
                     HudButton::JumpOut => "Jump out (J)",
+                    HudButton::Mine => "Mine (M)",
                     HudButton::FreeCamera if view.free() => "Free camera: on",
                     HudButton::FreeCamera => "Free camera: off",
                     HudButton::Intel => "Intel (I)",
@@ -495,6 +500,7 @@ fn update(
         let shown = match *button {
             HudButton::AutoFlight => campaign.fleet.target.is_some(),
             HudButton::JumpOut => campaign.can_jump_out(),
+            HudButton::Mine => campaign.can_mine(),
             _ => true,
         };
         let display = if shown { Display::Flex } else { Display::None };

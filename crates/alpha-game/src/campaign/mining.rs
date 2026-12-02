@@ -4,17 +4,18 @@
 //! The run ends when the hold has no room for more ore, when the player leaves
 //! (L), or when every ship is gone.
 
-use alpha_campaign::{Aftermath, Fate, MiningOutcome, MiningState};
+use alpha_campaign::{Aftermath, Campaign, Fate, LogKind, MiningOutcome, MiningState};
 use alpha_content::defs::ScenarioDef;
 use bevy::prelude::*;
 
 use super::{ActiveCampaign, Modals};
 use crate::combat::mining::OreHaul;
 use crate::content::GameContent;
+use crate::render::style;
 use crate::ship::arena::SpawnSlot;
 use crate::ship::{Health, ShipSystems, Team, condition_of};
 use crate::state::AppState;
-use crate::ui::kit::{self, label};
+use crate::ui::kit::{self, BAD, DIM, GOOD, VALUE, label};
 
 /// The run in progress: set when it starts on the map, taken away again once
 /// its outcome has been applied.
@@ -41,7 +42,7 @@ impl Plugin for MiningPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             Update,
-            start_hotkey
+            open_hotkey
                 .after(super::CampaignInput)
                 .run_if(in_state(AppState::Campaign))
                 .run_if(resource_exists::<ActiveCampaign>),
@@ -60,39 +61,45 @@ impl Plugin for MiningPlugin {
     }
 }
 
-/// M mines the belt the fleet is in, with every ship. Until the screen that
-/// picks the ships exists, it starts the run at once.
-fn start_hotkey(
+/// Open a run in the belt the fleet is in, or say why it cannot: the screen
+/// that picks the ships takes over once it is open.
+pub(super) fn open(campaign: &mut Campaign) {
+    if let Err(error) = campaign.begin_mining() {
+        campaign.log(LogKind::World, format!("Cannot mine: {error}."), None);
+    }
+}
+
+/// M opens a mining run in the belt the fleet is in.
+fn open_hotkey(
     keys: Res<ButtonInput<KeyCode>>,
     mut campaign: ResMut<ActiveCampaign>,
-    content: Res<GameContent>,
     modal: Modals,
-    mut commands: Commands,
-    mut next: ResMut<NextState<AppState>>,
 ) {
     let campaign = &mut campaign.0;
-    if !keys.just_pressed(KeyCode::KeyM)
-        || modal.any_open()
-        || campaign.wreckage().is_some()
-        || campaign.encounter().is_some()
-        || campaign.mining().is_some()
-        || campaign.is_docked()
+    if keys.just_pressed(KeyCode::KeyM)
+        && !modal.any_open()
+        && campaign.wreckage().is_none()
+        && campaign.encounter().is_none()
+        && campaign.mining().is_none()
+        && !campaign.is_docked()
     {
-        return;
+        open(campaign);
     }
-    if let Err(error) = campaign.begin_mining() {
-        campaign.log(
-            alpha_campaign::LogKind::World,
-            format!("Cannot mine: {error}."),
-            None,
-        );
-        return;
-    }
-    let Some(scenario) = campaign.start_mining(content.db()) else {
-        return;
+}
+
+/// Start the run that is ready with the ships that take part and go to the
+/// arena. False when no ship takes part.
+pub(super) fn launch(
+    campaign: &mut Campaign,
+    db: &alpha_content::ContentDb,
+    commands: &mut Commands,
+    next: &mut NextState<AppState>,
+) -> bool {
+    let Some(scenario) = campaign.start_mining(db) else {
+        return false;
     };
     let Some(MiningState::Running(run)) = campaign.mining() else {
-        return;
+        return false;
     };
     info!(scenario = %scenario.id, room = run.room(), "mining run starts");
     commands.insert_resource(CampaignMining {
@@ -100,6 +107,7 @@ fn start_hotkey(
         room: run.room(),
     });
     next.set(AppState::Combat);
+    true
 }
 
 fn begin(mut commands: Commands, mining: Res<CampaignMining>) {
@@ -185,6 +193,13 @@ fn end_run(
         next.set(AppState::MainMenu);
         return;
     };
+    let (belt, ore) = match campaign.0.mining() {
+        Some(MiningState::Running(run)) => (run.belt_name().to_owned(), run.ore().clone()),
+        _ => (
+            String::new(),
+            alpha_content::id::GoodId::new("none").expect("valid"),
+        ),
+    };
     let outcome = MiningOutcome {
         ore: haul.ore,
         seconds: tally.seconds,
@@ -194,53 +209,64 @@ fn end_run(
         next.set(AppState::Campaign);
         return;
     };
-    if after.fleet_lost {
-        report.open(
-            &mut campaign.0,
-            "Your fleet was lost.",
-            Aftermath {
-                fleet_lost: true,
-                ships_lost: after.ships_lost,
-                enemy_ships_destroyed: 0,
-                enemy_destroyed: false,
-                wreckage: false,
-                lost: after.lost,
-                destroyed: Vec::new(),
-                survivors: Vec::new(),
-                bounties: Vec::new(),
-                standing: Vec::new(),
-            },
-        );
+    let name = content
+        .db()
+        .good(&ore)
+        .map_or_else(|| ore.to_string(), |good| good.name.clone());
+    let mut lines = vec![(
+        format!("Ore        +{} {name}", after.ore),
+        if after.ore > 0 { GOOD } else { DIM },
+    )];
+    if after.ore_lost > 0 {
+        lines.push((
+            format!("           {} more did not fit in the hold", after.ore_lost),
+            style::WARNING,
+        ));
     }
+    lines.push((format!("Time       {:.1} days", after.days), VALUE));
+    if after.ships_lost > 0 {
+        lines.push((format!("Lost       {} ship(s)", after.ships_lost), BAD));
+    }
+    if after.contact {
+        lines.push(("A hostile fleet has caught up with you.".to_owned(), BAD));
+    }
+    let title = if after.fleet_lost {
+        "Your fleet was lost".to_owned()
+    } else {
+        format!("Mined the {belt}")
+    };
+    let survivors = campaign.0.ships.clone();
+    report.open_mining(
+        &title,
+        Aftermath {
+            fleet_lost: after.fleet_lost,
+            ships_lost: after.ships_lost,
+            enemy_ships_destroyed: 0,
+            enemy_destroyed: false,
+            wreckage: false,
+            lost: after.lost,
+            destroyed: Vec::new(),
+            survivors,
+            bounties: Vec::new(),
+            standing: Vec::new(),
+        },
+        lines,
+    );
     next.set(AppState::Campaign);
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::mining_test_support::campaign_in_belt;
     use super::*;
-    use alpha_campaign::{BodyKind, generate};
-    use bevy::math::DVec2;
 
     /// A campaign with a run started in a belt that has ore, and the app that
     /// ends it.
     fn running() -> (App, GoodIdForTest) {
         let report = alpha_content::fixtures::load();
-        let db = &report.db;
-        let mut campaign = (0..200)
-            .find_map(|seed| {
-                let mut campaign =
-                    alpha_campaign::Campaign::new(db, generate(db, seed).unwrap(), None).ok()?;
-                let middle = campaign.here.system.bodies.iter().find_map(|body| {
-                    match (body.kind, &body.ore) {
-                        (BodyKind::Belt { inner, outer }, Some(_)) => Some(inner.midpoint(outer)),
-                        _ => None,
-                    }
-                })?;
-                campaign.fleet.position = DVec2::new(middle, 0.0);
-                Some(campaign)
-            })
-            .expect("a seed with a belt");
+        let mut campaign = campaign_in_belt(&report.db);
         campaign.begin_mining().unwrap();
+        let db = &report.db;
         let scenario = campaign.start_mining(db).unwrap();
         let Some(MiningState::Running(run)) = campaign.mining() else {
             panic!("running");
@@ -311,6 +337,11 @@ mod tests {
         let day = app.world().resource::<ActiveCampaign>().0.day;
         app.update();
         assert_eq!(next_state(&app), Some(AppState::Campaign));
+        assert!(
+            app.world()
+                .resource::<super::super::report::Report>()
+                .is_open()
+        );
         let campaign = &app.world().resource::<ActiveCampaign>().0;
         assert_eq!(campaign.player.cargo.get(&ore).copied(), Some(room));
         let days = 60.0 * f64::from(alpha_content::defs::MiningRulesDef::default().days_per_second);
@@ -331,5 +362,30 @@ mod tests {
                 .is_open()
         );
         assert_eq!(app.world().resource::<ActiveCampaign>().0.ships.len(), 0);
+    }
+}
+
+/// A campaign for tests of the mining screens too.
+#[cfg(test)]
+pub(super) mod test_support {
+    use alpha_campaign::{BodyKind, Campaign, generate};
+    use alpha_content::ContentDb;
+    use bevy::math::DVec2;
+
+    /// A campaign with the fleet in the middle of a belt that has ore.
+    pub fn campaign_in_belt(db: &ContentDb) -> Campaign {
+        (0..200)
+            .find_map(|seed| {
+                let mut campaign = Campaign::new(db, generate(db, seed).unwrap(), None).ok()?;
+                let middle = campaign.here.system.bodies.iter().find_map(|body| {
+                    match (body.kind, &body.ore) {
+                        (BodyKind::Belt { inner, outer }, Some(_)) => Some(inner.midpoint(outer)),
+                        _ => None,
+                    }
+                })?;
+                campaign.fleet.position = DVec2::new(middle, 0.0);
+                Some(campaign)
+            })
+            .expect("a seed with a belt")
     }
 }
