@@ -73,6 +73,8 @@ pub struct ProjectileSpec {
     /// Armour penetration multiplier of the blast.
     pub blast_penetration: f32,
     pub guidance: Option<GuidanceSpec>,
+    /// Share of an asteroid's ore that survives a hit from this weapon.
+    pub mining_efficiency: f32,
 }
 
 impl Default for ProjectileSpec {
@@ -93,6 +95,7 @@ impl Default for ProjectileSpec {
             penetration: 1.0,
             blast_penetration: 0.5,
             guidance: None,
+            mining_efficiency: 0.0,
         }
     }
 }

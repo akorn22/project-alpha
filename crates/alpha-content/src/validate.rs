@@ -324,6 +324,16 @@ fn check_weapon(problems: &mut Vec<ContentError>, weapon: &Sourced<WeaponDef>) {
             ));
         }
     }
+    if !(0.0..=1.0).contains(&weapon.mining_efficiency) {
+        problems.push(invalid(
+            weapon,
+            key.clone(),
+            format!(
+                "mining_efficiency must be in 0..=1, got {}",
+                weapon.mining_efficiency
+            ),
+        ));
+    }
     if !non_negative(weapon.spread) {
         problems.push(invalid(
             weapon,
@@ -766,9 +776,14 @@ fn check_module(problems: &mut Vec<ContentError>, db: &ContentDb, module: &Sourc
                     non_negative(capacity) && non_negative(regen),
                 ),
                 UtilityEffect::Cargo { capacity } => ("capacity", capacity, positive(capacity)),
-                UtilityEffect::Salvage { bonus } => {
-                    ("bonus", bonus, positive(bonus) && bonus < 1.0)
-                }
+                UtilityEffect::Salvage { bonus, pull_range } => (
+                    "bonus and pull_range",
+                    bonus.min(pull_range),
+                    (0.0..1.0).contains(&bonus)
+                        && non_negative(pull_range)
+                        && pull_range.is_finite()
+                        && (bonus > 0.0 || pull_range > 0.0),
+                ),
             };
             if !ok {
                 problems.push(invalid(
@@ -1400,6 +1415,20 @@ fn check_scenario(
     let key = DefinitionKey::Scenario(scenario.id.clone());
     if scenario.name.trim().is_empty() {
         problems.push(invalid(scenario, key.clone(), "name is empty"));
+    }
+    if let Some(field) = scenario.asteroids {
+        let [low, high] = field.radius;
+        if field.count == 0
+            || !(positive(low) && high >= low && high.is_finite())
+            || !field.flow.iter().all(|speed| speed.is_finite())
+            || field.flow == [0.0, 0.0]
+        {
+            problems.push(invalid(
+                scenario,
+                key.clone(),
+                "asteroids needs a count above 0, an ordered radius range above 0 and a flow that is not zero",
+            ));
+        }
     }
     if let Some(arena) = scenario.arena
         && (!positive(arena.x) || !positive(arena.y))

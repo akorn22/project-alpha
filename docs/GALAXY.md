@@ -1,6 +1,6 @@
 # Galaxy: belts, hazards and richer systems
 
-Status: **plan; G1 (belt ore and richness) is built, the rest is not.** Step 2 of [NEXT.md](NEXT.md). Every number is a
+Status: **plan; G1 (belt ore and richness) and G2a (rocks, ore and weapon efficiency in the arena) are built, the rest is not.** Step 2 of [NEXT.md](NEXT.md). Every number is a
 placeholder until the economy rework gives ore a value.
 
 ## Decisions taken (2026-12-01)
@@ -72,6 +72,13 @@ back (`encounter/`: pre-battle, result, aftermath).
   rocks fast and leaves dust. Additive and defaulted, so no
   `CONTENT_API_VERSION` bump. At least one efficient weapon and module in
   `base`, with a recipe so a yard can sell it.
+* **Pulling ore in.** `UtilityEffect::Salvage` gets a `pull_range` (default 0),
+  so any salvage module can also draw free ore chunks towards its ship, and the
+  working rigs of one ship add their ranges. Chunks inside the range of a
+  player-side ship ease towards it at a speed that rises as they close in; the
+  nearest ship that reaches one pulls it. The Salvage Gantry reaches 300
+  units and Heavy-Duty Suits 120 (placeholders). A module with a `bonus` of 0
+  and a `pull_range` is allowed, for a pure ore magnet.
 * **Yield.** Each asteroid tracks the damage it took, split by the efficiency
   of the weapon that dealt it. When it breaks, the ore it drops is its ore
   value times the damage-weighted mean efficiency, so a rock shot half by a

@@ -1,0 +1,23 @@
+(
+    kind: "weapon",
+    id: "base.weapon.cutting_beam",
+    name: "Cutting Beam",
+    description: "A short held beam that slices rock cleanly, so most of the ore survives. Weak against ships.",
+    damage: 1.0,
+    damage_type: thermal,
+    class: energy,
+    turn_rate: 1.5,
+    cooldown: 0.10,
+    beam_dps: 22.0,
+    energy: (per_second: 8.0),
+    projectile_speed: 600.0,
+    spread: 0.0,
+    projectile_lifetime: 1.0,
+    projectile_radius: 3.0,
+    mining_efficiency: 0.85,
+    projectile: (
+        kind: beam,
+        damage_distance: 350.0,
+        falloff_fraction: 0.05,
+    ),
+)

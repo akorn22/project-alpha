@@ -8,6 +8,7 @@ use alpha_sim::collision::{hull_closest_point, segment_circle_entry};
 use alpha_sim::combat::ProjectileKind;
 use bevy::prelude::*;
 
+use super::mining::{Rock, RockImpact, earliest_rock_hit};
 use super::{
     Bullet, ProjectileImpact, ShipQuery, circle_closest_point, earliest_ship_hit, hull_targets,
 };
@@ -127,8 +128,10 @@ pub(super) fn step_bullets(
         Query<(Entity, &mut Bullet, &mut Transform)>,
     )>,
     mut impacts: MessageWriter<ProjectileImpact>,
+    mut rock_impacts: MessageWriter<RockImpact>,
     mut fx: MessageWriter<FxEvent>,
     ships: ShipQuery,
+    rocks: Query<(Entity, &Rock)>,
     ecm: Query<(&ShipBody, &Team, &ShipSystems)>,
     mut rng: ResMut<super::SimRng>,
 ) {
@@ -231,6 +234,22 @@ pub(super) fn step_bullets(
                 commands.entity(entity).despawn();
                 continue;
             }
+        }
+
+        let rock_hit =
+            earliest_rock_hit(from, to, bullet.projectile.projectile.radius, rocks.iter());
+        if let Some((rock_t, rock, rock_point)) = rock_hit
+            && ship_hit.is_none_or(|(ship_t, _, _, _)| rock_t < ship_t - 1e-6)
+        {
+            rock_impacts.write(RockImpact {
+                order: bullet.order,
+                target: rock,
+                point: rock_point,
+                damage: bullet.projectile.damage,
+                efficiency: bullet.projectile.projectile.mining_efficiency,
+            });
+            commands.entity(entity).despawn();
+            continue;
         }
 
         let Some((_, target, point, target_velocity)) = ship_hit else {

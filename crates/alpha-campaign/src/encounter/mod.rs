@@ -215,6 +215,7 @@ pub fn scenario(
         allies,
         hostiles,
         arena: Some(ARENA),
+        asteroids: None,
     }
 }
 

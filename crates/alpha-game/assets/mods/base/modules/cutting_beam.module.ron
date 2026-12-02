@@ -1,0 +1,13 @@
+(
+    kind: "module",
+    id: "base.module.cutting_beam",
+    name: "Cutting Beam",
+    description: "A small hardpoint beam for cutting asteroids without crushing the ore.",
+    size: small,
+    tags: ["laser", "energy"],
+    mass: 1.8,
+    health: 30.0,
+    recipe: [Good(good: "base.good.components", qty: 4), Good(good: "base.good.metal", qty: 6), Family(family: "electronics", min_grade: 1, qty: 2)],
+    tier: 0,
+    effect: (type: "weapon", weapon: "base.weapon.cutting_beam"),
+)

@@ -695,6 +695,10 @@ pub struct WeaponDef {
     /// Energy cost block. Omitted means the weapon is free to fire.
     #[serde(default)]
     pub energy: Option<EnergyCostDef>,
+    /// The share of an asteroid's ore that survives this weapon, 0 to 1. Every
+    /// weapon cracks rocks; one with 0 pulverises them and leaves no ore.
+    #[serde(default)]
+    pub mining_efficiency: f32,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -923,8 +927,14 @@ pub enum UtilityEffect {
     Cargo { capacity: f32 },
     /// Improves what the fleet gets out of wreckage. `bonus` (between 0 and 1)
     /// is one source's share; several sources combine with diminishing
-    /// returns, so stacking them never passes the campaign's cap.
-    Salvage { bonus: f32 },
+    /// returns, so stacking them never passes the campaign's cap. A rig also
+    /// pulls free ore towards its ship: `pull_range` is the distance it adds,
+    /// and the ranges of a ship's working rigs add up.
+    Salvage {
+        bonus: f32,
+        #[serde(default)]
+        pull_range: f32,
+    },
 }
 
 impl UtilityEffect {
@@ -1579,6 +1589,27 @@ pub struct ScenarioDef {
     /// pushes ships back gradually instead of bouncing them off a wall.
     #[serde(default)]
     pub arena: Option<Vec2>,
+    /// A field of asteroids drifting in the arena.
+    #[serde(default)]
+    pub asteroids: Option<AsteroidFieldDef>,
+}
+
+/// How many asteroids a scenario starts with, and how big.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AsteroidFieldDef {
+    pub count: u32,
+    /// Range of the rocks' radius.
+    pub radius: [f32; 2],
+    /// Velocity of the stream the rocks drift in, in units per second. Rocks
+    /// leave the arena downstream and new ones come in upstream, so the field
+    /// keeps about `count` rocks.
+    #[serde(default = "default_flow")]
+    pub flow: [f32; 2],
+}
+
+fn default_flow() -> [f32; 2] {
+    [-20.0, 0.0]
 }
 
 /// Global combat tuning. A content set may provide one; the lowest ID is used

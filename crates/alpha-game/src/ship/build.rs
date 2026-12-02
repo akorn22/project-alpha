@@ -25,6 +25,7 @@ pub fn weapon_spec(def: &alpha_content::defs::WeaponDef) -> WeaponSpec {
             mass: 0.02,
             radius: def.projectile_radius,
             lifetime: def.projectile_lifetime,
+            mining_efficiency: def.mining_efficiency,
             ..Default::default()
         },
         |projectile| ProjectileSpec {
@@ -53,6 +54,7 @@ pub fn weapon_spec(def: &alpha_content::defs::WeaponDef) -> WeaponSpec {
                 seek_range: guidance.aiming.seek_range.max(0.0),
                 seek_cone: guidance.aiming.seek_cone.max(0.0),
             }),
+            mining_efficiency: def.mining_efficiency,
         },
     );
     let firing = def.firing.as_ref().map_or(

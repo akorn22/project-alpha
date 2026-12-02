@@ -3,7 +3,7 @@
     id: "base.module.salvage_gantry",
     name: "Salvage Gantry",
     short_name: "Gantry",
-    description: "Cranes and grapples that haul wreckage aboard: +30% salvage (several rigs add up with diminishing returns).",
+    description: "Cranes and grapples that haul wreckage aboard: +30% salvage (several rigs add up with diminishing returns), and pulls free ore in from 300 units.",
     size: medium,
     tags: ["support", "salvage"],
     mass: 12.0,
@@ -11,5 +11,5 @@
     grid_dependence: 0.0,
     recipe: [Good(good: "base.good.components", qty: 6), Good(good: "base.good.metal", qty: 24)],
     tier: 0,
-    effect: (type: "utility", effect: (type: "salvage", bonus: 0.30)),
+    effect: (type: "utility", effect: (type: "salvage", bonus: 0.30, pull_range: 300.0)),
 )

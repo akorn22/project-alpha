@@ -603,7 +603,7 @@ fn damage_disables_a_module_and_hits_skip_it() {
     assert_eq!(shares[0].0, 1);
 }
 
-fn utility(name: &str, effect: alpha_content::defs::UtilityEffect) -> ModuleRuntime {
+pub(crate) fn utility(name: &str, effect: alpha_content::defs::UtilityEffect) -> ModuleRuntime {
     let mut utility = module(name, Vec2::ZERO, 20.0);
     utility.module.effect = ModuleKind::Utility { effect };
     utility
@@ -630,6 +630,23 @@ fn working_utilities_scale_repair_and_breach_timeouts() {
     systems.modules[1].disrupted = 1.0;
     assert_eq!(systems.repair_mult(), 1.0);
     assert_eq!(systems.breach_timeout_mult(), 1.0);
+}
+
+#[test]
+fn working_salvage_rigs_add_up_their_ore_pull() {
+    use alpha_content::defs::UtilityEffect::Salvage;
+    let rig = |pull_range| Salvage {
+        bonus: 0.1,
+        pull_range,
+    };
+    let mut systems = ShipSystems {
+        modules: vec![utility("a", rig(300.0)), utility("b", rig(120.0))],
+        ..ShipSystems::default()
+    };
+    assert!((systems.ore_pull_range() - 420.0).abs() < 1e-4);
+    systems.modules[0].operational = false;
+    assert!((systems.ore_pull_range() - 120.0).abs() < 1e-4);
+    assert_eq!(ShipSystems::default().ore_pull_range(), 0.0);
 }
 
 #[test]

@@ -282,6 +282,7 @@ fn combat_app() -> App {
         .init_resource::<SimRng>()
         .init_resource::<ProjectileIds>()
         .add_message::<ProjectileImpact>()
+        .add_message::<crate::combat::mining::RockImpact>()
         .add_message::<FxEvent>()
         .add_systems(
             Update,
@@ -533,4 +534,87 @@ fn kestrel_coilgun_time_to_kill_stays_in_band() {
         (25.0..=40.0).contains(&elapsed),
         "one coilgun should kill the Kestrel in 25-40 s, got {elapsed:.2}s"
     );
+}
+
+#[test]
+fn a_bullet_hits_the_rock_in_front_of_a_ship_with_its_weapons_efficiency() {
+    use crate::combat::mining::{Rock, RockImpact};
+    use alpha_sim::asteroid::{Asteroid, AsteroidRules};
+
+    #[derive(Resource, Default)]
+    struct Seen(Vec<(Entity, f32, f32)>);
+    fn collect(mut impacts: MessageReader<RockImpact>, mut seen: ResMut<Seen>) {
+        seen.0.extend(
+            impacts
+                .read()
+                .map(|impact| (impact.target, impact.damage, impact.efficiency)),
+        );
+    }
+
+    let mut app = combat_app();
+    app.init_resource::<Seen>()
+        .add_systems(Update, collect.after(step_bullets));
+    let rock = app
+        .world_mut()
+        .spawn(Rock(Asteroid::random(
+            Vec2::new(100.0, 0.0),
+            Vec2::ZERO,
+            20.0,
+            &AsteroidRules::default(),
+            &mut alpha_sim::rng::Rng::new(7),
+        )))
+        .id();
+    // A hostile ship behind the rock: the rock takes the shot.
+    app.world_mut().spawn((
+        ShipBody {
+            state: alpha_sim::flight::ShipState {
+                pos: Vec2::new(300.0, 0.0),
+                ..Default::default()
+            },
+            prev: alpha_sim::flight::ShipState::default(),
+            params: alpha_sim::flight::FlightParams::default(),
+            hull: crate::ship::tests::square_hull(10.0),
+            control: alpha_sim::flight::ControlInput::default(),
+        },
+        Team::Hostile,
+        Health(ShipHealth::new(Structure::new(100.0), Vec::new())),
+    ));
+    let spec = ProjectileSpec {
+        speed: 600.0,
+        mining_efficiency: 0.7,
+        ..ProjectileSpec::default()
+    };
+    let bullet = app
+        .world_mut()
+        .spawn((
+            Bullet {
+                projectile: Projectile {
+                    pos: Vec2::ZERO,
+                    vel: Vec2::new(600.0, 0.0),
+                    damage: 5.0,
+                    damage_type: DamageType::Kinetic,
+                    projectile: spec,
+                    ttl: 2.0,
+                    age: 0.0,
+                    health: 1.0,
+                },
+                prev: Vec2::ZERO,
+                owner: Entity::PLACEHOLDER,
+                team: Team::Player,
+                order: 1,
+                selected_target: None,
+                target: None,
+                seeker_failed: false,
+            },
+            Transform::default(),
+        ))
+        .id();
+    for _ in 0..30 {
+        app.update();
+    }
+    assert!(
+        app.world().get::<Bullet>(bullet).is_none(),
+        "the bullet is spent"
+    );
+    assert_eq!(app.world().resource::<Seen>().0, vec![(rock, 5.0, 0.7)]);
 }

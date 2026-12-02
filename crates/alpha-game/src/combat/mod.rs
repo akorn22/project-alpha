@@ -24,6 +24,7 @@ use crate::state::playing;
 
 pub mod collisions;
 mod fire;
+pub mod mining;
 mod outcome;
 mod projectiles;
 
@@ -33,6 +34,8 @@ impl Plugin for CombatPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SimRng>()
             .init_resource::<ProjectileIds>()
+            .init_resource::<mining::OreHaul>()
+            .add_message::<mining::RockImpact>()
             .add_message::<ProjectileImpact>()
             .add_systems(
                 FixedUpdate,
@@ -44,6 +47,11 @@ impl Plugin for CombatPlugin {
                     fire::resolve_hitscans,
                     projectiles::step_bullets,
                     projectiles::apply_impacts,
+                    mining::apply_rock_impacts,
+                    mining::feed_stream,
+                    mining::pull_chunks,
+                    mining::drift,
+                    mining::collect_chunks,
                     outcome::check_outcome,
                 )
                     .chain()

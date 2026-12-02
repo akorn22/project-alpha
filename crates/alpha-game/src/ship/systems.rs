@@ -242,6 +242,16 @@ impl ShipSystems {
             })
     }
 
+    /// How far from the hull the working salvage rigs pull free ore in.
+    pub fn ore_pull_range(&self) -> f32 {
+        self.active_utilities()
+            .map(|effect| match effect {
+                UtilityEffect::Salvage { pull_range, .. } => pull_range,
+                _ => 0.0,
+            })
+            .sum()
+    }
+
     /// Armour health per second the working nanite plating restores per region.
     pub fn armour_regeneration(&self) -> f32 {
         self.active_utilities()

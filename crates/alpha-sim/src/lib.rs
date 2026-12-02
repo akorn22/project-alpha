@@ -13,6 +13,7 @@
 //! * [`energy`] — reactor/battery budgets and brownout grants.
 //! * [`shield`] — the global shield pool, overload and regeneration.
 //! * [`arena`] — rectangular bounds with a soft inward push at the edges.
+//! * [`asteroid`] — rocks that crack under fire and give up ore.
 //! * [`collision`] — circle overlap and swept projectile hits.
 //! * [`ai`] — a small placeholder pilot.
 //! * [`rng`] — deterministic `SplitMix64` for spread and future generation.
@@ -27,6 +28,7 @@
 
 pub mod ai;
 pub mod arena;
+pub mod asteroid;
 pub mod collision;
 pub mod combat;
 pub mod damage;

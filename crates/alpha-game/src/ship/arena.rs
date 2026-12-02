@@ -159,6 +159,17 @@ pub(crate) fn spawn_arena(
         scenario,
         refit,
     );
+    commands.insert_resource(crate::combat::mining::OreHaul::default());
+    if let Some(field) = &scenario.asteroids {
+        crate::combat::mining::spawn_field(
+            &mut commands,
+            &mut meshes,
+            &mut materials,
+            &mut rng.0,
+            size,
+            field,
+        );
+    }
 }
 
 /// The refit overrides a scenario spawn only when it covers the same slot and

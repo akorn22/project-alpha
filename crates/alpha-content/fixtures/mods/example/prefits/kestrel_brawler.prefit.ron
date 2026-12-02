@@ -1,0 +1,20 @@
+(
+    kind: "prefit",
+    id: "example.prefit.kestrel_brawler",
+    name: "Kestrel Brawler",
+    ship: "base.ship.kestrel",
+    loadout: [
+        (mount: "main_left", module: "base.module.thruster"),
+        (mount: "main_right", module: "base.module.thruster"),
+        (mount: "turn_left", module: "base.module.rcs_jet"),
+        (mount: "turn_right", module: "base.module.rcs_jet"),
+        (mount: "strafe_left", module: "base.module.light_thruster"),
+        (mount: "strafe_right", module: "base.module.light_thruster"),
+        (mount: "retro_left", module: "base.module.light_thruster"),
+        (mount: "retro_right", module: "base.module.light_thruster"),
+        (mount: "nose", module: "base.module.pulse_laser"),
+        (mount: "left_wing", module: "base.module.pulse_laser"),
+        (mount: "right_wing", module: "base.module.pulse_laser"),
+        (mount: "plating", module: "base.module.light_plating"),
+    ],
+)

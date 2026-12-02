@@ -10,6 +10,7 @@ use alpha_sim::damage::DamageType;
 use alpha_sim::math::{angle_difference, wrap_angle};
 use bevy::prelude::*;
 
+use super::mining::{Rock, RockImpact, earliest_rock_hit};
 use super::{
     Bullet, Hitscan, ProjectileIds, ProjectileImpact, ShipQuery, SimRng, earliest_rocket_hit,
     earliest_ship_hit, hull_targets, line_is_clear,
@@ -389,10 +390,12 @@ pub(super) fn fire_weapons(
 pub(super) fn resolve_hitscans(
     mut commands: Commands,
     mut impacts: MessageWriter<ProjectileImpact>,
+    mut rock_impacts: MessageWriter<RockImpact>,
     mut fx: MessageWriter<FxEvent>,
     rules: Option<Res<CombatRules>>,
     hitscans: Query<(Entity, &Hitscan)>,
     ships: ShipQuery,
+    rocks: Query<(Entity, &Rock)>,
     mut rockets: ParamSet<(Query<(Entity, &Bullet)>, Query<(Entity, &mut Bullet)>)>,
 ) {
     let rules = rules
@@ -416,6 +419,12 @@ pub(super) fn resolve_hitscans(
         let to = hitscan.from + hitscan.direction * hitscan.range;
         let best_ship =
             earliest_ship_hit(hitscan.from, to, hitscan.owner, 0.0, hull_targets(&ships));
+        // A rock in front of the ship takes the hit and shields it.
+        let best_rock =
+            earliest_rock_hit(hitscan.from, to, 0.0, rocks.iter()).filter(|(rock_t, _, _)| {
+                best_ship.is_none_or(|(ship_t, _, _, _)| *rock_t < ship_t - 1e-6)
+            });
+        let best_ship = best_ship.filter(|_| best_rock.is_none());
         let best_rocket = hitscan
             .projectile
             .anti_projectile
@@ -430,6 +439,9 @@ pub(super) fn resolve_hitscans(
             })
             .flatten();
         let end = match (best_ship, best_rocket) {
+            _ if best_rock.is_some() && best_rocket.is_none() => {
+                best_rock.map_or(to, |(_, _, point)| point)
+            }
             (Some((ship_t, _, _point, _)), Some((rocket_t, _))) if rocket_t < ship_t - 1e-6 => {
                 hitscan.from + hitscan.direction * (rocket_t * hitscan.range)
             }
@@ -455,6 +467,14 @@ pub(super) fn resolve_hitscans(
                     commands.entity(rocket_entity).try_despawn();
                 }
             }
+        } else if let Some((rock_t, target, point)) = best_rock {
+            rock_impacts.write(RockImpact {
+                order: hitscan.order,
+                target,
+                point,
+                damage: hitscan.damage * hitscan.projectile.damage_factor(rock_t * hitscan.range),
+                efficiency: hitscan.projectile.mining_efficiency,
+            });
         } else if let Some((ship_t, target, point, _)) = best_ship {
             impacts.write(ProjectileImpact {
                 order: hitscan.order,
@@ -473,7 +493,7 @@ pub(super) fn resolve_hitscans(
             team: hitscan.team,
             thick: hitscan.projectile.kind == ProjectileKind::Beam,
             ion: hitscan.damage_type == DamageType::Ion,
-            hit: best_ship.is_some() || best_rocket.is_some(),
+            hit: best_ship.is_some() || best_rocket.is_some() || best_rock.is_some(),
         });
         commands.entity(entity).despawn();
     }

@@ -334,7 +334,7 @@ impl Campaign {
             for fitting in &ship.loadout {
                 if let Some(module) = db.module(&fitting.module)
                     && let ModuleKind::Utility {
-                        effect: UtilityEffect::Salvage { bonus },
+                        effect: UtilityEffect::Salvage { bonus, .. },
                     } = module.effect
                 {
                     // Each rig only adds to what the others have not covered.
