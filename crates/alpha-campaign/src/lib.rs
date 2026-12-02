@@ -48,4 +48,6 @@ pub use salvage::{Lot, Wreckage};
 pub use snapshot::{RestoreError, Snapshot, StationSnapshot};
 pub use standing::Band;
 pub use state::SystemState;
-pub use system::{Body, BodyId, BodyKind, Location, Station, StationId, System, SystemId, Well};
+pub use system::{
+    BeltOre, Body, BodyId, BodyKind, Location, Station, StationId, System, SystemId, Well,
+};

@@ -183,7 +183,7 @@ pub(crate) fn validate(db: &ContentDb) -> Vec<ContentError> {
         check_good(&mut problems, good);
     }
     for system_gen in db.system_gens() {
-        check_system_gen(&mut problems, system_gen);
+        check_system_gen(&mut problems, db, system_gen);
     }
     for template in db.fleet_templates() {
         check_fleet_template(&mut problems, db, template);
@@ -1001,7 +1001,12 @@ fn check_economy(problems: &mut Vec<ContentError>, db: &ContentDb, def: &Sourced
     }
 }
 
-fn check_system_gen(problems: &mut Vec<ContentError>, gen_def: &Sourced<SystemGenDef>) {
+#[allow(clippy::too_many_lines)]
+fn check_system_gen(
+    problems: &mut Vec<ContentError>,
+    db: &ContentDb,
+    gen_def: &Sourced<SystemGenDef>,
+) {
     let key = DefinitionKey::SystemGen(gen_def.id.clone());
     let mut bad = |message: String| problems.push(invalid(gen_def, key.clone(), message));
     if gen_def.name.trim().is_empty() {
@@ -1012,6 +1017,24 @@ fn check_system_gen(problems: &mut Vec<ContentError>, gen_def: &Sourced<SystemGe
     }
     if gen_def.star_classes.is_empty() {
         bad("star_classes is empty".into());
+    }
+    for ore in &gen_def.belt_ores {
+        if !positive(ore.weight) {
+            bad(format!("belt ore `{}`: weight must be > 0", ore.good));
+        }
+        if db
+            .good(&ore.good)
+            .is_none_or(|good| !good.tags.iter().any(|t| t == "raw"))
+        {
+            bad(format!(
+                "belt_ores lists `{}`, which is not a known raw good",
+                ore.good
+            ));
+        }
+    }
+    let [richness_low, richness_high] = gen_def.belt_richness;
+    if !(positive(richness_low) && richness_high >= richness_low && richness_high.is_finite()) {
+        bad("belt_richness must be an ordered range above 0".into());
     }
     for class in &gen_def.star_classes {
         let [low, high] = class.habitable_zone;

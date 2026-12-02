@@ -868,7 +868,7 @@ mod tests {
     #[test]
     fn repairs_use_up_the_yards_goods_and_cost_credits() {
         let db = db();
-        let mut campaign = campaign(&db, 4);
+        let mut campaign = campaign(&db, 5);
         campaign.player.credits = 10_000_000;
         let mut dock = campaign.dock(StationId(0)).unwrap();
         assert_eq!(dock.repair_quote(0), Ok(None), "an undamaged ship");

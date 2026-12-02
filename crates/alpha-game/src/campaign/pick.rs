@@ -50,8 +50,9 @@ pub fn pick(campaign: &Campaign, point: DVec2, world_per_px: f64) -> Option<Targ
     best.map(|(_, target)| target)
 }
 
-/// The planet or moon under `point`, if any (belts are not picked). Bodies are
-/// not targets, so this is only for telling the player about them.
+/// The planet or moon under `point`, if any, or else the belt whose ring the
+/// point is inside. Bodies are not targets, so this is only for telling the
+/// player about them.
 #[must_use]
 pub fn pick_body(campaign: &Campaign, point: DVec2, world_per_px: f64) -> Option<BodyId> {
     if !matches!(campaign.here.location, Location::System(_)) {
@@ -59,7 +60,7 @@ pub fn pick_body(campaign: &Campaign, point: DVec2, world_per_px: f64) -> Option
     }
     let tolerance = PICK_PX * world_per_px;
     let system = &campaign.here.system;
-    system
+    let planet = system
         .bodies
         .iter()
         .filter(|body| !matches!(body.kind, BodyKind::Belt { .. }))
@@ -69,7 +70,17 @@ pub fn pick_body(campaign: &Campaign, point: DVec2, world_per_px: f64) -> Option
             (closeness <= 1.0).then_some((closeness, body.id))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, id)| id)
+        .map(|(_, id)| id);
+    planet.or_else(|| {
+        let distance = point.length();
+        system
+            .bodies
+            .iter()
+            .find(|body| {
+                matches!(body.kind, BodyKind::Belt { inner, outer } if (inner..=outer).contains(&distance))
+            })
+            .map(|body| body.id)
+    })
 }
 
 #[cfg(test)]
@@ -79,7 +90,7 @@ mod tests {
 
     fn campaign() -> Campaign {
         let db = alpha_content::fixtures::load().db;
-        Campaign::new_galaxy(&db, 13).unwrap()
+        Campaign::new_galaxy(&db, 14).unwrap()
     }
 
     #[test]

@@ -16,6 +16,8 @@
     ],
     planet_count: [4, 8],
     belt_chance: 0.2,
+    belt_ores: [(good: "base.good.ore", weight: 1.0)],
+    belt_richness: [0.6, 1.6],
     moon_chance: 0.6,
     max_moons: 3,
     inner_orbit: 200.0,

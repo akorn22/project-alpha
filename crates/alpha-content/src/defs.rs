@@ -1116,6 +1116,13 @@ pub struct SystemGenDef {
     pub planet_count: [u32; 2],
     /// Chance that an orbit slot is an asteroid belt instead of a planet.
     pub belt_chance: f32,
+    /// What belts are made of: a weighted list of raw goods. An empty list
+    /// leaves belts without ore.
+    #[serde(default)]
+    pub belt_ores: Vec<BeltOreDef>,
+    /// Range of a belt's richness, the density of its rocks. 1.0 is average.
+    #[serde(default = "default_belt_richness")]
+    pub belt_richness: [f32; 2],
     /// Chance that a planet has moons, and the most it can have.
     pub moon_chance: f32,
     pub max_moons: u32,
@@ -1161,6 +1168,18 @@ pub struct SystemGenDef {
     /// How the galaxy of systems is laid out (DECISIONS 0037).
     #[serde(default)]
     pub galaxy: GalaxyDef,
+}
+
+/// One kind of ore a belt can hold.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BeltOreDef {
+    pub good: GoodId,
+    pub weight: f32,
+}
+
+fn default_belt_richness() -> [f32; 2] {
+    [0.5, 1.5]
 }
 
 /// The galaxy: how many systems, and the slow galactic orbits they move on.

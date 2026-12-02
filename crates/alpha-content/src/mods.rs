@@ -462,6 +462,56 @@ mod tests {
     }
 
     #[test]
+    fn belt_ores_must_be_known_raw_goods_with_a_sound_richness() {
+        let root = scratch_dir("belt-ores");
+        write_test_mod(&root, "test", "");
+        write(
+            &root.join("test/goods/ore.ron"),
+            r#"(kind: "good", id: "test.good.ore", name: "Ore", base_value: 10.0, tags: ["raw"])"#,
+        );
+        write(
+            &root.join("test/goods/gear.ron"),
+            r#"(kind: "good", id: "test.good.gear", name: "Gear", base_value: 10.0)"#,
+        );
+        let def = |belts: &str| {
+            format!(
+                r#"(kind: "system_gen", id: "test.system_gen.x", name: "X",
+                star_names: ["A"],
+                star_classes: [(id: "g", name: "G", weight: 1.0, color: [255, 255, 255], radius: 30.0, frost_line: 1000.0, habitable_zone: [400.0, 800.0])],
+                planet_count: [3, 5], belt_chance: 0.2, moon_chance: 0.5, max_moons: 2,
+                inner_orbit: 200.0, orbit_ratio: [1.45, 1.9], max_eccentricity: 0.12,
+                inner_period_days: 20.0, satellite_period_days: 0.5, moon_zone_fraction: 0.12,
+                rocky_radius: [5.0, 9.0], giant_radius: [14.0, 22.0], station_count: [4, 6],
+                edge_factor: [2.0, 3.0], darkening_fraction: 0.5, {belts})"#
+            )
+        };
+        let errors = |belts: &str| {
+            write(&root.join("test/systems/x.ron"), &def(belts));
+            load_mods(&root).errors.len()
+        };
+        assert_eq!(
+            errors(r#"belt_ores: [(good: "test.good.ore", weight: 1.0)]"#),
+            0
+        );
+        assert_eq!(
+            errors(r#"belt_ores: [(good: "test.good.gear", weight: 1.0)]"#),
+            1,
+            "not raw"
+        );
+        assert_eq!(
+            errors(r#"belt_ores: [(good: "test.good.nope", weight: 1.0)]"#),
+            1,
+            "unknown"
+        );
+        assert_eq!(
+            errors(r#"belt_ores: [(good: "test.good.ore", weight: 0.0)]"#),
+            1,
+            "weight"
+        );
+        assert_eq!(errors("belt_richness: [2.0, 1.0]"), 1, "unordered richness");
+    }
+
+    #[test]
     fn the_fingerprint_follows_the_content() {
         let root = scratch_dir("fingerprint");
         write_test_mod(&root, "test", "");

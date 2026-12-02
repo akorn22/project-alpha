@@ -2,7 +2,7 @@
 //! stations orbiting bodies.
 
 use crate::orbit::Orbit;
-use alpha_content::prelude::{FactionId, StationArchetypeId};
+use alpha_content::prelude::{FactionId, GoodId, StationArchetypeId};
 use glam::DVec2;
 use serde::{Deserialize, Serialize};
 
@@ -47,6 +47,14 @@ pub enum BodyKind {
     StarSystem(SystemId),
 }
 
+/// What a belt is made of and how dense its rocks are.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BeltOre {
+    pub good: GoodId,
+    /// Rock density of a mining run's field; 1.0 is average.
+    pub richness: f64,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Body {
     pub id: BodyId,
@@ -58,6 +66,8 @@ pub struct Body {
     pub radius: f64,
     /// Drive station placement: `ore_rich`, `habitable`, `gas_giant`, ...
     pub tags: Vec<String>,
+    /// The ore of a belt; `None` for everything else.
+    pub ore: Option<BeltOre>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

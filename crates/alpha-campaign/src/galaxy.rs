@@ -108,6 +108,7 @@ pub fn interstellar(db: &ContentDb, seed: u64, systems: &[System]) -> Result<Sys
                 orbit: Orbit::circular(radius, f64::from(rng.f32()) * TAU, period),
                 radius: SYSTEM_MARKER_RADIUS,
                 tags: Vec::new(),
+                ore: None,
             }
         })
         .collect();

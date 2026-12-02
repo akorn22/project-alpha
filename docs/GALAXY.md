@@ -1,6 +1,6 @@
 # Galaxy: belts, hazards and richer systems
 
-Status: **plan, nothing built.** Step 2 of [NEXT.md](NEXT.md). Every number is a
+Status: **plan; G1 (belt ore and richness) is built, the rest is not.** Step 2 of [NEXT.md](NEXT.md). Every number is a
 placeholder until the economy rework gives ore a value.
 
 ## Decisions taken (2026-12-01)

@@ -6,7 +6,7 @@
 //! beyond the frost line and rocky planets inside it.
 
 use crate::orbit::Orbit;
-use crate::system::{Body, BodyId, BodyKind, Station, StationId, System, Well};
+use crate::system::{BeltOre, Body, BodyId, BodyKind, Station, StationId, System, Well};
 use alpha_content::prelude::{
     ContentDb, FactionId, GoodId, Relation, StarClassDef, StationArchetypeDef, SystemGenDef,
 };
@@ -106,6 +106,10 @@ fn lay_out_bodies(
         let sign = if rng.chance(0.9) { 1.0 } else { -1.0 };
 
         if rng.chance(params.belt_chance) {
+            let ore = pick(rng, &params.belt_ores, |ore| ore.weight).map(|index| BeltOre {
+                good: params.belt_ores[index].good.clone(),
+                richness: range(rng, params.belt_richness),
+            });
             bodies.push(Body {
                 id,
                 name: format!("{star} {numeral} Belt"),
@@ -117,6 +121,7 @@ fn lay_out_bodies(
                 orbit: Orbit::circular(radius, angle(rng), sign * period(radius)),
                 radius: f64::from(params.rocky_radius[0]),
                 tags: vec!["belt".into(), "ore_rich".into()],
+                ore,
             });
         } else {
             let in_zone =
@@ -156,6 +161,7 @@ fn lay_out_bodies(
                 },
                 radius: planet_radius,
                 tags,
+                ore: None,
             });
             add_moons(rng, params, bodies, id, &format!("{star} {numeral}"));
         }
@@ -199,6 +205,7 @@ fn add_moons(
             ),
             radius: host.radius * range(rng, [0.2, 0.4]),
             tags,
+            ore: None,
         });
         orbit_radius *= range(rng, [1.5, 2.0]);
     }
@@ -638,6 +645,28 @@ mod tests {
             check_stations(&db, &system, seed);
             check_edge(&system, seed);
         }
+    }
+
+    #[test]
+    fn belts_have_ore_from_the_table_and_other_bodies_have_none() {
+        let db = content();
+        let params = &**db.system_gen().unwrap();
+        let [low, high] = params.belt_richness;
+        let mut belts = 0;
+        for seed in 0..200 {
+            for body in &generate(&db, seed).unwrap().bodies {
+                match (&body.kind, &body.ore) {
+                    (BodyKind::Belt { .. }, Some(ore)) => {
+                        belts += 1;
+                        assert!(params.belt_ores.iter().any(|entry| entry.good == ore.good));
+                        assert!((f64::from(low)..=f64::from(high)).contains(&ore.richness));
+                    }
+                    (BodyKind::Belt { .. }, None) => panic!("seed {seed}: a belt without ore"),
+                    (_, ore) => assert!(ore.is_none(), "seed {seed}: ore on {}", body.name),
+                }
+            }
+        }
+        assert!(belts > 0, "no belts in 200 seeds");
     }
 
     #[test]

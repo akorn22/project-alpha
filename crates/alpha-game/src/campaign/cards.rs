@@ -203,7 +203,7 @@ fn target_card(campaign: &Campaign, db: &ContentDb, target: Target) -> Option<Ca
 }
 
 /// The card for a planet or moon.
-fn body_card(campaign: &Campaign, _db: &ContentDb, id: BodyId) -> Card {
+fn body_card(campaign: &Campaign, db: &ContentDb, id: BodyId) -> Card {
     let system = &campaign.here.system;
     let body = system.body(id);
     let kind = match body.kind {
@@ -217,6 +217,12 @@ fn body_card(campaign: &Campaign, _db: &ContentDb, id: BodyId) -> Card {
         Some(parent) => card.line(format!("{kind}, moon of {}", system.body(parent).name)),
         None => card.line(kind),
     };
+    if let Some(ore) = &body.ore {
+        let name = db
+            .good(&ore.good)
+            .map_or_else(|| ore.good.to_string(), |good| good.name.clone());
+        card = card.line(format!("{name}, richness {:.1}", ore.richness));
+    }
     let stations = system
         .stations
         .iter()
