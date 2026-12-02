@@ -104,6 +104,7 @@ pub(crate) fn spawn_arena(
     selected: Res<SelectedScenario>,
     refit: Option<Res<FleetRefit>>,
     battle: Option<Res<CampaignBattle>>,
+    mining: Option<Res<crate::campaign::CampaignMining>>,
     combat: Res<crate::content::CombatRules>,
 ) {
     paused.0 = false;
@@ -113,6 +114,7 @@ pub(crate) fn spawn_arena(
     let scenario = battle
         .as_deref()
         .map(|battle| &battle.scenario)
+        .or_else(|| mining.as_deref().map(|mining| &mining.scenario))
         .or_else(|| {
             selected
                 .0

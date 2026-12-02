@@ -12,6 +12,7 @@ mod inventory;
 mod links;
 mod logview;
 mod map;
+mod mining;
 mod overworld;
 mod pick;
 mod prebattle;
@@ -38,6 +39,7 @@ use crate::state::AppState;
 use crate::ui::menu::PauseMenu;
 
 pub(crate) use battle::CampaignBattle;
+pub(crate) use mining::CampaignMining;
 
 /// The map's keyboard and mouse handling, for systems that must run after it.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
@@ -116,6 +118,7 @@ impl Plugin for CampaignPlugin {
                 battle::BattlePlugin,
                 cards::CardsPlugin,
                 logview::LogViewPlugin,
+                mining::MiningPlugin,
                 prebattle::PreBattlePlugin,
                 report::ReportPlugin,
                 reserves::ReservesPlugin,
@@ -337,7 +340,7 @@ fn input(
         return;
     }
     // During an encounter the pre-battle screen owns the keys.
-    if campaign.encounter().is_some() {
+    if campaign.encounter().is_some() || campaign.mining().is_some() {
         steering.0 = DVec2::ZERO;
         pointer.press = None;
         return;

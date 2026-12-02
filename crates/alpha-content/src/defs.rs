@@ -1741,6 +1741,8 @@ pub struct MiningRulesDef {
     pub break_share: [f32; 2],
     /// Speed pieces fly apart at.
     pub scatter_speed: f32,
+    /// Mass of a rock per unit of area, for collisions with ships.
+    pub rock_density: f32,
     /// Speed a pulled ore chunk heads for the ship at the edge of the pull
     /// range, and how quickly its velocity turns to the pull, per second.
     pub pull_speed: f32,
@@ -1761,6 +1763,7 @@ impl Default for MiningRulesDef {
             big_area: 6000.0,
             break_share: [0.12, 0.5],
             scatter_speed: 25.0,
+            rock_density: 0.05,
             pull_speed: 140.0,
             pull_ease: 4.0,
         }

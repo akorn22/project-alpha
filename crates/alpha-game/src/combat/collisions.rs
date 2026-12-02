@@ -12,12 +12,17 @@ use bevy::ecs::system::ParamSet;
 use bevy::prelude::*;
 use std::collections::BTreeMap;
 
+use super::mining::Rock;
 use crate::content::CombatRules;
 use crate::render::fx::FxEvent;
 use crate::ship::{Health, PlayerShip, ShipBody, ShipEnergy, ShipSystems, apply_internal_damage};
 use crate::state::AppState;
 
-#[allow(clippy::type_complexity, clippy::too_many_lines)]
+#[allow(
+    clippy::type_complexity,
+    clippy::too_many_lines,
+    clippy::too_many_arguments
+)]
 pub fn ship_collisions(
     mut commands: Commands,
     mut fx: MessageWriter<FxEvent>,
@@ -38,6 +43,8 @@ pub fn ship_collisions(
     )>,
     mut next: ResMut<NextState<AppState>>,
     campaign_battle: Option<Res<crate::campaign::CampaignBattle>>,
+    mining_run: Option<Res<crate::campaign::CampaignMining>>,
+    mut rocks: Query<(Entity, &mut Rock)>,
 ) {
     // Snapshot every living ship. Sort by entity so the response is
     // deterministic regardless of query iteration order.
@@ -67,7 +74,7 @@ pub fn ship_collisions(
         .as_ref()
         .map_or_else(CombatRules::default, |rules| **rules);
     let max_spin = rules.max_hit_spin.max(0.0);
-    let mut impacts: Vec<(Entity, Entity, ContactResponse, Vec2)> = Vec::new();
+    let mut impacts: Vec<(Entity, Option<Entity>, ContactResponse, Vec2)> = Vec::new();
     for i in 0..bodies.len() {
         for j in (i + 1)..bodies.len() {
             let (head, tail) = bodies.split_at_mut(j);
@@ -82,10 +89,11 @@ pub fn ship_collisions(
                 // one impact spin a ship wildly; cap the spin it adds.
                 a.angular_vel = spin.0 + (a.angular_vel - spin.0).clamp(-max_spin, max_spin);
                 b.angular_vel = spin.1 + (b.angular_vel - spin.1).clamp(-max_spin, max_spin);
-                impacts.push((*entity_a, *entity_b, response, contact.point));
+                impacts.push((*entity_a, Some(*entity_b), response, contact.point));
             }
         }
     }
+    rock_contacts(&mut bodies, &mut rocks, &rules, &mut impacts);
 
     if impacts.is_empty() {
         return;
@@ -115,10 +123,12 @@ pub fn ship_collisions(
                 .entry(*a)
                 .and_modify(|entry| entry.0 += amount)
                 .or_insert((amount, *point));
-            damage
-                .entry(*b)
-                .and_modify(|entry| entry.0 += amount)
-                .or_insert((amount, *point));
+            if let Some(b) = b {
+                damage
+                    .entry(*b)
+                    .and_modify(|entry| entry.0 += amount)
+                    .or_insert((amount, *point));
+            }
             fx.write(FxEvent::Collision {
                 point: *point,
                 closing: response.closing_speed,
@@ -174,9 +184,53 @@ pub fn ship_collisions(
             });
             commands.entity(entity).despawn();
             // In a campaign round another ship takes over (see `campaign::retreat`).
-            if player.is_some() && campaign_battle.is_none() {
+            if player.is_some() && campaign_battle.is_none() && mining_run.is_none() {
                 next.set(AppState::Dead);
             }
+        }
+    }
+}
+
+/// Rocks against ships: the same contact test and response as two ships, with
+/// the rock as a convex body of its own. Only the ship takes damage; the rock
+/// is moved and spun.
+fn rock_contacts(
+    bodies: &mut [(Entity, RigidBody, f32, HullShape)],
+    rocks: &mut Query<(Entity, &mut Rock)>,
+    rules: &CombatRules,
+    impacts: &mut Vec<(Entity, Option<Entity>, ContactResponse, Vec2)>,
+) {
+    let max_spin = rules.max_hit_spin.max(0.0);
+    let mut ordered: Vec<(Entity, Mut<Rock>)> = rocks.iter_mut().collect();
+    ordered.sort_by_key(|(entity, _)| entity.to_bits());
+    for (_, rock) in &mut ordered {
+        let hull = HullShape::new(vec![rock.0.shape.clone()]);
+        let (mass, inertia) = rock.0.mass_and_inertia(rules.mining.rock_density);
+        let mut body = RigidBody {
+            pos: rock.0.pos,
+            vel: rock.0.vel,
+            angular_vel: rock.0.spin,
+            mass,
+            inertia,
+        };
+        let mut touched = false;
+        for (entity, ship, heading, ship_hull) in bodies.iter_mut() {
+            let Some(contact) =
+                hull_contact(ship.pos, *heading, ship_hull, body.pos, rock.0.angle, &hull)
+            else {
+                continue;
+            };
+            let spin = (ship.angular_vel, body.angular_vel);
+            let response = resolve_contact(ship, &mut body, &contact, 0.55);
+            ship.angular_vel = spin.0 + (ship.angular_vel - spin.0).clamp(-max_spin, max_spin);
+            body.angular_vel = spin.1 + (body.angular_vel - spin.1).clamp(-max_spin, max_spin);
+            impacts.push((*entity, None, response, contact.point));
+            touched = true;
+        }
+        if touched {
+            rock.0.pos = body.pos;
+            rock.0.vel = body.vel;
+            rock.0.spin = body.angular_vel;
         }
     }
 }
@@ -302,5 +356,54 @@ mod tests {
         let heavy = head_on_damage(400.0, 200.0);
         assert!(light > 0.0);
         assert!(heavy > light * 4.0, "light {light}, heavy {heavy}");
+    }
+
+    /// A rock of radius about 40 at `x`, moving at `vel`, and a ship at the
+    /// origin; returns the ship's lost structure and the rock's velocity.
+    fn rock_meets_ship(x: f32, rock_vel: Vec2) -> (f32, Vec2, Vec2) {
+        use alpha_sim::asteroid::{Asteroid, AsteroidRules};
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_message::<FxEvent>()
+            .init_resource::<NextState<AppState>>()
+            .add_systems(Update, ship_collisions);
+        let (body, health, systems) = test_ship(Vec2::ZERO, Vec2::ZERO, 100_000.0);
+        let ship = app.world_mut().spawn((body, health, systems)).id();
+        let mut rock = Asteroid::random(
+            Vec2::new(x, 0.0),
+            rock_vel,
+            40.0,
+            &AsteroidRules::default(),
+            &mut alpha_sim::rng::Rng::new(5),
+        );
+        rock.spin = 0.0;
+        let rock = app.world_mut().spawn(Rock(rock)).id();
+        app.update();
+        let ship_body = app.world().get::<ShipBody>(ship).unwrap();
+        (
+            100_000.0 - app.world().get::<Health>(ship).unwrap().structure.current,
+            ship_body.state.vel,
+            app.world().get::<Rock>(rock).unwrap().0.vel,
+        )
+    }
+
+    #[test]
+    fn a_rock_rammed_at_speed_hurts_the_ship_and_both_are_pushed_apart() {
+        let (damage, ship_vel, rock_vel) = rock_meets_ship(30.0, Vec2::new(-400.0, 0.0));
+        assert!(damage > 0.0, "a fast rock does damage");
+        assert!(ship_vel.x < 0.0, "the ship is pushed back: {ship_vel}");
+        assert!(rock_vel.x > -400.0, "the rock slows: {rock_vel}");
+    }
+
+    #[test]
+    fn a_rock_drifting_into_a_ship_only_bumps_it_and_a_far_one_does_nothing() {
+        let (damage, ship_vel, _) = rock_meets_ship(30.0, Vec2::new(-20.0, 0.0));
+        assert_eq!(damage, 0.0, "a slow drift does no damage");
+        assert!(ship_vel.x < 0.0, "but it bumps");
+        let (damage, ship_vel, rock_vel) = rock_meets_ship(500.0, Vec2::new(-20.0, 0.0));
+        assert_eq!(
+            (damage, ship_vel, rock_vel),
+            (0.0, Vec2::ZERO, Vec2::new(-20.0, 0.0))
+        );
     }
 }

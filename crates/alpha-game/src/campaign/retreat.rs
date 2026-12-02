@@ -39,6 +39,13 @@ impl Plugin for RetreatPlugin {
                 .chain()
                 .run_if(in_state(AppState::Combat))
                 .run_if(resource_exists::<CampaignBattle>),
+        )
+        // A mining run needs a flown ship too.
+        .add_systems(
+            Update,
+            take_over
+                .run_if(in_state(AppState::Combat))
+                .run_if(resource_exists::<super::CampaignMining>),
         );
     }
 }

@@ -20,6 +20,7 @@
 //!
 //! Keyboard-only fallback: if no cursor is available, Q/E turn the ship.
 
+use crate::combat::mining::Rock;
 use alpha_content::defs::AiOrder;
 use alpha_sim::ai;
 use alpha_sim::energy::{EnergyDemand, EnergyGrants};
@@ -289,6 +290,7 @@ fn clear_dead_targets(mut selected: Query<&mut SelectedTarget>, health: Query<&H
 fn select_ai_targets(
     command: Res<FleetCommand>,
     ships: Query<(Entity, &ShipBody, &Team), Without<super::Shrouded>>,
+    rocks: Query<(Entity, &Rock)>,
     mut ai: Query<
         (
             Entity,
@@ -341,6 +343,27 @@ fn select_ai_targets(
                             .then_with(|| a.entity.to_bits().cmp(&b.entity.to_bits()))
                     })
                     .copied()
+            })
+            // With no hostile to shoot at, the player's ships work the rocks.
+            .or_else(|| {
+                if *team != Team::Player {
+                    return None;
+                }
+                rocks
+                    .iter()
+                    .min_by(|a, b| {
+                        let da = a.1.0.pos.distance_squared(body.state.pos);
+                        let db = b.1.0.pos.distance_squared(body.state.pos);
+                        da.total_cmp(&db)
+                            .then_with(|| a.0.to_bits().cmp(&b.0.to_bits()))
+                    })
+                    .map(|(rock_entity, rock)| Contact {
+                        entity: rock_entity,
+                        position: rock.0.pos,
+                        velocity: rock.0.vel,
+                        team: Team::Hostile,
+                        radius: rock.0.bound,
+                    })
             });
 
         if let Some(contact) = chosen {
@@ -611,5 +634,90 @@ pub(crate) fn step_ships(
         if let Some(bounds) = &bounds {
             alpha_sim::arena::apply_border(state, bounds, alpha_sim::FIXED_DT);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alpha_sim::asteroid::{Asteroid, AsteroidRules};
+
+    fn ai_ship(app: &mut App, team: Team, x: f32) -> Entity {
+        app.world_mut()
+            .spawn((
+                ShipBody {
+                    state: alpha_sim::flight::ShipState {
+                        pos: Vec2::new(x, 0.0),
+                        ..Default::default()
+                    },
+                    prev: alpha_sim::flight::ShipState::default(),
+                    params: alpha_sim::flight::FlightParams::default(),
+                    hull: crate::ship::tests::square_hull(10.0),
+                    control: ControlInput::default(),
+                },
+                team,
+                AiPilot {
+                    order: AiOrder::Chase,
+                    params: alpha_sim::ai::AiParams::default(),
+                },
+                AiTarget::default(),
+                AiAvoid::default(),
+                SelectedTarget { entity: None },
+            ))
+            .id()
+    }
+
+    fn rock(app: &mut App, x: f32) -> Entity {
+        app.world_mut()
+            .spawn(Rock(Asteroid::random(
+                Vec2::new(x, 0.0),
+                Vec2::ZERO,
+                30.0,
+                &AsteroidRules::default(),
+                &mut alpha_sim::rng::Rng::new(1),
+            )))
+            .id()
+    }
+
+    #[test]
+    fn the_players_ships_work_the_nearest_rock_when_there_is_no_hostile() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<FleetCommand>()
+            .add_systems(Update, select_ai_targets);
+        let near = rock(&mut app, 200.0);
+        rock(&mut app, 600.0);
+        let ally = ai_ship(&mut app, Team::Player, 0.0);
+        let hostile = ai_ship(&mut app, Team::Hostile, 5000.0);
+        app.update();
+        // With a hostile about, it is the target; a hostile's own targets are
+        // the player's ships, never rocks.
+        assert_eq!(
+            app.world().get::<AiTarget>(ally).unwrap().entity,
+            Some(hostile)
+        );
+        assert_eq!(
+            app.world().get::<AiTarget>(hostile).unwrap().entity,
+            Some(ally)
+        );
+
+        app.world_mut().entity_mut(hostile).despawn();
+        app.update();
+        assert_eq!(
+            app.world().get::<AiTarget>(ally).unwrap().entity,
+            Some(near)
+        );
+    }
+
+    #[test]
+    fn a_hostile_never_targets_a_rock() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<FleetCommand>()
+            .add_systems(Update, select_ai_targets);
+        rock(&mut app, 100.0);
+        let hostile = ai_ship(&mut app, Team::Hostile, 0.0);
+        app.update();
+        assert_eq!(app.world().get::<AiTarget>(hostile).unwrap().entity, None);
     }
 }

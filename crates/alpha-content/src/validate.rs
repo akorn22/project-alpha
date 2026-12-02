@@ -228,6 +228,7 @@ fn check_mining_rules(
         ("mining.ore_per_area", rules.ore_per_area),
         ("mining.chunk_area", rules.chunk_area),
         ("mining.scatter_speed", rules.scatter_speed),
+        ("mining.rock_density", rules.rock_density),
         ("mining.pull_speed", rules.pull_speed),
         ("mining.pull_ease", rules.pull_ease),
         ("mining.arena x", rules.arena[0]),

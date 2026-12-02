@@ -219,6 +219,14 @@ impl Asteroid {
         }
     }
 
+    /// Mass at `density` per unit of area, and the moment of inertia of a disc
+    /// of that mass and the rock's bounding radius.
+    #[must_use]
+    pub fn mass_and_inertia(&self, density: f32) -> (f32, f32) {
+        let mass = self.area * density;
+        (mass, 0.5 * mass * self.bound * self.bound)
+    }
+
     /// Move and turn for `dt` seconds.
     pub fn step(&mut self, dt: f32) {
         self.pos += self.vel * dt;

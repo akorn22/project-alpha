@@ -1,6 +1,6 @@
 # Galaxy: belts, hazards and richer systems
 
-Status: **plan; G1 (belt ore and richness), G2a (rocks, ore and weapon efficiency in the arena) and G2b (the `MiningRun` flow in `alpha-campaign`) are built, the rest is not.** Step 2 of [NEXT.md](NEXT.md). Every number is a
+Status: **plan; G1 (belt ore and richness), G2a (rocks, ore and weapon efficiency in the arena) and G2b (the `MiningRun` flow in `alpha-campaign`) and the arena side of G2c (hand-off, ending, allies, rock collisions; M mines, L leaves, as a stopgap) are built, the rest is not.** Step 2 of [NEXT.md](NEXT.md). Every number is a
 placeholder until the economy rework gives ore a value.
 
 ## Decisions taken (2026-12-01)
@@ -98,11 +98,13 @@ back (`encounter/`: pre-battle, result, aftermath).
   the smallest drop ore chunks that the ship collects by flying over them.
   Chunks drift, and are lost at the arena border. Rocks collide with ships and
   hurt (the hull's collision damage, as now), so flying carelessly costs.
-* **Allied ships.** Deployed allies need something to do in a run, so the AI
-  gets a `mine` order (`AiOrder::Mine`): go to the nearest rock, fire on it
-  and fly over chunks, never at the player. Their ore goes into the same hold,
-  and their weapons' efficiency counts in the yield. A ship that is not
-  deployed does not take part, and takes no rock damage.
+* **Allied ships.** Deployed allies follow the player's fleet orders, as in
+  combat, so there is no separate mining order: with no hostile to shoot at,
+  the player's AI ships take the nearest rock as their target. They do not
+  chase chunks; the pull from their salvage rigs and the flagship's does that.
+  Their ore goes into the same hold, and their weapons' efficiency counts in
+  the yield. A ship that is not deployed does not take part, and takes no
+  rock damage.
 * **Limits.** None added. A run ends when the hold is full or the player
   leaves. No countdown, no heat meter: weapons keep their own energy and
   ammunition limits. Run time maps to game time at a fixed rate in content
@@ -182,7 +184,7 @@ Generation variety, mostly data in `SystemGenDef` and `base`:
 | G1 | Belt ore and richness in generation, map card | golden hash updated; belts have ore; a seed test |
 | G2a | `mining_efficiency` on weapons, asteroid entities (health, split, ore drops weighted by efficiency), a hand-made test arena | a cutter and a cannon crack the same rock, the cutter's drop is larger; the ship picks the ore up |
 | G2b | `MiningRun` flow in `alpha-campaign`: start from a belt, result, clock advance, hold and damage write-back | typestate tests; ore capped by the hold; conservation counts ore |
-| G2c | Run generation from seed and belt, pre-run with the deploy selection, `AiOrder::Mine` for allies, HUD and result screens, MINE button | a full run from the map and back; same seed, same rocks |
+| G2c | Run generation from seed and belt, pre-run with the deploy selection, HUD and result screens, MINE button | a full run from the map and back; same seed, same rocks |
 | G3 | `hazard` content, `HazardProtection` module effect (data and validation), zones in `System`, corona, map drawing | `alpha-validate` rejects bad hazards; zones deterministic per seed |
 | G4 | Effects and routing: damage (proportional to size), slow, protection applied, detours for all fleets | fleet bends round the star; forced through it, ships lose structure by share; a heat shield cuts it |
 | G5 | Variety: star classes, hazard spawn rules, anomalies, base content | many seeds generate playable systems (start is reachable, stations outside `avoid` zones) |
