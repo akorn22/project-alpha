@@ -1,6 +1,6 @@
 # Galaxy: belts, hazards and richer systems
 
-Status: **plan; G1 (belt ore and richness), G2a (rocks, ore and weapon efficiency in the arena) and G2b (the `MiningRun` flow in `alpha-campaign`) and G2c (the arena hand-off, ending, allies and rock collisions, the MINE button and pre-run screen, the result report) are built; G3 (hazard content, protection modules, zones and the corona, map drawing) is built; hazard effects, routing and variety are not.** Step 2 of [NEXT.md](NEXT.md). Every number is a
+Status: **plan; G1 (belt ore and richness), G2a (rocks, ore and weapon efficiency in the arena) and G2b (the `MiningRun` flow in `alpha-campaign`) and G2c (the arena hand-off, ending, allies and rock collisions, the MINE button and pre-run screen, the result report) are built; G3 (hazard content, protection modules, zones and the corona, map drawing) and G4 (effects, protection applied, detours for every fleet) are built; variety is not.** Step 2 of [NEXT.md](NEXT.md). Every number is a
 placeholder until the economy rework gives ore a value.
 
 ## Decisions taken (2026-12-01)

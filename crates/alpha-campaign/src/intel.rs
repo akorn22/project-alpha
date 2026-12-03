@@ -176,14 +176,29 @@ mod tests {
     /// A campaign docked at a station whose board has offers.
     fn with_offers(db: &ContentDb) -> Campaign {
         let mut campaign = campaign(db);
-        // A day of posting, so the boards have offers.
+        // Let the boards post until there are offers to see.
         campaign.speed = crate::TimeSpeed::X100;
         for _ in 0..3000 {
             campaign.step(DVec2::ZERO);
+            if campaign.here.offers.len() >= 4 {
+                break;
+            }
         }
-        let station = campaign.here.system.stations[0].id;
-        campaign.fleet.position = campaign.here.system.station_position(station, campaign.day);
-        campaign.dock(station).unwrap();
+        for station in campaign
+            .here
+            .system
+            .stations
+            .iter()
+            .map(|s| s.id)
+            .collect::<Vec<_>>()
+        {
+            campaign.fleet.position = campaign.here.system.station_position(station, campaign.day);
+            campaign.dock(station).unwrap();
+            if campaign.offers_seen().len() >= 2 {
+                break;
+            }
+            campaign.undock();
+        }
         campaign
     }
 

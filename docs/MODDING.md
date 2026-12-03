@@ -462,7 +462,7 @@ They count only while the module is operational and not disrupted.
 | `gyro_stabiliser` | `hit_spin_mult`, `turn_mult` | Scales the spin enemy projectiles add, and the thrust of turn thrusters. |
 | `afterburner` | `boost_bonus` | Added to the boost multiplier of the drive. |
 | `inertial_dampers` | `angular_drag_add` | Added to angular drag: spin stops sooner, top turn rate drops. |
-| `hazard_protection` | `hazard` (optional ID), `reduction` (above 0, up to 1) | Cuts a map hazard's effect on this ship by `reduction`; no `hazard` covers every hazard. Several stack as `(1 - a) * (1 - b)`. A reduction of 1 is immunity. Data only so far: the hazards do not act yet. |
+| `hazard_protection` | `hazard` (optional ID), `reduction` (above 0, up to 1) | Cuts a map hazard's effect on this ship by `reduction`; no `hazard` covers every hazard. Several stack as `(1 - a) * (1 - b)`. A reduction of 1 is immunity. |
 
 Several modules of one kind multiply (or add, for `nanite_plating`).
 
@@ -484,7 +484,11 @@ structure by that share of its maximum per game day, or `(type: "slow",
 factor: 0.5)` multiplies cruise speed. A star class names its corona with
 `corona: Some((hazard: "<id>", radius: 80.0))`; the radius must be at least the
 star's and short of the nearest orbit (validation checks it). The map draws and
-labels the zone.
+labels the zone. A fleet inside a damage zone loses that share of every ship's
+structure per day (never below 5%, so a hazard cripples but does not wreck), cut
+by the ship's `hazard_protection` modules. A slow zone multiplies the fleet's
+cruise speed, using its least protected ship. Auto-flight, and NPC fleets,
+steer round a zone with `avoid: true`; steering by hand goes through.
 
 ### Fitting
 

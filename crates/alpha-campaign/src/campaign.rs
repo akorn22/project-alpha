@@ -186,6 +186,9 @@ pub struct Campaign {
     pub(crate) resume: TimeSpeed,
     /// The mining run under way, if any; the clock stands still meanwhile.
     pub(crate) mining: Option<crate::mining::MiningState>,
+    /// What each ship's modules protect against, one entry per ship; derived
+    /// by `refresh_capacity`.
+    pub(crate) protection: Vec<crate::hazard::Protection>,
 }
 
 impl Campaign {
@@ -294,6 +297,7 @@ impl Campaign {
             docked: None,
             resume: TimeSpeed::Paused,
             mining: None,
+            protection: Vec::new(),
         };
         campaign.seed_standing(db);
         campaign.refresh_contracts();
@@ -345,6 +349,11 @@ impl Campaign {
                 }
             }
         }
+        self.protection = self
+            .ships
+            .iter()
+            .map(|ship| crate::hazard::protection_of(db, ship))
+            .collect();
         self.player.capacity = capacity;
         self.player.salvage = 1.0 - missed;
         Ok(())
@@ -424,6 +433,7 @@ impl Campaign {
             return;
         }
         self.move_fleet(steer);
+        self.apply_hazards(dt);
     }
 
     /// Let `dt` game days pass in the world: every fleet and economy moves on,
@@ -463,7 +473,7 @@ impl Campaign {
     /// Fly the player's fleet for one step, by hand or to its target.
     fn move_fleet(&mut self, steer: DVec2) {
         let dt = self.speed.step_days();
-        let cruise = self.cruise_speed();
+        let cruise = self.cruise_speed() * self.hazard_slowdown();
         if self.day < self.fleet.stunned_until {
             self.fleet.velocity = DVec2::ZERO;
             return;
@@ -483,7 +493,10 @@ impl Campaign {
         } else if let Some((target, _)) = aim {
             let to_target = target - fleet.position;
             let distance = to_target.length();
-            if distance < ARRIVE_RADIUS && matches!(fleet.target, Some(Target::Point(_))) {
+            let waypoint = self.here.system.detour(self.day, fleet.position, target);
+            if waypoint != target {
+                (waypoint - fleet.position).normalize_or_zero() * cruise
+            } else if distance < ARRIVE_RADIUS && matches!(fleet.target, Some(Target::Point(_))) {
                 fleet.auto_flight = false;
                 DVec2::ZERO
             } else if distance < 1e-6 {

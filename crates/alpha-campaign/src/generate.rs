@@ -76,11 +76,16 @@ pub fn generate(db: &ContentDb, seed: u64) -> Result<System, GenError> {
         zones: class
             .corona
             .iter()
-            .map(|corona| Zone {
-                hazard: corona.hazard.clone(),
-                name: "Corona".to_owned(),
-                anchor: ZoneAnchor::Well,
-                radius: f64::from(corona.radius),
+            .filter_map(|corona| {
+                let hazard = db.hazard(&corona.hazard)?;
+                Some(Zone {
+                    hazard: corona.hazard.clone(),
+                    effect: hazard.effect,
+                    avoid: hazard.avoid,
+                    name: "Corona".to_owned(),
+                    anchor: ZoneAnchor::Well,
+                    radius: f64::from(corona.radius),
+                })
             })
             .collect(),
         edge_radius: 0.0,

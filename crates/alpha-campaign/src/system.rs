@@ -2,7 +2,7 @@
 //! stations orbiting bodies.
 
 use crate::orbit::Orbit;
-use alpha_content::prelude::{FactionId, GoodId, HazardId, StationArchetypeId};
+use alpha_content::prelude::{FactionId, GoodId, HazardEffect, HazardId, StationArchetypeId};
 use glam::DVec2;
 use serde::{Deserialize, Serialize};
 
@@ -94,6 +94,10 @@ pub enum ZoneAnchor {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Zone {
     pub hazard: HazardId,
+    /// The hazard's effect and routing flag, copied at generation so the
+    /// simulation needs no content lookup.
+    pub effect: HazardEffect,
+    pub avoid: bool,
     pub name: String,
     pub anchor: ZoneAnchor,
     pub radius: f64,

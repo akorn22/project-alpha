@@ -295,17 +295,20 @@ pub fn advance(
     }
 }
 
-/// Fly towards `target` for `dt` days. Returns true on arrival.
-fn fly(fleet: &mut NpcFleet, target: DVec2, dt: f64) -> bool {
-    let to_target = target - fleet.position;
+/// Fly towards `target` for `dt` days, round any zone routing avoids. Returns
+/// true on arrival.
+fn fly(fleet: &mut NpcFleet, system: &System, day: f64, target: DVec2, dt: f64) -> bool {
+    let aim = system.detour(day, fleet.position, target);
+    let detouring = aim != target;
+    let to_target = aim - fleet.position;
     let distance = to_target.length();
     let reach = fleet.speed * dt;
     if distance <= reach.max(ARRIVE) {
         if distance > 1e-9 {
             fleet.heading = to_target.to_angle();
         }
-        fleet.position = target;
-        return true;
+        fleet.position = aim;
+        return !detouring;
     }
     fleet.position += to_target / distance * reach;
     fleet.heading = to_target.to_angle();
@@ -347,7 +350,13 @@ fn step_fleet(
             abroad,
             units,
         } => {
-            if fly(fleet, system.station_position(station, day), dt) {
+            if fly(
+                fleet,
+                system,
+                day,
+                system.station_position(station, day),
+                dt,
+            ) {
                 pick_up(
                     fleet,
                     system,
@@ -361,18 +370,30 @@ fn step_fleet(
         }
         Plan::Leave { .. } => {
             let out = fleet.position.normalize_or(DVec2::X) * system.edge_radius * EXIT_RADIUS;
-            fly(fleet, out, dt);
+            fly(fleet, system, day, out, dt);
         }
         Plan::Transit { to, .. } => {
-            fly(fleet, system.body_position(BodyId(to.0), day), dt * pace);
+            fly(
+                fleet,
+                system,
+                day,
+                system.body_position(BodyId(to.0), day),
+                dt * pace,
+            );
         }
         Plan::Deliver { station } => {
-            if fly(fleet, system.station_position(station, day), dt) {
+            if fly(
+                fleet,
+                system,
+                day,
+                system.station_position(station, day),
+                dt,
+            ) {
                 deliver(fleet, economy, station, day);
             }
         }
         Plan::Patrol { to } => {
-            if fly(fleet, system.station_position(to, day), dt) {
+            if fly(fleet, system, day, system.station_position(to, day), dt) {
                 fleet.plan = Plan::Docked {
                     station: to,
                     until: day + PATROL_DAYS,
@@ -384,14 +405,14 @@ fn step_fleet(
             // it when something drew the fleet away.
             let anchor =
                 system.body_position(body, day) + DVec2::from_angle(day * 0.7) * LURK_RADIUS;
-            fly(fleet, anchor, dt);
+            fly(fleet, system, day, anchor, dt);
             if sees(fleet, economy, day, player, INTERCEPT_RANGE) {
                 fleet.plan = Plan::Intercept { home: body };
             }
         }
         Plan::Intercept { home } => {
             if sees(fleet, economy, day, player, GIVE_UP_RANGE) {
-                fly(fleet, player.position, dt);
+                fly(fleet, system, day, player.position, dt);
             } else {
                 fleet.plan = Plan::Lurk { body: home };
             }
