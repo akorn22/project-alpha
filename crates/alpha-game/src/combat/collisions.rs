@@ -182,7 +182,7 @@ pub fn ship_collisions(
                 position: body.state.pos,
                 radius: body.radius(),
             });
-            commands.entity(entity).despawn();
+            commands.entity(entity).try_despawn();
             // In a campaign round another ship takes over (see `campaign::retreat`).
             if player.is_some() && campaign_battle.is_none() && mining_run.is_none() {
                 next.set(AppState::Dead);

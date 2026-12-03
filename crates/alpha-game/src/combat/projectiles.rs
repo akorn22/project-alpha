@@ -445,7 +445,7 @@ pub(super) fn apply_impacts(
                 position: body.state.pos,
                 radius: body.radius(),
             });
-            commands.entity(impact.target).despawn();
+            commands.entity(impact.target).try_despawn();
             // In a campaign round another ship takes over (see `campaign::retreat`).
             if player.is_some() && campaign_battle.is_none() && mining_run.is_none() {
                 next.set(AppState::Dead);

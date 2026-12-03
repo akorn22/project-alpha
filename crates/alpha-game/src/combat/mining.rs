@@ -244,8 +244,13 @@ pub(super) fn apply_rock_impacts(
     let rules = asteroid_rules(&mining_rules(rules.as_deref()));
     let mut ordered: Vec<RockImpact> = impacts.read().cloned().collect();
     ordered.sort_by_key(|impact| (impact.order, impact.target.to_bits()));
+    // A despawn is deferred, so a rock broken earlier this tick is still in the
+    // query; skip it so a second shot cannot break it twice.
+    let mut broken_now: Vec<Entity> = Vec::new();
     for impact in ordered {
-        // A rock may already be gone: a second shot of the same tick.
+        if broken_now.contains(&impact.target) {
+            continue;
+        }
         let Ok(mut rock) = rocks.get_mut(impact.target) else {
             continue;
         };
@@ -258,7 +263,8 @@ pub(super) fn apply_rock_impacts(
         ) else {
             continue;
         };
-        commands.entity(impact.target).despawn();
+        broken_now.push(impact.target);
+        commands.entity(impact.target).try_despawn();
         match broken {
             Broken::Split { remnant, splinter } => {
                 for piece in [*remnant, *splinter] {
@@ -291,7 +297,7 @@ pub(super) fn drift(
             let reach = rock.0.bound + STREAM_MARGIN;
             let half = arena.0.half_extents;
             if rock.0.pos.x.abs() > half.x + reach || rock.0.pos.y.abs() > half.y + reach {
-                commands.entity(entity).despawn();
+                commands.entity(entity).try_despawn();
             }
         }
     }
@@ -303,7 +309,7 @@ pub(super) fn drift(
             .as_ref()
             .is_some_and(|arena| !arena.0.contains(chunk.0.pos, 0.0))
         {
-            commands.entity(entity).despawn();
+            commands.entity(entity).try_despawn();
         }
     }
 }
@@ -361,7 +367,7 @@ pub(super) fn collect_chunks(
                 "collected {:.2} ore ({:.2} in the hold)",
                 chunk.0.ore, haul.ore
             );
-            commands.entity(entity).despawn();
+            commands.entity(entity).try_despawn();
         }
     }
 }
