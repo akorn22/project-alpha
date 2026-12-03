@@ -1,6 +1,6 @@
 # Galaxy: belts, hazards and richer systems
 
-Status: **plan; G1 (belt ore and richness), G2a (rocks, ore and weapon efficiency in the arena) and G2b (the `MiningRun` flow in `alpha-campaign`) and G2c (the arena hand-off, ending, allies and rock collisions, the MINE button and pre-run screen, the result report) are built; G3 (hazard content, protection modules, zones and the corona, map drawing) G4 (effects, protection applied, detours for every fleet) and G5 (star classes, hazard spawn rules, anomalies, the seed sweep) are built; the docs step G6 is left.** Step 2 of [NEXT.md](NEXT.md). Every number is a
+Status: **built, G1 to G6** (belt ore, the mining run, hazards with protection and routing, richer systems, docs). Not built: hazards inside a mining run, ring zones, NPC miners. Step 2 of [NEXT.md](NEXT.md). Every number is a
 placeholder until the economy rework gives ore a value.
 
 ## Decisions taken (2026-12-01)

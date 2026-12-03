@@ -501,6 +501,14 @@ it needs a decision (see the notes in the C3 hand-over).
   is recomputed with the hold. A rig's `pull_range` is separate from the
   bonus: in an arena it draws free ore chunks (mining) towards its own ship,
   and the working rigs of one ship add their ranges (see GALAXY.md).
+* **Ore from belts.** The only way ore enters the world besides the stations'
+  own mines is a player mining run: an arena scene in a belt where weapons crack
+  rocks and ore chunks are collected, capped by the free hold. The ore comes
+  from nowhere (belts do not run out) and the run costs game time and the damage
+  rocks do; the conservation test counts it. There is no passive or NPC mining
+  yet. `shortcut: no passive mining, the run is the only source until NPC miners
+  exist`. The weapons' ore share (`mining_efficiency`), the rock numbers and the
+  run's time rate are placeholders, since ore has no tuned value yet.
 * A destroyed fleet is **rebuilt from goods**: after 12 days a shipyard of its own
   faction builds every hull again, using up the stock its recipes name; with too
   little stock it retries every 4 days. A faction with no yard cannot replace its

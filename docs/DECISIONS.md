@@ -959,3 +959,27 @@ slots, and an intel screen with pins. J stays a button for leaving a system.
 **Consequences:** the save format bumps once (version 4, with the slots);
 older saves are refused as usual.
 
+## 0041 — Mining is an arena run, and hazards are content
+
+**Context:** belts were scenery, and nothing on the map could hurt a fleet. The
+economy rework needs ore the player and, later, NPCs can get from belts, and
+systems that are more than a star and some orbits.
+
+**Decision:** mining is a short arena scene (`MiningRun`, typestate like the
+encounter): rocks crack under fire, weapons differ in the ore they spare
+(`mining_efficiency`), salvage rigs pull ore in, and the ore fills the hold. A run
+costs game time at a fixed rate and the damage the rocks do. Belts carry an ore
+and a richness. Hazards are a content kind: a zone of a star system with a
+`damage` (share of each ship's structure per day) or `slow` effect, protection as a
+module effect (`HazardProtection`, stacking as `(1 - a) * (1 - b)`), and an
+`avoid` flag that makes auto-flight and NPC fleets detour round the zone. Every
+star has a corona zone; rules scatter more round giants, belts and open space;
+anomalies are plain bodies with tags.
+
+**Consequences:** `System.zones` and `BodyKind::Anomaly` are generated, so
+generation changed (save version 9, golden hash in `snapshot.rs`). Hazard damage
+never takes a ship below 5% structure. The detour is one zone at a time with no
+path search, and an avoided zone is only placed where it cannot touch a station's
+orbit or another avoided zone. Not built: hazards inside a mining run, ring
+zones, NPC miners and passive mining (all wait for the economy rework). Design
+and build order in `docs/GALAXY.md`.

@@ -8,7 +8,7 @@ follows. Nothing below is started. The order comes from what depends on what.
 
 1. **Saved ship fits and prefits.** Done: the player's fits (the FITS panel,
    `alpha_save::fits`) and premade fits shipped by mods (`kind: "prefit"`).
-2. **Star systems and the galaxy.** Interactable asteroid belts, and dangerous
+2. **Star systems and the galaxy.** Done (see [GALAXY.md](GALAXY.md)): interactable asteroid belts, and dangerous
    zones (a fleet cannot fly straight over a star). More interesting systems
    and galaxy layout. Goes before the economy because mining stations and
    independent mining outfits need belts the player and NPCs can use. Changes

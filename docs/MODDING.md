@@ -304,6 +304,14 @@ last shot. `ammo` adds a magazine and automatic reloads. `reload_amount` default
 to `capacity`; omit `max_reloads` for unlimited reloads. A weapon with no ammo
 block has unlimited rounds.
 
+**Mining.** Every weapon damages asteroids. `mining_efficiency` (0 to 1, default
+0) is the share of a rock's ore that survives the weapon: a cutting beam keeps
+most of it, a cannon leaves dust. A rock hit by several weapons yields the
+damage-weighted mean of their efficiencies. A scenario can also set
+`asteroids: Some((count: 30, radius: [22.0, 60.0], flow: [-20.0, 0.0]))` for a
+drifting field, and a mining run from the campaign uses the `mining` combat rules
+below.
+
 ### Combat rules
 
 The global combat tuning lives in one `combat` definition. The lowest ID is
@@ -356,6 +364,7 @@ Omitted fields keep the code defaults. The other fields, with their defaults:
 | `module_repair_rate` | 0.05 | share of a module's max health the crew repairs per second |
 | `module_online_fraction` | 0.5 | share of max health at which a disabled module comes back online |
 | `collision_damage_scale` / `collision_min_impulse` | 0.013 / 1550 | collision damage per unit of impulse above the minimum; both ships take it at the contact point. Two Kestrels meeting head on start taking damage at about 40 u/s closing speed; heavier ships hit harder |
+| `mining` | see below | a campaign mining run's setup and its rocks (placeholders), all optional: `days_per_second` 1/24 (game days per second of a run), `arena` [3600, 2400], `rocks` 40 (at richness 1), `rock_radius` [22, 60], `flow` [-20, 0] (the stream rocks drift in), `health_per_area` 0.05, `ore_per_area` 0.01, `chunk_area` 450 (a rock this small drops its ore instead of breaking), `big_area` 6000 (from here up a rock only loses small splinters), `break_share` [0.12, 0.5], `scatter_speed` 25, `rock_density` 0.05 (mass for collisions), `pull_speed` 140 and `pull_ease` 4 (how a salvage rig draws ore in) |
 | `encounter` | see below | campaign encounter rules (placeholders), all optional: `flee_base` 0.6 (chance to get away when the fleeing side's slowest ship is as fast as the pursuer's fastest, scaled by that ratio), `flee_range` [0.1, 0.9] (bounds of that chance), `flee_fatigue_penalty` 0.1 (taken off per fatigue level), `fatigue_malus` 0.08 (share of thrust, weapon recharge and shield regeneration lost per fatigue level), `fatigue_floor` 0.5 (the least that is left), `fatigue_decay_per_day` 0.5, `stun_days` 0.15 (game days the pursuer cannot move after the other side got away) |
 
 ### Module
@@ -462,6 +471,8 @@ They count only while the module is operational and not disrupted.
 | `gyro_stabiliser` | `hit_spin_mult`, `turn_mult` | Scales the spin enemy projectiles add, and the thrust of turn thrusters. |
 | `afterburner` | `boost_bonus` | Added to the boost multiplier of the drive. |
 | `inertial_dampers` | `angular_drag_add` | Added to angular drag: spin stops sooner, top turn rate drops. |
+| `cargo` | `capacity` | Adds cargo volume to the ship. |
+| `salvage` | `bonus` (0 to under 1), `pull_range` | `bonus` raises what wreckage gives back; rigs across a fleet combine as `1 - product(1 - bonus)`. `pull_range` draws free ore chunks towards the ship in a mining run, and a ship's rigs add their ranges. One of the two must be above 0. |
 | `hazard_protection` | `hazard` (optional ID), `reduction` (above 0, up to 1) | Cuts a map hazard's effect on this ship by `reduction`; no `hazard` covers every hazard. Several stack as `(1 - a) * (1 - b)`. A reduction of 1 is immunity. |
 
 Several modules of one kind multiply (or add, for `nanite_plating`).
@@ -476,6 +487,10 @@ game ships `light_plating` (small: +3 armour, +135 hp), `composite_plating`
 +300 hp, much heavier).
 
 ### Hazard
+
+A belt holds one ore, drawn from the `belt_ores` weighted list of `system_gen`
+(raw goods only), and a richness from `belt_richness`: the density of the rocks
+in a mining run, so a richer belt fills a hold faster. Belts do not run out.
 
 A danger in a region of a star system (`hazards/*.ron`, `kind: "hazard"`):
 `name`, `description`, `avoid` (routing steers round it) and an `effect`:
