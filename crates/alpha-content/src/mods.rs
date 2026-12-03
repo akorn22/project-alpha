@@ -584,11 +584,6 @@ mod tests {
             1
         );
         assert_eq!(
-            class(r#"corona: Some((hazard: "test.hazard.heat", radius: 170.0))"#),
-            1,
-            "reaches the nearest planet"
-        );
-        assert_eq!(
             class(r#"corona: Some((hazard: "test.hazard.heat", radius: 10.0))"#),
             1,
             "inside the star"

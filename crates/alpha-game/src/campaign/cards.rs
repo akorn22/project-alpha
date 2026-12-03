@@ -239,6 +239,7 @@ fn body_card(campaign: &Campaign, db: &ContentDb, id: BodyId) -> Card {
         BodyKind::Rocky => "Rocky world",
         BodyKind::Giant => "Gas giant",
         BodyKind::Belt { .. } => "Asteroid belt",
+        BodyKind::Anomaly => "Derelict field",
         BodyKind::StarSystem(_) => "Star system",
     };
     let mut card = Card::new(&body.name, DIM);

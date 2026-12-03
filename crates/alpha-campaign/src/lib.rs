@@ -27,6 +27,7 @@ pub mod standing;
 pub mod state;
 pub mod system;
 mod trade;
+mod zones;
 
 pub use campaign::{
     CRUISE_SPEED, Campaign, Fleet, STATION_RADIUS, Target, TimeSpeed, fleet_radius,

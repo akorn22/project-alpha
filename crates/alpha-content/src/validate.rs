@@ -1130,6 +1130,27 @@ fn check_system_gen(
             ));
         }
     }
+    if !(0.0..=1.0).contains(&gen_def.anomaly_chance) {
+        bad("anomaly_chance must be between 0 and 1".into());
+    }
+    for rule in &gen_def.hazards {
+        let [low, high] = rule.radius;
+        if db.hazard(&rule.hazard).is_none() {
+            bad(format!("hazards names unknown hazard `{}`", rule.hazard));
+        }
+        if !(0.0..=1.0).contains(&rule.chance) {
+            bad(format!(
+                "hazard `{}`: chance must be between 0 and 1",
+                rule.hazard
+            ));
+        }
+        if !(positive(low) && high >= low && high.is_finite()) {
+            bad(format!(
+                "hazard `{}`: radius must be an ordered range above 0",
+                rule.hazard
+            ));
+        }
+    }
     let [richness_low, richness_high] = gen_def.belt_richness;
     if !(positive(richness_low) && richness_high >= richness_low && richness_high.is_finite()) {
         bad("belt_richness must be an ordered range above 0".into());
@@ -1155,12 +1176,9 @@ fn check_system_gen(
                     class.id, corona.hazard
                 ));
             }
-            // The innermost orbit slot is drawn within 0.9 to 1.1 of
-            // `inner_orbit` and dips by its eccentricity.
-            let nearest = gen_def.inner_orbit * 0.9 * (1.0 - gen_def.max_eccentricity);
-            if !(corona.radius >= class.radius && corona.radius < nearest) {
+            if !(corona.radius.is_finite() && corona.radius >= class.radius) {
                 bad(format!(
-                    "star class `{}`: corona radius must be between the star's radius and {nearest:.0}, the nearest a planet comes",
+                    "star class `{}`: corona radius must be at least the star's radius",
                     class.id
                 ));
             }

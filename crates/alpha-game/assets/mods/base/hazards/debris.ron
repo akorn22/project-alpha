@@ -1,0 +1,7 @@
+(
+    kind: "hazard",
+    id: "base.hazard.debris",
+    name: "Debris field",
+    description: "Loose rock thrown out of a belt. A slow grind on the hull.",
+    effect: (type: "damage", structure_fraction_per_day: 0.04),
+)

@@ -1144,6 +1144,13 @@ pub struct SystemGenDef {
     /// leaves belts without ore.
     #[serde(default)]
     pub belt_ores: Vec<BeltOreDef>,
+    /// Chance that an orbit slot that is not a belt holds an anomaly (a
+    /// derelict field) instead of a planet.
+    #[serde(default)]
+    pub anomaly_chance: f32,
+    /// Hazard zones scattered through the system, besides the star's corona.
+    #[serde(default)]
+    pub hazards: Vec<HazardSpawnDef>,
     /// Range of a belt's richness, the density of its rocks. 1.0 is average.
     #[serde(default = "default_belt_richness")]
     pub belt_richness: [f32; 2],
@@ -1200,6 +1207,32 @@ pub struct SystemGenDef {
 pub struct BeltOreDef {
     pub good: GoodId,
     pub weight: f32,
+}
+
+/// Where a hazard rule puts its zones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ZoneSite {
+    /// A disc around a gas giant, moving with it.
+    Giants,
+    /// A disc around an asteroid belt's marker, moving with it.
+    Belts,
+    /// A disc fixed in open space between the orbits.
+    Free,
+}
+
+/// A rule that scatters zones of one hazard through generated systems. A zone
+/// that routing avoids is only placed where it covers no station's orbit and
+/// meets no other avoided zone; otherwise it is skipped.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HazardSpawnDef {
+    pub hazard: HazardId,
+    /// Chance per site (per system for `free`).
+    pub chance: f32,
+    pub site: ZoneSite,
+    /// Range of the zone's radius.
+    pub radius: [f32; 2],
 }
 
 fn default_belt_richness() -> [f32; 2] {

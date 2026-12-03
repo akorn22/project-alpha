@@ -239,6 +239,7 @@ fn body_color(body: &Body) -> Color {
         BodyKind::Rocky => (0.78, 0.66, 0.5),
         BodyKind::Giant => (0.82, 0.68, 0.45),
         BodyKind::Belt { .. } => (0.6, 0.55, 0.5),
+        BodyKind::Anomaly => (0.55, 0.9, 0.75),
         BodyKind::StarSystem(_) => (0.92, 0.9, 1.0),
     };
     Color::srgb(red, green, blue)

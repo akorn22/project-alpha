@@ -38,6 +38,9 @@ pub struct Well {
 pub enum BodyKind {
     Rocky,
     Giant,
+    /// A derelict field or similar oddity: a point on an orbit with tags and
+    /// no behaviour yet.
+    Anomaly,
     /// A ring of rock around the well; the body marks one point on it.
     Belt {
         inner: f64,
@@ -88,6 +91,8 @@ pub struct Station {
 pub enum ZoneAnchor {
     Well,
     Body(BodyId),
+    /// A fixed point in space, relative to the well.
+    Fixed(DVec2),
 }
 
 /// A disc of a hazard: a fleet inside it takes the hazard's effect.
@@ -166,6 +171,7 @@ impl System {
         match zone.anchor {
             ZoneAnchor::Well => DVec2::ZERO,
             ZoneAnchor::Body(body) => self.body_position(body, day),
+            ZoneAnchor::Fixed(point) => point,
         }
     }
 

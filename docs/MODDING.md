@@ -483,8 +483,13 @@ A danger in a region of a star system (`hazards/*.ron`, `kind: "hazard"`):
 structure by that share of its maximum per game day, or `(type: "slow",
 factor: 0.5)` multiplies cruise speed. A star class names its corona with
 `corona: Some((hazard: "<id>", radius: 80.0))`; the radius must be at least the
-star's and short of the nearest orbit (validation checks it). The map draws and
-labels the zone. A fleet inside a damage zone loses that share of every ship's
+star's, and generation moves the innermost orbit out to clear it. The map draws and
+labels the zone. `system_gen` also scatters zones with `hazards: [(hazard,
+chance, site: giants | belts | free, radius: [low, high])]`: discs that follow a
+giant or a belt marker, or sit fixed in open space. A zone with `avoid: true` is
+only placed where it can never touch a station's orbit or another avoided zone,
+otherwise it is skipped. `anomaly_chance` makes some orbit slots derelict fields
+(`BodyKind::Anomaly`, tagged `anomaly` and `derelict`, no behaviour yet). A fleet inside a damage zone loses that share of every ship's
 structure per day (never below 5%, so a hazard cripples but does not wreck), cut
 by the ship's `hazard_protection` modules. A slow zone multiplies the fleet's
 cruise speed, using its least protected ship. Auto-flight, and NPC fleets,

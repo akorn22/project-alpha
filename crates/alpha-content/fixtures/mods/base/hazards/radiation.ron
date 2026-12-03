@@ -1,0 +1,8 @@
+(
+    kind: "hazard",
+    id: "base.hazard.radiation",
+    name: "Radiation belt",
+    description: "Charged particles trapped by a giant's magnetic field strip armour and fry electronics.",
+    effect: (type: "damage", structure_fraction_per_day: 0.12),
+    avoid: true,
+)

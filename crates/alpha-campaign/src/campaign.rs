@@ -639,7 +639,7 @@ mod tests {
 
     fn campaign() -> Campaign {
         let db = alpha_content::fixtures::load().db;
-        let system = generate(&db, 5).unwrap();
+        let system = generate(&db, 6).unwrap();
         Campaign::new(&db, system, None).unwrap()
     }
 

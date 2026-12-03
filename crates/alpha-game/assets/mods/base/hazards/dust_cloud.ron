@@ -1,0 +1,7 @@
+(
+    kind: "hazard",
+    id: "base.hazard.dust_cloud",
+    name: "Dust cloud",
+    description: "A drifting cloud of fine grit. Nothing here hurts, but the drive labours through it.",
+    effect: (type: "slow", factor: 0.5),
+)

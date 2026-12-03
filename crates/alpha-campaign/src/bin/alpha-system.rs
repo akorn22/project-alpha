@@ -34,6 +34,7 @@ fn main() {
             BodyKind::Rocky => "rocky",
             BodyKind::Giant => "giant",
             BodyKind::Belt { .. } => "belt",
+            BodyKind::Anomaly => "anomaly",
             BodyKind::StarSystem(_) => "system",
         };
         let indent = if body.parent.is_some() { "    " } else { "  " };

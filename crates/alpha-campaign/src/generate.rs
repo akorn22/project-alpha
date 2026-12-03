@@ -100,6 +100,7 @@ pub fn generate(db: &ContentDb, seed: u64) -> Result<System, GenError> {
         .fold(0.0, f64::max);
     system.edge_radius = reach * range(&mut rng, params.edge_factor);
     system.darkening_span = system.edge_radius * f64::from(params.darkening_fraction);
+    crate::zones::scatter(&mut rng, db, params, &mut system, reach);
     Ok(system)
 }
 
@@ -112,7 +113,15 @@ fn lay_out_bodies(
     bodies: &mut Vec<Body>,
 ) {
     let slots = int(rng, params.planet_count);
-    let mut radius = f64::from(params.inner_orbit) * range(rng, [0.9, 1.1]);
+    // The innermost orbit clears the corona, with room for a station orbiting
+    // the planet or a moon at its closest.
+    let clearance = class.corona.as_ref().map_or(0.0, |corona| {
+        (f64::from(corona.radius) * 1.1
+            + f64::from(params.giant_radius[1]) * f64::from(STATION_ORBIT[1]))
+            / ((1.0 - f64::from(params.max_eccentricity))
+                * (1.0 - f64::from(params.moon_zone_fraction)))
+    });
+    let mut radius = (f64::from(params.inner_orbit) * range(rng, [0.9, 1.1])).max(clearance);
     for slot in 0..slots {
         let numeral = roman(slot + 1);
         let id = BodyId(index_u16(bodies.len()));
@@ -139,6 +148,17 @@ fn lay_out_bodies(
                 radius: f64::from(params.rocky_radius[0]),
                 tags: vec!["belt".into(), "ore_rich".into()],
                 ore,
+            });
+        } else if rng.chance(params.anomaly_chance) {
+            bodies.push(Body {
+                id,
+                name: format!("{star} {numeral} Derelicts"),
+                kind: BodyKind::Anomaly,
+                parent: None,
+                orbit: Orbit::circular(radius, angle(rng), sign * period(radius)),
+                radius: f64::from(params.rocky_radius[0]),
+                tags: vec!["anomaly".into(), "derelict".into()],
+                ore: None,
             });
         } else {
             let in_zone =
@@ -591,15 +611,15 @@ fn satellite_period(params: &SystemGenDef, radius: f64, body_radius: f64) -> f64
     f64::from(params.satellite_period_days) * (radius / body_radius).powf(1.5)
 }
 
-fn index_u16(index: usize) -> u16 {
+pub(crate) fn index_u16(index: usize) -> u16 {
     u16::try_from(index).expect("a system has far fewer than 65536 bodies")
 }
 
-fn angle(rng: &mut Rng) -> f64 {
+pub(crate) fn angle(rng: &mut Rng) -> f64 {
     TAU * f64::from(rng.f32())
 }
 
-fn range(rng: &mut Rng, [low, high]: [f32; 2]) -> f64 {
+pub(crate) fn range(rng: &mut Rng, [low, high]: [f32; 2]) -> f64 {
     f64::from(rng.range(low, high))
 }
 
@@ -669,7 +689,12 @@ mod tests {
         let db = content();
         for seed in 0..300 {
             let system = generate(&db, seed).unwrap();
-            let [zone] = &system.zones[..] else {
+            let coronas: Vec<_> = system
+                .zones
+                .iter()
+                .filter(|zone| zone.anchor == ZoneAnchor::Well)
+                .collect();
+            let [zone] = &coronas[..] else {
                 panic!("seed {seed}: expected one corona, got {:?}", system.zones);
             };
             assert_eq!(zone.anchor, ZoneAnchor::Well);
@@ -698,6 +723,90 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Every day worth testing: a few orbits of the slowest body.
+    fn sample_days() -> impl Iterator<Item = f64> {
+        (0..120).map(|step| f64::from(step) * 7.3)
+    }
+
+    #[test]
+    fn avoided_zones_never_meet_a_station_or_each_other_and_the_start_is_clear() {
+        let db = content();
+        let avoided = |system: &System| -> Vec<usize> {
+            (0..system.zones.len())
+                .filter(|&index| system.zones[index].avoid)
+                .collect()
+        };
+        for seed in 0..400 {
+            let system = generate(&db, seed).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
+            let zones = avoided(&system);
+            for day in sample_days() {
+                for &index in &zones {
+                    let zone = &system.zones[index];
+                    let centre = system.zone_position(zone, day);
+                    for station in &system.stations {
+                        let at = system.station_position(station.id, day);
+                        assert!(
+                            at.distance(centre) > zone.radius * 1.05,
+                            "seed {seed} day {day}: {} sits in {}",
+                            station.name,
+                            zone.name
+                        );
+                    }
+                    for &other in zones.iter().filter(|&&other| other > index) {
+                        let other = &system.zones[other];
+                        assert!(
+                            centre.distance(system.zone_position(other, day))
+                                > zone.radius + other.radius,
+                            "seed {seed} day {day}: {} meets {}",
+                            zone.name,
+                            other.name
+                        );
+                    }
+                }
+            }
+            // Zones stay inside the shell.
+            for zone in &system.zones {
+                let far = system.zone_position(zone, 0.0).length() + zone.radius;
+                assert!(far < system.edge_radius * 1.5, "seed {seed}: {}", zone.name);
+            }
+        }
+        // The fleet starts clear of every avoided zone, so it can leave.
+        for seed in 0..60 {
+            let campaign = crate::campaign::Campaign::new(&db, generate(&db, seed).unwrap(), None)
+                .unwrap_or_else(|e| panic!("seed {seed}: {e}"));
+            for zone in campaign.here.system.zones.iter().filter(|zone| zone.avoid) {
+                let centre = campaign.here.system.zone_position(zone, 0.0);
+                assert!(
+                    campaign.fleet.position.distance(centre) > zone.radius * 1.05,
+                    "seed {seed}: the fleet starts in {}",
+                    zone.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn systems_vary_in_stars_hazards_and_anomalies() {
+        let db = content();
+        let mut classes = std::collections::BTreeSet::new();
+        let mut hazards = std::collections::BTreeSet::new();
+        let mut anomalies = 0;
+        for seed in 0..400 {
+            let system = generate(&db, seed).unwrap();
+            classes.insert(system.well.class.clone());
+            hazards.extend(system.zones.iter().map(|zone| zone.hazard.to_string()));
+            anomalies += system
+                .bodies
+                .iter()
+                .filter(|body| body.kind == BodyKind::Anomaly)
+                .count();
+        }
+        let params = &**db.system_gen().unwrap();
+        assert_eq!(classes.len(), params.star_classes.len(), "{classes:?}");
+        assert_eq!(hazards.len(), db.hazards().count(), "{hazards:?}");
+        assert!(anomalies > 20, "{anomalies}");
     }
 
     #[test]
