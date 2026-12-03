@@ -233,6 +233,53 @@ fn rock_contacts(
             rock.0.spin = body.angular_vel;
         }
     }
+    rock_rock_contacts(&mut ordered, rules);
+}
+
+/// Rocks against rocks: the same contact test and response, with no damage
+/// (rocks only break under fire). Pairs are tried in entity order, so the
+/// result does not depend on query order.
+fn rock_rock_contacts(ordered: &mut [(Entity, Mut<Rock>)], rules: &CombatRules) {
+    let max_spin = rules.max_hit_spin.max(0.0);
+    let body_of = |rock: &Rock| {
+        let (mass, inertia) = rock.0.mass_and_inertia(rules.mining.rock_density);
+        RigidBody {
+            pos: rock.0.pos,
+            vel: rock.0.vel,
+            angular_vel: rock.0.spin,
+            mass,
+            inertia,
+        }
+    };
+    for i in 0..ordered.len() {
+        let (head, tail) = ordered.split_at_mut(i + 1);
+        let rock_a = &mut head[i].1;
+        for (_, rock_b) in tail {
+            if rock_a.0.pos.distance(rock_b.0.pos) > rock_a.0.bound + rock_b.0.bound {
+                continue;
+            }
+            let hull_a = HullShape::new(vec![rock_a.0.shape.clone()]);
+            let hull_b = HullShape::new(vec![rock_b.0.shape.clone()]);
+            let Some(contact) = hull_contact(
+                rock_a.0.pos,
+                rock_a.0.angle,
+                &hull_a,
+                rock_b.0.pos,
+                rock_b.0.angle,
+                &hull_b,
+            ) else {
+                continue;
+            };
+            let (mut a, mut b) = (body_of(rock_a), body_of(rock_b));
+            let spin = (a.angular_vel, b.angular_vel);
+            resolve_contact(&mut a, &mut b, &contact, 0.55);
+            for (rock, body, before) in [(&mut *rock_a, a, spin.0), (&mut *rock_b, b, spin.1)] {
+                rock.0.pos = body.pos;
+                rock.0.vel = body.vel;
+                rock.0.spin = before + (body.angular_vel - before).clamp(-max_spin, max_spin);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -393,6 +440,35 @@ mod tests {
         assert!(damage > 0.0, "a fast rock does damage");
         assert!(ship_vel.x < 0.0, "the ship is pushed back: {ship_vel}");
         assert!(rock_vel.x > -400.0, "the rock slows: {rock_vel}");
+    }
+
+    #[test]
+    fn two_rocks_that_overlap_are_pushed_apart_and_exchange_momentum() {
+        use alpha_sim::asteroid::{Asteroid, AsteroidRules};
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_message::<FxEvent>()
+            .init_resource::<NextState<AppState>>()
+            .add_systems(Update, ship_collisions);
+        let mut spawn = |x: f32, vx: f32| {
+            let mut rock = Asteroid::random(
+                Vec2::new(x, 0.0),
+                Vec2::new(vx, 0.0),
+                40.0,
+                &AsteroidRules::default(),
+                &mut alpha_sim::rng::Rng::new(5),
+            );
+            rock.spin = 0.0;
+            app.world_mut().spawn(Rock(rock)).id()
+        };
+        let (a, b) = (spawn(0.0, 100.0), spawn(30.0, -100.0));
+        app.update();
+        let (a, b) = (
+            app.world().get::<Rock>(a).unwrap().0.clone(),
+            app.world().get::<Rock>(b).unwrap().0.clone(),
+        );
+        assert!(a.pos.distance(b.pos) > 30.0, "pushed apart");
+        assert!(a.vel.x < 100.0 && b.vel.x > -100.0, "{} {}", a.vel, b.vel);
     }
 
     #[test]
