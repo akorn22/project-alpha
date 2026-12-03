@@ -1,7 +1,7 @@
 //! The hover cards of the map: what the pointer is on, in a few lines.
 
 use alpha_campaign::{BodyId, BodyKind, Campaign, Location, Subject, Target};
-use alpha_content::prelude::{ContentDb, FleetRole};
+use alpha_content::prelude::{ContentDb, FleetRole, HazardEffect};
 use bevy::math::DVec2;
 use bevy::picking::hover::HoverMap;
 use bevy::prelude::*;
@@ -73,10 +73,39 @@ fn hover_cards(
         .or_else(|| {
             pick_body(campaign, point, world_per_px)
                 .map(|body| body_card(campaign, content.db(), body))
-        });
+        })
+        .or_else(|| zone_card(campaign, content.db(), point));
     if let Some(found) = found {
         card.show(found);
     }
+}
+
+/// The card for the hazard zone under `point`, if any.
+fn zone_card(campaign: &Campaign, db: &ContentDb, point: DVec2) -> Option<Card> {
+    let system = &campaign.here.system;
+    let zone = system
+        .zones
+        .iter()
+        .find(|zone| system.zone_position(zone, campaign.day).distance(point) <= zone.radius)?;
+    let hazard = db.hazard(&zone.hazard)?;
+    let effect = match hazard.effect {
+        HazardEffect::Damage {
+            structure_fraction_per_day,
+        } => format!(
+            "Wears every hull by {:.0}% of its structure per day",
+            structure_fraction_per_day * 100.0
+        ),
+        HazardEffect::Slow { factor } => format!("Slows the fleet to {:.0}% speed", factor * 100.0),
+    };
+    let mut card =
+        Card::new(format!("{}: {}", zone.name, hazard.name), DANGER).note(effect, WARNING);
+    if !hazard.description.is_empty() {
+        card = card.dim(hazard.description.clone());
+    }
+    if hazard.avoid {
+        card = card.dim("Auto-flight steers around it");
+    }
+    Some(card)
 }
 
 /// The card for a station or fleet a job names, wherever it is: the map's card

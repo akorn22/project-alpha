@@ -824,6 +824,15 @@ fn draw_orbits(
             );
         }
     }
+    for zone in &system.zones {
+        gizmos
+            .circle_2d(
+                system.zone_position(zone, day).as_vec2(),
+                zone.radius as f32,
+                Color::srgba(0.95, 0.35, 0.2, 0.55),
+            )
+            .resolution(64);
+    }
     for station in &system.stations {
         let strength = visibility(station.orbit.semi_major);
         if strength > 0.0 {

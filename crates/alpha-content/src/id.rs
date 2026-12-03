@@ -181,6 +181,10 @@ define_id!(
     PrefitId
 );
 define_id!(
+    /// A map hazard: what a zone of a star system does to a fleet.
+    HazardId
+);
+define_id!(
     /// A mod package identifier.
     ModId
 );

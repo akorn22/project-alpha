@@ -10,8 +10,8 @@
 
 use crate::defs::{
     CampaignStartDef, CombatDef, DefinitionKey, EconomyDef, FactionDef, FleetRole,
-    FleetTemplateDef, GoodDef, Ingredient, ModuleDef, ModuleKind, PrefitDef, ScenarioDef, ShipDef,
-    StationArchetypeDef, SystemGenDef, UtilityEffect, WeaponDef,
+    FleetTemplateDef, GoodDef, HazardDef, HazardEffect, Ingredient, ModuleDef, ModuleKind,
+    PrefitDef, ScenarioDef, ShipDef, StationArchetypeDef, SystemGenDef, UtilityEffect, WeaponDef,
 };
 use crate::error::ContentError;
 use crate::registry::{ContentDb, Sourced};
@@ -190,6 +190,9 @@ pub(crate) fn validate(db: &ContentDb) -> Vec<ContentError> {
     }
     for prefit in db.prefits() {
         check_prefit(&mut problems, db, prefit);
+    }
+    for hazard in db.hazards() {
+        check_hazard(&mut problems, hazard);
     }
     for start in db.campaign_starts() {
         check_campaign_start(&mut problems, db, start);
@@ -755,7 +758,7 @@ fn check_module(problems: &mut Vec<ContentError>, db: &ContentDb, module: &Sourc
             }
         }
         ModuleKind::Utility { effect } => {
-            let (field, value, ok) = match *effect {
+            let (field, value, ok) = match effect.clone() {
                 UtilityEffect::CrewQuarters { repair_mult } => (
                     "repair_mult",
                     repair_mult,
@@ -815,6 +818,24 @@ fn check_module(problems: &mut Vec<ContentError>, db: &ContentDb, module: &Sourc
                     non_negative(capacity) && non_negative(regen),
                 ),
                 UtilityEffect::Cargo { capacity } => ("capacity", capacity, positive(capacity)),
+                UtilityEffect::HazardProtection { hazard, reduction } => {
+                    if let Some(id) = &hazard
+                        && db.hazard(id).is_none()
+                    {
+                        problems.push(invalid(
+                            module,
+                            key.clone(),
+                            format!("hazard protection names unknown hazard `{id}`"),
+                        ));
+                    }
+                    (
+                        "reduction",
+                        reduction,
+                        reduction.is_finite()
+                            && (0.0..=1.0).contains(&reduction)
+                            && reduction > 0.0,
+                    )
+                }
                 UtilityEffect::Salvage { bonus, pull_range } => (
                     "bonus and pull_range",
                     bonus.min(pull_range),
@@ -834,6 +855,29 @@ fn check_module(problems: &mut Vec<ContentError>, db: &ContentDb, module: &Sourc
         }
     }
     if let Some(problem) = prefix_problem(module, key, module.id.as_str()) {
+        problems.push(problem);
+    }
+}
+
+fn check_hazard(problems: &mut Vec<ContentError>, hazard: &Sourced<HazardDef>) {
+    let key = DefinitionKey::Hazard(hazard.id.clone());
+    if hazard.name.trim().is_empty() {
+        problems.push(invalid(hazard, key.clone(), "name is empty"));
+    }
+    let ok = match hazard.effect {
+        HazardEffect::Damage {
+            structure_fraction_per_day,
+        } => positive(structure_fraction_per_day),
+        HazardEffect::Slow { factor } => factor > 0.0 && factor < 1.0,
+    };
+    if !ok {
+        problems.push(invalid(
+            hazard,
+            key.clone(),
+            format!("effect is out of range: {:?}", hazard.effect),
+        ));
+    }
+    if let Some(problem) = prefix_problem(hazard, key, hazard.id.as_str()) {
         problems.push(problem);
     }
 }
@@ -1103,6 +1147,23 @@ fn check_system_gen(
                 "star class `{}`: habitable_zone is not ordered",
                 class.id
             ));
+        }
+        if let Some(corona) = &class.corona {
+            if db.hazard(&corona.hazard).is_none() {
+                bad(format!(
+                    "star class `{}`: corona names unknown hazard `{}`",
+                    class.id, corona.hazard
+                ));
+            }
+            // The innermost orbit slot is drawn within 0.9 to 1.1 of
+            // `inner_orbit` and dips by its eccentricity.
+            let nearest = gen_def.inner_orbit * 0.9 * (1.0 - gen_def.max_eccentricity);
+            if !(corona.radius >= class.radius && corona.radius < nearest) {
+                bad(format!(
+                    "star class `{}`: corona radius must be between the star's radius and {nearest:.0}, the nearest a planet comes",
+                    class.id
+                ));
+            }
         }
     }
     for (field, [low, high]) in [

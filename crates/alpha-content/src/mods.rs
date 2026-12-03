@@ -512,6 +512,90 @@ mod tests {
     }
 
     #[test]
+    fn hazards_protection_and_coronas_must_be_sound() {
+        let root = scratch_dir("hazards");
+        write_test_mod(&root, "test", "");
+        let hazard = |effect: &str| {
+            format!(r#"(kind: "hazard", id: "test.hazard.heat", name: "Heat", effect: ({effect}))"#)
+        };
+        let hazard_errors = |effect: &str| {
+            write(&root.join("test/hazards/heat.ron"), &hazard(effect));
+            load_mods(&root).errors.len()
+        };
+        assert_eq!(
+            hazard_errors(r#"type: "damage", structure_fraction_per_day: 0.2"#),
+            0
+        );
+        assert_eq!(
+            hazard_errors(r#"type: "damage", structure_fraction_per_day: 0.0"#),
+            1
+        );
+        assert_eq!(hazard_errors(r#"type: "slow", factor: 0.5"#), 0);
+        assert_eq!(hazard_errors(r#"type: "slow", factor: 1.5"#), 1);
+
+        write(
+            &root.join("test/hazards/heat.ron"),
+            &hazard(r#"type: "slow", factor: 0.5"#),
+        );
+        let shield = |hazard: &str, reduction: &str| {
+            write(
+                &root.join("test/modules/shield.ron"),
+                &format!(
+                    r#"(kind: "module", id: "test.module.shield", name: "Shield", size: small,
+                    mass: 1.0, health: 10.0, grid_dependence: 0.0,
+                    effect: (type: "utility", effect: (type: "hazard_protection", hazard: {hazard}, reduction: {reduction})))"#
+                ),
+            );
+            load_mods(&root).errors.len()
+        };
+        assert_eq!(shield(r#"Some("test.hazard.heat")"#, "0.5"), 0);
+        assert_eq!(shield("None", "1.0"), 0, "a general, total protection");
+        assert_eq!(
+            shield(r#"Some("test.hazard.nope")"#, "0.5"),
+            1,
+            "unknown hazard"
+        );
+        assert_eq!(shield("None", "0.0"), 1, "does nothing");
+        assert_eq!(shield("None", "1.5"), 1, "more than all of it");
+
+        std::fs::remove_file(root.join("test/modules/shield.ron")).unwrap();
+        let class = |corona: &str| {
+            write(
+                &root.join("test/systems/x.ron"),
+                &format!(
+                    r#"(kind: "system_gen", id: "test.system_gen.x", name: "X",
+                    star_names: ["A"],
+                    star_classes: [(id: "g", name: "G", weight: 1.0, color: [255, 255, 255], radius: 30.0, frost_line: 1000.0, habitable_zone: [400.0, 800.0], {corona})],
+                    planet_count: [3, 5], belt_chance: 0.2, moon_chance: 0.5, max_moons: 2,
+                    inner_orbit: 200.0, orbit_ratio: [1.45, 1.9], max_eccentricity: 0.12,
+                    inner_period_days: 20.0, satellite_period_days: 0.5, moon_zone_fraction: 0.12,
+                    rocky_radius: [5.0, 9.0], giant_radius: [14.0, 22.0], station_count: [4, 6],
+                    edge_factor: [2.0, 3.0], darkening_fraction: 0.5)"#
+                ),
+            );
+            load_mods(&root).errors.len()
+        };
+        assert_eq!(
+            class(r#"corona: Some((hazard: "test.hazard.heat", radius: 80.0))"#),
+            0
+        );
+        assert_eq!(
+            class(r#"corona: Some((hazard: "test.hazard.nope", radius: 80.0))"#),
+            1
+        );
+        assert_eq!(
+            class(r#"corona: Some((hazard: "test.hazard.heat", radius: 170.0))"#),
+            1,
+            "reaches the nearest planet"
+        );
+        assert_eq!(
+            class(r#"corona: Some((hazard: "test.hazard.heat", radius: 10.0))"#),
+            1,
+            "inside the star"
+        );
+    }
+
+    #[test]
     fn the_fingerprint_follows_the_content() {
         let root = scratch_dir("fingerprint");
         write_test_mod(&root, "test", "");

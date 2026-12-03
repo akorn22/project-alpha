@@ -6,7 +6,9 @@
 //! beyond the frost line and rocky planets inside it.
 
 use crate::orbit::Orbit;
-use crate::system::{BeltOre, Body, BodyId, BodyKind, Station, StationId, System, Well};
+use crate::system::{
+    BeltOre, Body, BodyId, BodyKind, Station, StationId, System, Well, Zone, ZoneAnchor,
+};
 use alpha_content::prelude::{
     ContentDb, FactionId, GoodId, Relation, StarClassDef, StationArchetypeDef, SystemGenDef,
 };
@@ -71,6 +73,16 @@ pub fn generate(db: &ContentDb, seed: u64) -> Result<System, GenError> {
         name,
         bodies,
         stations,
+        zones: class
+            .corona
+            .iter()
+            .map(|corona| Zone {
+                hazard: corona.hazard.clone(),
+                name: "Corona".to_owned(),
+                anchor: ZoneAnchor::Well,
+                radius: f64::from(corona.radius),
+            })
+            .collect(),
         edge_radius: 0.0,
         darkening_span: 0.0,
     };
@@ -644,6 +656,42 @@ mod tests {
             check_orbits(&system, params, seed);
             check_stations(&db, &system, seed);
             check_edge(&system, seed);
+        }
+    }
+
+    #[test]
+    fn every_system_has_a_corona_that_no_body_or_station_enters() {
+        let db = content();
+        for seed in 0..300 {
+            let system = generate(&db, seed).unwrap();
+            let [zone] = &system.zones[..] else {
+                panic!("seed {seed}: expected one corona, got {:?}", system.zones);
+            };
+            assert_eq!(zone.anchor, ZoneAnchor::Well);
+            assert!(db.hazard(&zone.hazard).unwrap().avoid, "seed {seed}");
+            assert!(zone.radius > system.well.radius, "seed {seed}");
+            for index in 0..system.bodies.len() {
+                let id = BodyId(index_u16(index));
+                let body = system.body(id);
+                let nearest = match body.kind {
+                    BodyKind::Belt { inner, .. } => inner,
+                    _ => body.orbit.periapsis() - body.radius,
+                };
+                if body.parent.is_none() {
+                    assert!(
+                        nearest > zone.radius,
+                        "seed {seed}: {} in corona",
+                        body.name
+                    );
+                }
+            }
+            for station in &system.stations {
+                assert!(
+                    system.station_position(station.id, 0.0).length() > zone.radius,
+                    "seed {seed}: {} in corona",
+                    station.name
+                );
+            }
         }
     }
 

@@ -1,0 +1,15 @@
+(
+    kind: "module",
+    id: "base.module.heat_shield",
+    name: "Heat Shield",
+    short_name: "Heat shield",
+    description: "Ablative plates and radiators that take the sting out of a star's corona: -70% of its damage.",
+    size: medium,
+    tags: ["support", "hazard"],
+    mass: 14.0,
+    health: 50.0,
+    grid_dependence: 0.0,
+    recipe: [Good(good: "base.good.components", qty: 6), Good(good: "base.good.metal", qty: 30)],
+    tier: 0,
+    effect: (type: "utility", effect: (type: "hazard_protection", hazard: Some("base.hazard.corona"), reduction: 0.7)),
+)

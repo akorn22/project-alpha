@@ -11,13 +11,13 @@
 
 use crate::defs::{
     ArmorRegionDef, CampaignStartDef, CombatDef, Definition, DefinitionKey, EconomyDef, FactionDef,
-    FleetTemplateDef, GoodDef, GroupSettingDef, HandlingDef, ModManifest, ModuleDef, ModuleKind,
-    MountDef, MountFitting, MountKind, MountSize, PrefitDef, ScenarioDef, ShipClass, ShipDef,
-    ShipSpawn, StationArchetypeDef, SystemGenDef, UtilityEffect, WeaponClass, WeaponDef,
+    FleetTemplateDef, GoodDef, GroupSettingDef, HandlingDef, HazardDef, ModManifest, ModuleDef,
+    ModuleKind, MountDef, MountFitting, MountKind, MountSize, PrefitDef, ScenarioDef, ShipClass,
+    ShipDef, ShipSpawn, StationArchetypeDef, SystemGenDef, UtilityEffect, WeaponClass, WeaponDef,
 };
 use crate::id::{
-    CampaignStartId, CombatId, EconomyId, FactionId, FleetTemplateId, GoodId, ModId, ModuleId,
-    PrefitId, ScenarioId, ShipId, StationArchetypeId, SystemGenId, WeaponId,
+    CampaignStartId, CombatId, EconomyId, FactionId, FleetTemplateId, GoodId, HazardId, ModId,
+    ModuleId, PrefitId, ScenarioId, ShipId, StationArchetypeId, SystemGenId, WeaponId,
 };
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -71,6 +71,7 @@ pub struct ContentDb {
     campaign_starts: BTreeMap<CampaignStartId, Sourced<CampaignStartDef>>,
     fleet_templates: BTreeMap<FleetTemplateId, Sourced<FleetTemplateDef>>,
     prefits: BTreeMap<PrefitId, Sourced<PrefitDef>>,
+    hazards: BTreeMap<HazardId, Sourced<HazardDef>>,
     mods: Vec<ModInfo>,
     /// FNV-1a over every loaded content file, in load order.
     fingerprint: u64,
@@ -210,6 +211,16 @@ impl ContentDb {
 
     pub fn fleet_templates(&self) -> impl Iterator<Item = &Sourced<FleetTemplateDef>> {
         self.fleet_templates.values()
+    }
+
+    /// Every map hazard, by ID.
+    pub fn hazards(&self) -> impl Iterator<Item = &Sourced<HazardDef>> {
+        self.hazards.values()
+    }
+
+    #[must_use]
+    pub fn hazard(&self, id: &HazardId) -> Option<&Sourced<HazardDef>> {
+        self.hazards.get(id)
     }
 
     /// Every premade fit, by ID.
@@ -507,6 +518,7 @@ impl ContentDb {
             Definition::CampaignStart(def) => store!(self.campaign_starts, def),
             Definition::FleetTemplate(def) => store!(self.fleet_templates, def),
             Definition::Prefit(def) => store!(self.prefits, def),
+            Definition::Hazard(def) => store!(self.hazards, def),
         }
     }
 }

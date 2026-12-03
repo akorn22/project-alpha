@@ -124,6 +124,7 @@ pub fn interstellar(db: &ContentDb, seed: u64, systems: &[System]) -> Result<Sys
         },
         bodies,
         stations: Vec::new(),
+        zones: Vec::new(),
         edge_radius,
         darkening_span: edge_radius * 0.3,
     })

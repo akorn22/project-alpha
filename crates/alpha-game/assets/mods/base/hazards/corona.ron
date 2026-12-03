@@ -1,0 +1,8 @@
+(
+    kind: "hazard",
+    id: "base.hazard.corona",
+    name: "Stellar corona",
+    description: "The star's outer atmosphere. Radiation and heat wear a hull down the longer it stays inside.",
+    effect: (type: "damage", structure_fraction_per_day: 0.25),
+    avoid: true,
+)

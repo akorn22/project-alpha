@@ -41,6 +41,7 @@ assets/mods/
 │   ├── stations/*.ron       campaign: station archetypes
 │   ├── systems/*.ron        campaign: system generation parameters
 │   ├── fleets/*.ron         campaign: NPC fleet templates
+│   ├── hazards/*.ron        campaign: map hazards (a star's corona)
 │   └── scenarios/*.ron
 └── example/                 another package, depends on base
 ```
@@ -461,6 +462,7 @@ They count only while the module is operational and not disrupted.
 | `gyro_stabiliser` | `hit_spin_mult`, `turn_mult` | Scales the spin enemy projectiles add, and the thrust of turn thrusters. |
 | `afterburner` | `boost_bonus` | Added to the boost multiplier of the drive. |
 | `inertial_dampers` | `angular_drag_add` | Added to angular drag: spin stops sooner, top turn rate drops. |
+| `hazard_protection` | `hazard` (optional ID), `reduction` (above 0, up to 1) | Cuts a map hazard's effect on this ship by `reduction`; no `hazard` covers every hazard. Several stack as `(1 - a) * (1 - b)`. A reduction of 1 is immunity. Data only so far: the hazards do not act yet. |
 
 Several modules of one kind multiply (or add, for `nanite_plating`).
 
@@ -472,6 +474,17 @@ without a region (or with only `structure_bonus`) is a structure brace. The base
 game ships `light_plating` (small: +3 armour, +135 hp), `composite_plating`
 (small: +6 armour, +60 hp, heavier) and `heavy_plating` (medium: +5 armour,
 +300 hp, much heavier).
+
+### Hazard
+
+A danger in a region of a star system (`hazards/*.ron`, `kind: "hazard"`):
+`name`, `description`, `avoid` (routing steers round it) and an `effect`:
+`(type: "damage", structure_fraction_per_day: 0.25)` wears each ship's
+structure by that share of its maximum per game day, or `(type: "slow",
+factor: 0.5)` multiplies cruise speed. A star class names its corona with
+`corona: Some((hazard: "<id>", radius: 80.0))`; the radius must be at least the
+star's and short of the nearest orbit (validation checks it). The map draws and
+labels the zone.
 
 ### Fitting
 

@@ -2,7 +2,7 @@
 //! stations orbiting bodies.
 
 use crate::orbit::Orbit;
-use alpha_content::prelude::{FactionId, GoodId, StationArchetypeId};
+use alpha_content::prelude::{FactionId, GoodId, HazardId, StationArchetypeId};
 use glam::DVec2;
 use serde::{Deserialize, Serialize};
 
@@ -83,6 +83,22 @@ pub struct Station {
     pub faction: FactionId,
 }
 
+/// What a zone is centred on, so it follows a moving body.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ZoneAnchor {
+    Well,
+    Body(BodyId),
+}
+
+/// A disc of a hazard: a fleet inside it takes the hazard's effect.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Zone {
+    pub hazard: HazardId,
+    pub name: String,
+    pub anchor: ZoneAnchor,
+    pub radius: f64,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct System {
     pub seed: u64,
@@ -90,6 +106,7 @@ pub struct System {
     pub well: Well,
     pub bodies: Vec<Body>,
     pub stations: Vec<Station>,
+    pub zones: Vec<Zone>,
     /// Radius of the outer shell: nothing exists beyond it.
     pub edge_radius: f64,
     /// Distance beyond the shell over which the background fades to black.
@@ -136,6 +153,15 @@ impl System {
         match body.parent {
             Some(parent) => self.reach(parent) + own,
             None => own,
+        }
+    }
+
+    /// Position relative to the well of the centre of `zone` at `day`.
+    #[must_use]
+    pub fn zone_position(&self, zone: &Zone, day: f64) -> DVec2 {
+        match zone.anchor {
+            ZoneAnchor::Well => DVec2::ZERO,
+            ZoneAnchor::Body(body) => self.body_position(body, day),
         }
     }
 

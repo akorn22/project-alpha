@@ -147,8 +147,8 @@ impl ShipSystems {
         self.modules
             .iter()
             .filter(|module| module.operational && module.disrupted <= 0.0)
-            .filter_map(|module| match module.module.effect {
-                ModuleKind::Utility { effect } => Some(effect),
+            .filter_map(|module| match &module.module.effect {
+                ModuleKind::Utility { effect } => Some(effect.clone()),
                 _ => None,
             })
     }

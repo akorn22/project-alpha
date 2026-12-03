@@ -489,7 +489,7 @@ mod tests {
     /// galaxy.
     #[test]
     fn generation_has_not_changed_since_the_save_version() {
-        const HASH: u64 = 0x67CB_67EF_608C_9C4C;
+        const HASH: u64 = 0x8464_C88C_A2F0_B86D;
         let db = db();
         let galaxy = crate::generate_galaxy(&db, 1).unwrap();
         let fresh = Campaign::new_galaxy(&db, 1).unwrap().snapshot();

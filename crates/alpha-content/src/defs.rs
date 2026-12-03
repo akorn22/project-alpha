@@ -17,8 +17,8 @@
 //! bump [`crate::CONTENT_API_VERSION`] only for breaking changes.
 
 use crate::id::{
-    CampaignStartId, CombatId, EconomyId, FactionId, FleetTemplateId, GoodId, ModuleId, PrefitId,
-    ScenarioId, ShipId, StationArchetypeId, SystemGenId, WeaponId,
+    CampaignStartId, CombatId, EconomyId, FactionId, FleetTemplateId, GoodId, HazardId, ModuleId,
+    PrefitId, ScenarioId, ShipId, StationArchetypeId, SystemGenId, WeaponId,
 };
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
@@ -68,6 +68,7 @@ pub enum Definition {
     CampaignStart(CampaignStartDef),
     FleetTemplate(FleetTemplateDef),
     Prefit(PrefitDef),
+    Hazard(HazardDef),
 }
 
 impl Definition {
@@ -88,6 +89,7 @@ impl Definition {
             Definition::CampaignStart(def) => DefinitionKey::CampaignStart(def.id.clone()),
             Definition::FleetTemplate(def) => DefinitionKey::FleetTemplate(def.id.clone()),
             Definition::Prefit(def) => DefinitionKey::Prefit(def.id.clone()),
+            Definition::Hazard(def) => DefinitionKey::Hazard(def.id.clone()),
         }
     }
 
@@ -107,6 +109,7 @@ impl Definition {
             Definition::CampaignStart(_) => "campaign_start",
             Definition::FleetTemplate(_) => "fleet_template",
             Definition::Prefit(_) => "prefit",
+            Definition::Hazard(_) => "hazard",
         }
     }
 }
@@ -126,6 +129,7 @@ pub enum DefinitionKey {
     CampaignStart(CampaignStartId),
     FleetTemplate(FleetTemplateId),
     Prefit(PrefitId),
+    Hazard(HazardId),
 }
 
 impl std::fmt::Display for DefinitionKey {
@@ -144,6 +148,7 @@ impl std::fmt::Display for DefinitionKey {
             DefinitionKey::CampaignStart(id) => write!(f, "campaign start `{id}`"),
             DefinitionKey::FleetTemplate(id) => write!(f, "fleet template `{id}`"),
             DefinitionKey::Prefit(id) => write!(f, "prefit `{id}`"),
+            DefinitionKey::Hazard(id) => write!(f, "hazard `{id}`"),
         }
     }
 }
@@ -885,7 +890,7 @@ pub enum ModuleKind {
 /// ```
 ///
 /// Effects only count while the module is operational and not disrupted.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum UtilityEffect {
     /// Multiplies the crew's module repair rate.
@@ -935,11 +940,19 @@ pub enum UtilityEffect {
         #[serde(default)]
         pull_range: f32,
     },
+    /// Cuts the strength of a map hazard's effect on this ship by `reduction`
+    /// (0 none, 1 immune). `hazard: None` covers every hazard. Several
+    /// protections multiply what is left, so two halves never make an immunity.
+    HazardProtection {
+        #[serde(default)]
+        hazard: Option<HazardId>,
+        reduction: f32,
+    },
 }
 
 impl UtilityEffect {
     #[must_use]
-    pub fn label(self) -> &'static str {
+    pub fn label(&self) -> &'static str {
         match self {
             UtilityEffect::CrewQuarters { .. } => "crew quarters",
             UtilityEffect::NanitePlating { .. } => "nanite plating",
@@ -953,6 +966,7 @@ impl UtilityEffect {
             UtilityEffect::InertialDampers { .. } => "inertial dampers",
             UtilityEffect::Cargo { .. } => "cargo hold",
             UtilityEffect::Salvage { .. } => "salvage rig",
+            UtilityEffect::HazardProtection { .. } => "hazard protection",
         }
     }
 }
@@ -1238,6 +1252,44 @@ pub struct StarClassDef {
     pub frost_line: f32,
     /// Orbit radii where rocky planets can be habitable.
     pub habitable_zone: [f32; 2],
+    /// The hazard disc around the star; `None` leaves the star harmless.
+    #[serde(default)]
+    pub corona: Option<CoronaDef>,
+}
+
+/// A danger in a region of a star system (a star's corona, a radiation belt).
+/// Zones in the system say where it is; this says what it does.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HazardDef {
+    pub id: HazardId,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    pub effect: HazardEffect,
+    /// Whether routing steers fleets around the zone.
+    #[serde(default)]
+    pub avoid: bool,
+}
+
+/// What a hazard does to a fleet inside its zone.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum HazardEffect {
+    /// Wears each ship's structure by this share of its maximum per game day,
+    /// so a bigger hull loses more points and the same share.
+    Damage { structure_fraction_per_day: f32 },
+    /// Multiplies the fleet's cruise speed (below 1 slows it).
+    Slow { factor: f32 },
+}
+
+/// A star's corona: a hazard disc around the well. Its radius is in system
+/// units and must stay inside the innermost orbit.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CoronaDef {
+    pub hazard: HazardId,
+    pub radius: f32,
 }
 
 /// What an NPC fleet does.

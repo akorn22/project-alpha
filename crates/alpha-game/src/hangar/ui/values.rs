@@ -454,6 +454,15 @@ fn module_numbers(db: &ContentDb, module: &ModuleDef) -> String {
                 format!("+{capacity:.0} shield, +{regen:.1}/s")
             }
             UtilityEffect::Cargo { capacity } => format!("+{capacity:.0} cargo volume"),
+            UtilityEffect::HazardProtection { hazard, reduction } => format!(
+                "-{:.0}% {}",
+                reduction * 100.0,
+                if hazard.is_some() {
+                    "from one kind of hazard"
+                } else {
+                    "from every hazard"
+                }
+            ),
             UtilityEffect::Salvage { bonus, pull_range } => {
                 let mut parts = Vec::new();
                 if *bonus > 0.0 {
